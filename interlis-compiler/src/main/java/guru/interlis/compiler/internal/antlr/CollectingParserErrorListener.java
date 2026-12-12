@@ -8,6 +8,7 @@ import guru.interlis.diagnostics.Phase;
 import guru.interlis.diagnostics.Severity;
 import guru.interlis.source.SourceRange;
 import org.antlr.v4.runtime.BaseErrorListener;
+import org.antlr.v4.runtime.Parser;
 import org.antlr.v4.runtime.RecognitionException;
 import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.Token;
@@ -65,6 +66,15 @@ public final class CollectingParserErrorListener extends BaseErrorListener {
     private static java.util.List<String> expectedTokens(Recognizer<?, ?> recognizer,
                                                          RecognitionException e) {
         IntervalSet expected = e != null ? e.getExpectedTokens() : IntervalSet.EMPTY_SET;
+        // Inline recovery notifies listeners before repair, with the generated rule context still active.
+        if ((expected == null || expected.isNil()) && recognizer instanceof Parser parser
+                && parser.getContext() != null) {
+            int state = parser.getState();
+            var states = parser.getATN().states;
+            if (state >= 0 && state < states.size() && states.get(state) != null) {
+                expected = parser.getExpectedTokens();
+            }
+        }
         if (expected == null || expected.isNil()) {
             return java.util.List.of("<unknown>");
         }

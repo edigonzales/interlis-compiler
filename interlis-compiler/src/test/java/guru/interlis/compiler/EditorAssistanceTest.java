@@ -3,10 +3,16 @@ package guru.interlis.compiler;
 import static org.junit.jupiter.api.Assertions.*;
 
 import guru.interlis.compiler.query.*;
+import guru.interlis.diagnostics.DiagnosticArgument;
+import guru.interlis.diagnostics.Phase;
+import guru.interlis.diagnostics.Severity;
 import guru.interlis.execution.CancellationToken;
+import guru.interlis.model.QualifiedName;
 import guru.interlis.source.*;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.*;
 
@@ -16,13 +22,12 @@ class EditorAssistanceTest {
     }
 
     static AnalysisSnapshot analyze(SourceText s) {
-        return CompilerEngines.create()
-                .analyze(
-                        new CompilationRequest(
-                                List.of(new ModelSelector.BySource(s.id())),
-                                SourceSet.of(Map.of(s.id(), s)),
-                                CompilerOptions.defaults()),
-                        CancellationToken.none());
+        return CompilerEngines.create().analyze(request(s), CancellationToken.none());
+    }
+
+    private static CompilationRequest request(SourceText s) {
+        return new CompilationRequest(List.of(new ModelSelector.BySource(s.id())),
+                SourceSet.of(Map.of(s.id(), s)), CompilerOptions.defaults());
     }
 
     static String apply(SourceText s, EditorEditPlan p) {
@@ -38,6 +43,47 @@ class EditorAssistanceTest {
                             + e.replacement()
                             + text.substring(e.range().endOffset());
         return text;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
+    void missingSemicolonAfterStructureOffersOneVersionedInsertion(String edition) {
+        var s = source("""
+                INTERLIS %s;
+                MODEL M AT "https://example.org" VERSION "1" =
+                  TOPIC T =
+                    STRUCTURE S = /* 😀 */ END S
+                    CLASS Following = END Following;
+                  END T;
+                END M.
+                """.formatted(edition));
+        var analysis = analyze(s);
+        var syntax = analysis.syntaxSnapshot(s.id()).orElseThrow();
+        int following = s.text().indexOf("CLASS Following");
+        assertEquals(1, syntax.diagnostics().size());
+        var error = syntax.diagnostics().getFirst();
+        assertEquals("ILI-SYN-0002", error.code().value());
+        assertEquals(Phase.PARSING, error.phase());
+        assertEquals(Severity.ERROR, error.severity());
+        assertEquals(s.range(following, following + "CLASS".length()), error.primaryRange().orElseThrow());
+        var plans = new EditorAssistanceService().quickFixes(
+                analysis, s.range(0, s.length()), CancellationToken.none());
+        assertAll(
+                () -> assertEquals(List.of(new DiagnosticArgument.TokenArgument("actual", "CLASS"),
+                        new DiagnosticArgument.IdentifierListArgument("expected", List.of("';'"))), error.arguments()),
+                () -> assertEquals(1, plans.size(), "missing semicolon quick fix"));
+        var plan = plans.getFirst();
+        int offset = s.text().indexOf("END S") + "END S".length();
+        assertEquals("semicolon", plan.id());
+        assertEquals(s.id(), plan.source());
+        assertEquals(s.revision(), plan.revision());
+        assertEquals(analysis.snapshotId(), plan.snapshotId());
+        assertEquals(List.of(new TextEdit(s.range(offset, offset), ";")), plan.edits());
+
+        var repaired = new SourceText(s.id(), new SourceRevision(s.revision().value() + 1), apply(s, plan));
+        var result = assertInstanceOf(CompilationOutcome.Succeeded.class,
+                CompilerEngines.create().compile(request(repaired), CancellationToken.none()));
+        assertEquals(1, result.schema().queries().findQualifiedName(QualifiedName.of("M", "T", "Following")).size());
     }
 
     @Test
