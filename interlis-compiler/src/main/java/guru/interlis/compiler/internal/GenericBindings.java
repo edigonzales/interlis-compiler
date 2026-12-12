@@ -98,11 +98,14 @@ final class GenericBindings {
 
     /** Bound contexts are model-local; their effects flow only along explicit import edges. */
     void validateGenericSystem() {
+        boolean hasGenericDomain = false;
         for (Symbol symbol : state.symbolsInBuildOrder()) {
             work.checkpoint();
-            if (symbol instanceof DomainSymbol d && d.generic()
-                    && !(effectiveDescriptor.apply(d.typeId()) instanceof CoordinateType))
-                diagnostics.emitRule(index.byId(d.id()).orElseThrow(), "GENERIC requires a coordinate domain", "GENERIC_TYPE");
+            if (symbol instanceof DomainSymbol d && d.generic()) {
+                hasGenericDomain = true;
+                if (!(effectiveDescriptor.apply(d.typeId()) instanceof CoordinateType))
+                    diagnostics.emitRule(index.byId(d.id()).orElseThrow(), "GENERIC requires a coordinate domain", "GENERIC_TYPE");
+            }
             if (!(symbol instanceof guru.interlis.model.ContextSymbol context)) continue;
             DeclInfo decl = index.byId(context.id()).orElseThrow();
             for (var mapping : context.mappings()) {
@@ -148,10 +151,13 @@ final class GenericBindings {
             for (SymbolId id : viewables) if (state.symbol(id).header().modifiers().contains(guru.interlis.model.Modifier.EXTENDED))
                 overridden.addAll(inheritance.baseChain(id).stream().filter(base -> !base.equals(id)).toList());
             viewables.removeAll(overridden);
-            Set<TypeId> seen = new HashSet<>();
             Map<SymbolId,Set<guru.interlis.model.NumericRange>> referenceUses=new LinkedHashMap<>();
             Map<SymbolId, Set<GeometryType>> vertexUses = new LinkedHashMap<>();
-            for (SymbolId id : viewables) collectViewableGenerics(id, visible, topic.id(), used, referenceUses, vertexUses, seen);
+            // Only generic domains can be used, but invalid deferrals still need diagnostics.
+            if (hasGenericDomain) {
+                Set<TypeId> seen = new HashSet<>();
+                for (SymbolId id : viewables) collectViewableGenerics(id, visible, topic.id(), used, referenceUses, vertexUses, seen);
+            }
             var available = contexts.getOrDefault(model, Map.of());
             Set<SymbolId> declaredDeferred = new LinkedHashSet<>();
             for (SymbolId id : inheritance.baseChain(topic.id())) if (state.symbol(id) instanceof TopicSymbol t) declaredDeferred.addAll(t.deferredGenerics());
