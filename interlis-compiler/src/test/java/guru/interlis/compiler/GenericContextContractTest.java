@@ -1,6 +1,7 @@
 package guru.interlis.compiler;
 
 import guru.interlis.compiler.query.LanguageQueries;
+import guru.interlis.diagnostics.DiagnosticArgument;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.*;
 import guru.interlis.source.*;
@@ -119,6 +120,20 @@ class GenericContextContractTest {
         bad(prefix + derived.replace("EXTENDS Base.A", "EXTENDS Base.G"), "GENERIC_CONTEXT_EXTENDS");
         bad(prefix + derived.replace("IMPORTS Base;", ""), "ILI-SEM-0001");
         bad(prefix + derived.replace("10..20,10..20", "0..200,0..200"), "CONTEXT_ALTERNATIVE_EXTENSION");
+    }
+
+    @Test void nonGenericStructureUseStillDiagnosesInvalidDeferral() {
+        var input = request(model("DOMAIN A = COORD 0..100,0..100; STRUCTURE S = p: A; END S; "
+                + "TOPIC T = DEFERRED GENERICS A; CLASS C = parts: BAG OF S; END C; END T;"));
+        var result = assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create().compile(input, TOKEN));
+        var graph = result.analysis().semanticGraph();
+        assertEquals(List.of(named(graph, "A").id()), topic(graph, "T").deferredGenerics());
+        assertTrue(topic(graph, "T").genericBindings().isEmpty());
+        assertEquals(List.of(
+                new DiagnosticArgument.TextArgument("rule", "DEFERRED GENERICS domain has no CONTEXT/GENERIC_CONTEXT_MISSING"),
+                new DiagnosticArgument.TextArgument("rule", "DEFERRED GENERICS domain is unused/GENERIC_DEFERRED_UNUSED"),
+                new DiagnosticArgument.TextArgument("rule", "DEFERRED GENERICS references a non-generic domain/GENERIC_DEFERRED_UNKNOWN")),
+                result.analysis().requestDiagnostics().stream().map(d -> d.arguments().getLast()).toList());
     }
 
     @Test void genericUsesIncludeAliasesCollectionsAndVisibleStructureExtensions() {
