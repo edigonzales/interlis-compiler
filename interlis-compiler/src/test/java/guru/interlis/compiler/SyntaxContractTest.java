@@ -1,5 +1,8 @@
 package guru.interlis.compiler;
 
+import guru.interlis.diagnostics.DiagnosticArgument;
+import guru.interlis.diagnostics.Phase;
+import guru.interlis.diagnostics.Severity;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.LanguageVersion;
 import guru.interlis.source.SourceId;
@@ -30,6 +33,41 @@ class SyntaxContractTest {
     private static SyntaxSnapshot parse(String text, ParseMode mode) {
         SyntaxService service = SyntaxServices.create();
         return service.parse(source(text), ParseOptions.defaults(mode), CancellationToken.none());
+    }
+
+    @Test
+    void extraneousTokenReportsTheExpectationBeforeDeletion() {
+        String text = "INTERLIS 2.4; MODEL M AT \"x\" VERSION \"1\" = STRUCTURE S = END S extra; END M.";
+        int offset = text.indexOf("extra");
+        for (var mode : ParseMode.values()) {
+            var syntax = parse(text, mode);
+            assertEquals(1, syntax.diagnostics().size());
+            var error = syntax.diagnostics().getFirst();
+            assertEquals("ILI-SYN-0002", error.code().value());
+            assertEquals(Phase.PARSING, error.phase());
+            assertEquals(Severity.ERROR, error.severity());
+            assertEquals(syntax.source().range(offset, offset + "extra".length()), error.primaryRange().orElseThrow());
+            assertEquals(List.of(new DiagnosticArgument.TokenArgument("actual", "extra"),
+                    new DiagnosticArgument.IdentifierListArgument("expected", List.of("';'"))), error.arguments());
+            assertEquals(text, syntax.reconstruct());
+        }
+    }
+
+    @Test
+    void truncatedModelReportsExpectedPeriodAtOriginalEndOfFile() {
+        String text = "INTERLIS 2.4; MODEL M AT \"x\" VERSION \"1\" = END M";
+        for (var mode : ParseMode.values()) {
+            var syntax = parse(text, mode);
+            assertEquals(1, syntax.diagnostics().size());
+            var error = syntax.diagnostics().getFirst();
+            assertEquals("ILI-SYN-0003", error.code().value());
+            assertEquals(Phase.PARSING, error.phase());
+            assertEquals(Severity.ERROR, error.severity());
+            assertEquals(syntax.source().range(text.length(), text.length()), error.primaryRange().orElseThrow());
+            assertEquals(List.of(new DiagnosticArgument.IdentifierListArgument("expected", List.of("'.'"))),
+                    error.arguments());
+            assertFalse(syntax.coverage().parseComplete());
+        }
     }
 
     @Test

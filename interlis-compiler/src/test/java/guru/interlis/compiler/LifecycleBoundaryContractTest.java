@@ -249,6 +249,31 @@ class LifecycleBoundaryContractTest {
         }
     }
 
+    @Test void twoMissingSemicolonsUseExactlyTwoRecoveryEvents() {
+        String body = "TOPIC T = STRUCTURE S = END S STRUCTURE U = END U CLASS C = END C; END T;";
+        var defaults = CompilerOptions.defaults();
+        var b = defaults.budget();
+        var engine = CompilerEngines.create();
+        for (int limit : List.of(1, 2, 3)) {
+            var budget = new AnalysisBudget(b.maxSourceUtf16Length(), b.maxTotalSourceUtf16Length(),
+                    b.maxTokens(), b.maxSyntaxNodes(), limit, b.maxParseRuleDepth(), b.maxSemanticWorkUnits(),
+                    b.maxDiagnostics(), b.maxNumericLiteralDigits(), b.maxAbsoluteDecimalExponent());
+            var options = new CompilerOptions(defaults.semanticProfile(), defaults.allowedLanguages(),
+                    defaults.warningPolicy(), budget, defaults.overlays());
+            var result = engine.compile(input(body, options), CancellationToken.none());
+            if (limit == 1) {
+                var cancelled = assertInstanceOf(CompilationOutcome.Cancelled.class, result);
+                assertEquals(CancellationReason.RESOURCE_LIMIT, cancelled.reason());
+            } else {
+                var rejected = assertInstanceOf(CompilationOutcome.Rejected.class, result);
+                var syntax = rejected.analysis().syntaxSnapshots().values().iterator().next();
+                assertEquals(2, syntax.usage().orElseThrow().recoveryEvents());
+                assertTrue(syntax.consumedEntireInput());
+                assertFalse(syntax.coverage().parseComplete());
+            }
+        }
+    }
+
     @Test void syntaxNodeRecoveryAndTokenBudgetsRemainResourceCancellationRatherThanLanguageErrors() {
         var b=AnalysisBudget.defaults();
         for(String resource:List.of("maxSyntaxNodes","maxRecoveryEvents","maxTokens")) {

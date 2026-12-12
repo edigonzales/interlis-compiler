@@ -1,9 +1,15 @@
 package guru.interlis.compiler;
 
+import guru.interlis.compiler.query.EditorAssistanceService;
+import guru.interlis.diagnostics.DiagnosticArgument;
+import guru.interlis.diagnostics.Phase;
+import guru.interlis.diagnostics.Severity;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.AttributeSymbol;
 import guru.interlis.model.BindingResolution;
+import guru.interlis.model.BooleanType;
 import guru.interlis.model.ClassSymbol;
+import guru.interlis.model.NameReference;
 import guru.interlis.model.ReferenceType;
 import guru.interlis.model.RoleSymbol;
 import guru.interlis.model.DomainReferenceType;
@@ -12,13 +18,23 @@ import guru.interlis.model.ReferenceUsage;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.TextType;
 import guru.interlis.model.UnresolvedReason;
+import guru.interlis.model.query.QueryResult;
+import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
+import guru.interlis.syntax.AttributeDeclarationSyntax;
+import guru.interlis.syntax.BooleanTypeSyntax;
+import guru.interlis.syntax.ParseMode;
+import guru.interlis.syntax.ParseOptions;
+import guru.interlis.syntax.StructureDeclarationSyntax;
+import guru.interlis.syntax.SyntaxServices;
+import guru.interlis.syntax.TopicSyntax;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -26,6 +42,156 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NameVisibilityContractTest {
     private static final CancellationToken TOKEN = CancellationToken.none();
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
+    void incompleteReferenceKeepsTheFollowingBooleanAttributeAcrossEdits(String edition) {
+        String validBody = "STRUCTURE S = /* 😀 */ r : REFERENCE TO M.T.A; q : BOOLEAN; END S;";
+        var engine = CompilerEngines.create();
+        var syntaxService = SyntaxServices.create();
+        var assistance = new EditorAssistanceService();
+        Optional<AnalysisSnapshot> previous = Optional.empty();
+        for (int revision : List.of(7, 8, 9)) {
+            boolean valid = revision != 8;
+            var source = recoverySource(edition, revision, valid ? validBody : validBody.replace("M.T.A", "M.T."));
+            var request = recoveryRequest(source);
+            var editorSyntax = syntaxService.parse(source, ParseOptions.defaults(ParseMode.EDITOR), TOKEN);
+            var fresh = engine.analyze(request, TOKEN);
+            var reused = engine.analyze(request, new AnalysisReuse(previous, Map.of(source.id(), editorSyntax)), TOKEN);
+            assertSame(editorSyntax, reused.syntaxSnapshot(source.id()).orElseThrow());
+            assertEquals(fresh.diagnostics(), reused.diagnostics());
+            var strict = valid ? succeeded(engine.compile(request, TOKEN)).analysis()
+                    : rejected(engine.compile(request, TOKEN)).analysis();
+            int target = source.text().indexOf("M.T.");
+            int semicolon = target + "M.T.".length();
+            for (var analysis : List.of(fresh, reused, strict)) {
+                var syntax = analysis.syntaxSnapshot(source.id()).orElseThrow();
+                assertEquals(valid, syntax.coverage().parseComplete());
+                assertEquals(source, syntax.source());
+                assertEquals(source.text(), syntax.reconstruct());
+                assertTrue(syntax.consumedEntireInput());
+                var topic = assertInstanceOf(TopicSyntax.class, syntax.root().models().getFirst().members().getFirst());
+                var structure = topic.members().stream().filter(StructureDeclarationSyntax.class::isInstance)
+                        .map(StructureDeclarationSyntax.class::cast).findFirst().orElseThrow();
+                var attributes = structure.members().stream().filter(AttributeDeclarationSyntax.class::isInstance)
+                        .map(AttributeDeclarationSyntax.class::cast).filter(attribute -> attribute.name().equals("q"))
+                        .toList();
+                assertEquals(1, attributes.size());
+                var attribute = attributes.getFirst();
+                int declaration = source.text().indexOf("q : BOOLEAN;");
+                assertEquals(source.range(declaration, declaration + "q : BOOLEAN;".length()), attribute.range());
+                assertInstanceOf(BooleanTypeSyntax.class, attribute.type());
+                var symbols = analysis.queries().findQualifiedName(QualifiedName.of("M", "T", "S", "q"));
+                assertEquals(1, symbols.size());
+                assertInstanceOf(AttributeSymbol.class, analysis.queries().symbol(symbols.getFirst()).known().orElseThrow());
+                assertInstanceOf(BooleanType.class, analysis.queries().declaredType(symbols.getFirst()).known().orElseThrow());
+                if (valid) {
+                    assertBoundTarget(analysis, source, ReferenceUsage.TYPE_USE, target, "M.T.A", "A");
+                } else {
+                    assertIncompleteTarget(analysis, source, ReferenceUsage.TYPE_USE, target);
+                    var error = syntax.diagnostics().stream()
+                            .filter(d -> d.primaryRange().orElseThrow().equals(source.range(semicolon, semicolon + 1)))
+                            .findFirst().orElseThrow();
+                    assertEquals("ILI-SYN-0002", error.code().value());
+                    assertEquals(List.of(new DiagnosticArgument.TokenArgument("actual", ";"),
+                            new DiagnosticArgument.IdentifierListArgument("expected",
+                                    List.of("'INTERLIS'", "'METAOBJECT'", "'SIGN'", "Name"))), error.arguments());
+                    assertTrue(assistance.quickFixes(analysis, source.range(0, source.length()), TOKEN).isEmpty());
+                }
+            }
+            previous = Optional.of(reused);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
+    void damagedRoleTargetCannotBindAcrossOr(String edition) {
+        assertTargetRecovery(edition, "ASSOCIATION L = a -- M.T. OR B; b -- A; END L;",
+                ReferenceUsage.ROLE_TARGET, " OR ");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
+    void damagedRestrictionCannotBindAcrossSemicolon(String edition) {
+        assertTargetRecovery(edition, "STRUCTURE S = r : REFERENCE TO ANYCLASS RESTRICTION (M.T.; B); END S;",
+                ReferenceUsage.TYPE_USE, "; ");
+    }
+
+    private static SourceText recoverySource(String edition, long revision, String body) {
+        return new SourceText(new SourceId("memory:/reference-recovery.ili"), new SourceRevision(revision), """
+                INTERLIS %s;
+                MODEL M AT "https://example.org" VERSION "1" =
+                  TOPIC T =
+                    CLASS A =
+                      flag : BOOLEAN;
+                    END A;
+                    CLASS B = END B;
+                    %s
+                    CLASS Following = END Following;
+                  END T;
+                END M.
+                """.formatted(edition, body));
+    }
+
+    private static CompilationRequest recoveryRequest(SourceText source) {
+        return new CompilationRequest(List.of(new ModelSelector.BySource(source.id())),
+                SourceSet.of(Map.of(source.id(), source)), CompilerOptions.defaults());
+    }
+
+    private static void assertTargetRecovery(String edition, String body, ReferenceUsage usage, String separator) {
+        var engine = CompilerEngines.create();
+        var damaged = recoverySource(edition, 7, body);
+        var rejected = rejected(engine.compile(recoveryRequest(damaged), TOKEN));
+        for (var analysis : List.of(rejected.analysis(), engine.analyze(recoveryRequest(damaged), TOKEN))) {
+            int start = damaged.text().indexOf("M.T.");
+            assertIncompleteTarget(analysis, damaged, usage, start);
+            var syntax = analysis.syntaxSnapshot(damaged.id()).orElseThrow();
+            assertFalse(syntax.coverage().parseComplete());
+            assertTrue(syntax.consumedEntireInput());
+            assertEquals(damaged.text(), syntax.reconstruct());
+            String delimiter = separator.strip();
+            int offset = damaged.text().indexOf(delimiter, start + "M.T.".length());
+            assertTrue(syntax.diagnostics().stream().anyMatch(d -> d.phase() == Phase.PARSING
+                    && d.severity() == Severity.ERROR
+                    && d.primaryRange().orElseThrow().equals(damaged.range(offset, offset + delimiter.length()))));
+        }
+
+        var complete = recoverySource(edition, 8, body.replace("M.T." + separator, "M.T.A" + separator));
+        var request = recoveryRequest(complete);
+        var outcome = succeeded(engine.compile(request, TOKEN));
+        for (var analysis : List.of(outcome.analysis(), engine.analyze(request, TOKEN))) {
+            var syntax = analysis.syntaxSnapshot(complete.id()).orElseThrow();
+            assertTrue(syntax.coverage().parseComplete());
+            int start = complete.text().indexOf("M.T.A");
+            assertBoundTarget(analysis, complete, usage, start, "M.T.A", "A");
+            assertBoundTarget(analysis, complete, usage, start + "M.T.A".length() + separator.length(), "B", "B");
+        }
+    }
+
+    private static void assertIncompleteTarget(AnalysisSnapshot analysis, SourceText source, ReferenceUsage usage,
+                                               int start) {
+        var reference = targetAt(analysis, source, usage, start);
+        assertEquals(source.range(start, start + 1), reference.range());
+        assertInstanceOf(QueryResult.Unresolved.class, analysis.queries().resolveReference(reference.id()));
+    }
+
+    private static void assertBoundTarget(AnalysisSnapshot analysis, SourceText source, ReferenceUsage usage,
+                                          int start, String spelling, String target) {
+        var reference = targetAt(analysis, source, usage, start);
+        assertEquals(source.range(start, start + spelling.length()), reference.range());
+        var bound = analysis.queries().resolveReference(reference.id()).known().orElseThrow();
+        assertEquals(List.of(bound), analysis.queries().findQualifiedName(QualifiedName.of("M", "T", target)));
+    }
+
+    private static NameReference targetAt(AnalysisSnapshot analysis, SourceText source, ReferenceUsage usage,
+                                          int start) {
+        var references = analysis.semanticGraph().references().stream()
+                .filter(ref -> ref.usage() == usage && ref.range().source().equals(source.id())
+                        && ref.range().startOffset() == start)
+                .toList();
+        assertEquals(1, references.size(), () -> "Expected a " + usage + " at " + start);
+        return references.getFirst();
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"2.3", "2.4"})
