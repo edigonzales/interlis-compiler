@@ -62,20 +62,30 @@ oder `MISSING_INPUT`. `unsupportedFeatureIds` enthält die IDs fehlender
 Sprachunterstützung und ist sonst leer. Das Objekt ergänzt die bestehende
 Antwort mit `status` und `diagnostics`.
 
-## Kurze Prüfungen beschleunigen
+## JVM-Einstellungen der Compiler-CLI
 
-Bei kurzen Prüfungen in einer eigenen HotSpot-JVM kann die Begrenzung der
-JIT-Kompilierung auf die erste Stufe (C1) Zeit und Speicher sparen. Die
-Launcher für Unix und Windows lesen dafür `INTERLIS_COMPILER_OPTS`. In einer
-POSIX-Shell gilt die folgende Einstellung nur für diesen Aufruf.
+Die Startskripte der Compiler-CLI setzen unter Unix und Windows standardmässig
+`-XX:TieredStopAtLevel=1`. Damit begrenzt HotSpot die JIT-Kompilierung auf
+die erste Stufe (C1). Das spart bei kurzen Prüfungen oft Zeit und Speicher.
+Die Einstellung gilt auch für die CLI im SDK und im Plattform-ZIP.
+Wer die Java-API direkt aufruft, behält die Einstellungen der eigenen JVM.
+
+Bei vielen gemeinsam kompilierten Modellen kann C1 die Laufzeit verlängern.
+Mit `INTERLIS_COMPILER_OPTS` lassen sich alle vier HotSpot-Stufen freigeben.
+In einer POSIX-Shell gilt die folgende Einstellung nur für diesen Aufruf.
 
 ```sh
-INTERLIS_COMPILER_OPTS="-XX:TieredStopAtLevel=1" \
+INTERLIS_COMPILER_OPTS="-XX:TieredStopAtLevel=4" \
   interlis-compiler check Modell.ili
 ```
 
-Bei vielen gemeinsam kompilierten Modellen kann C1 die Laufzeit verlängern.
-Für grosse Prüfungen und langlebige JVMs empfiehlt sich die Standardeinstellung.
+Unter Windows gilt die Einstellung in der aktuellen Eingabeaufforderung
+(`cmd.exe`), bis du die Variable wieder löschst oder das Fenster schliesst.
+
+```bat
+set "INTERLIS_COMPILER_OPTS=-XX:TieredStopAtLevel=4"
+interlis-compiler.bat check Modell.ili
+```
 
 ## Diagnosen und Farbe
 

@@ -153,7 +153,13 @@ final class DistributionChecks {
             require(revision.stdout().strip().equals(info.get("gitCommit")), "Compiler version does not identify the built commit");
             Files.copy(root.resolve("testdata/models/base24.ili"), folder.resolve("-Gültig & [x]!.ili"));
             run(folder, List.of(launcher.toString(), "check", "--offline", "--", "-Gültig & [x]!.ili")).requireExit(0);
-            if (!sdk) return;
+            if (!sdk) {
+                var flags = run(folder, List.of(launcher.toString(), "version"),
+                        Map.of("JAVA_OPTS", "", "INTERLIS_COMPILER_OPTS", "-XX:+PrintCommandLineFlags"));
+                flags.requireExit(0);
+                require(flags.stdout().contains("-XX:TieredStopAtLevel=1"), "Compiler launcher must default to C1");
+                return;
+            }
 
             require(info.equals(JSON.fromJson(Files.readString(folder.resolve("version/version-manifest.json")), Map.class)),
                     "Wrong version manifest in SDK archive");

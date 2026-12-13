@@ -73,11 +73,10 @@ tasks.named('distTar') { enabled = false }
 
 // Preserve the Windows argument and path handling of the installed launcher.
 tasks.named('startScripts') {
+    defaultJvmOpts = ['-XX:TieredStopAtLevel=1']
     def template = rootProject.file('packaging/windows/interlis-compiler.bat')
     inputs.file template
-    windowsStartScriptGenerator = { details, writer ->
-        writer.write(template.getText('UTF-8'))
-    } as org.gradle.jvm.application.scripts.ScriptGenerator
+    windowsStartScriptGenerator.template = resources.text.fromFile(template)
 }
 
 javaModuleTesting.whitebox(testing.suites.test) {
