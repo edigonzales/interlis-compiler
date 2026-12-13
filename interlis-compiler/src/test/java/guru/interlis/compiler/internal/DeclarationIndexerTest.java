@@ -44,8 +44,8 @@ class DeclarationIndexerTest {
                 .map(symbol -> symbol.id()).toList();
         assertEquals(2, fresh.byQualifiedName("M").size());
         assertEquals(Set.copyOf(fresh.all().stream().map(DeclInfo::id).toList()), Set.copyOf(reserved));
-        assertEquals(ordered(fresh).stream().map(DeclInfo::qualifiedName).toList(),
-                ordered(reused).stream().map(DeclInfo::qualifiedName).toList());
+        assertEquals(fresh.all().stream().map(DeclInfo::qualifiedName).toList(),
+                reused.all().stream().map(DeclInfo::qualifiedName).toList());
         assertTrue(reused.all().stream().noneMatch(declaration -> reserved.contains(declaration.id())));
         assertConsistent(reused);
     }
@@ -69,14 +69,15 @@ class DeclarationIndexerTest {
 
         assertEquals(List.of("A", "B"), fresh.models().stream().map(ModelDecl::name).toList());
         assertEquals(List.of("A", "A.Row", "A.Row.name", "A.Row.flag", "B", "B.Label"),
-                ordered(fresh).stream().map(DeclInfo::qualifiedName).toList());
-        assertEquals(ordered(fresh), ordered(reused));
+                fresh.all().stream().map(DeclInfo::qualifiedName).toList());
+        assertIterableEquals(fresh.all(), reused.all());
         assertEquals(fresh.models(), reused.models());
         for (var index : List.of(fresh, reused)) {
             assertConsistent(index);
             var row = index.byQualifiedName("A.Row").getFirst();
             assertEquals(List.of("name", "flag"), index.children(row.id()).stream().map(DeclInfo::name).toList());
             assertThrows(UnsupportedOperationException.class, () -> index.models().clear());
+            assertThrows(UnsupportedOperationException.class, () -> index.all().clear());
             assertThrows(UnsupportedOperationException.class, () -> index.qualifiedNames().clear());
             assertThrows(UnsupportedOperationException.class, () -> index.byQualifiedName("A.Row").clear());
             assertThrows(UnsupportedOperationException.class, () -> index.children(row.id()).clear());
@@ -85,7 +86,7 @@ class DeclarationIndexerTest {
         var earlier = analyze(Map.of(first.id(), first));
         var withoutMatches = new DeclarationIndexer().index(List.of(syntax.getFirst()), Optional.of(earlier), TOKEN);
         var secondOnly = new DeclarationIndexer().index(List.of(syntax.getFirst()), Optional.empty(), TOKEN);
-        assertEquals(ordered(secondOnly), ordered(withoutMatches));
+        assertIterableEquals(secondOnly.all(), withoutMatches.all());
         assertConsistent(withoutMatches);
     }
 
@@ -101,17 +102,16 @@ class DeclarationIndexerTest {
                 new CompilationRequest(roots, SourceSet.of(sources), CompilerOptions.defaults()), TOKEN);
     }
 
-    private static List<DeclInfo> ordered(IndexedDeclarations index) {
-        return index.all().stream().sorted(Comparator.comparingInt(DeclInfo::order)).toList();
-    }
-
     private static void assertConsistent(IndexedDeclarations index) {
         for (var entry : index.models()) {
             assertSame(entry.declaration(), index.byId(entry.id()).orElseThrow());
             assertEquals(entry.sourceId(), entry.syntax().range().source());
             assertEquals(entry.source().revision(), entry.syntax().range().revision());
         }
+        int previousOrder = 0;
         for (var declaration : index.all()) {
+            assertTrue(declaration.order() > previousOrder);
+            previousOrder = declaration.order();
             assertSame(declaration, index.byId(declaration.id()).orElseThrow());
             var names = index.byQualifiedName(declaration.qualifiedName());
             assertSame(declaration, names.stream().filter(candidate -> candidate.id().equals(declaration.id()))

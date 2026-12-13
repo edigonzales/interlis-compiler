@@ -3,6 +3,7 @@ package guru.interlis.compiler.internal;
 import guru.interlis.model.SymbolId;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,14 +23,14 @@ final class IndexedDeclarations {
                         Map<String, List<DeclInfo>> byQualifiedName,
                         Map<SymbolId, SymbolId> modelOf) {
         this.models = List.copyOf(Objects.requireNonNull(models, "models"));
-        this.byId = Map.copyOf(Objects.requireNonNull(byId, "byId"));
+        this.byId = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(byId, "byId")));
         Map<SymbolId, List<DeclInfo>> frozenChildren = new LinkedHashMap<>();
         children.forEach((key, value) -> frozenChildren.put(key, List.copyOf(value)));
-        this.children = Map.copyOf(frozenChildren);
+        this.children = Collections.unmodifiableMap(frozenChildren);
         Map<String, List<DeclInfo>> frozenNames = new LinkedHashMap<>();
         byQualifiedName.forEach((key, value) -> frozenNames.put(key, List.copyOf(value)));
         this.byQualifiedName = Map.copyOf(frozenNames);
-        this.modelOf = Map.copyOf(Objects.requireNonNull(modelOf, "modelOf"));
+        this.modelOf = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(modelOf, "modelOf")));
     }
 
     List<ModelDecl> models() {

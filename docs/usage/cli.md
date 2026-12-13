@@ -62,6 +62,21 @@ oder `MISSING_INPUT`. `unsupportedFeatureIds` enthält die IDs fehlender
 Sprachunterstützung und ist sonst leer. Das Objekt ergänzt die bestehende
 Antwort mit `status` und `diagnostics`.
 
+## Kurze Prüfungen beschleunigen
+
+Bei kurzen Prüfungen in einer eigenen HotSpot-JVM kann die Begrenzung der
+JIT-Kompilierung auf die erste Stufe (C1) Zeit und Speicher sparen. Die
+Launcher für Unix und Windows lesen dafür `INTERLIS_COMPILER_OPTS`. In einer
+POSIX-Shell gilt die folgende Einstellung nur für diesen Aufruf.
+
+```sh
+INTERLIS_COMPILER_OPTS="-XX:TieredStopAtLevel=1" \
+  interlis-compiler check Modell.ili
+```
+
+Bei vielen gemeinsam kompilierten Modellen kann C1 die Laufzeit verlängern.
+Für grosse Prüfungen und langlebige JVMs empfiehlt sich die Standardeinstellung.
+
 ## Diagnosen und Farbe
 
 `--diagnostic-language de|en` wählt die Sprache der Diagnosen und
