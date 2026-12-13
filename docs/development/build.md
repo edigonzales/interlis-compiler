@@ -71,6 +71,10 @@ bleiben separat.
 | `:interlis-compiler-gui:guiRuntime` | Verlinkte Laufzeit unter `interlis-compiler-gui/build/gui/runtime/` |
 | `:interlis-compiler-gui:guiApp` | macOS-ARM64-App unter `interlis-compiler-gui/build/gui/macos-arm64/` |
 
+Die Java-Laufzeit in `compilerAppZip` enthält von `jlink` erzeugte Archive
+für Class Data Sharing (CDS). Sie beschleunigen das Laden häufig verwendeter
+JDK-Klassen beim Start der Compiler-CLI.
+
 Die [Testanleitung](testing.md) beschreibt die separaten Konformitäts- und
 Desktopprüfungen. [Packaging](../../packaging/README.md) ordnet die Paketquellen ihren Distributionszielen zu.
 

@@ -42,9 +42,11 @@ final class DistributionChecks {
             verifyBundledRuntime(app, "licenses/NOTICE");
             String launcher = launcher(app, "interlis-compiler").toString();
             Map<String, String> environment = withoutJava(folder);
+            var cdsEnvironment = new HashMap<>(environment);
+            cdsEnvironment.put("INTERLIS_COMPILER_OPTS", "-Xshare:on");
             Files.copy(ROOT.resolve("testdata/models/base24.ili"), folder.resolve("-Gültig & [x]!.ili"));
             runBundled(folder, List.of(launcher, "check", "--offline", "--", "-Gültig & [x]!.ili"),
-                    environment).requireExit(0);
+                    cdsEnvironment).requireExit(0);
             Files.copy(ROOT.resolve("testdata/models/broken24.ili"), folder.resolve("Ungültig.ili"));
             Result broken = runBundled(folder, List.of(launcher, "check", "--json", "Ungültig.ili"), environment);
             broken.requireExit(1);

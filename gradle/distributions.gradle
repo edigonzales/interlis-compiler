@@ -96,6 +96,12 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
 [compiler: compilerInstall, validator: validatorInstall].each { product, install ->
     def appName = "interlis-${product}"
     def modules = ['java.net.http', 'java.xml', 'jdk.charsets', 'jdk.crypto.ec']
+    def jlinkOptions = ['--no-header-files', '--no-man-pages']
+    if (product == 'compiler') {
+        // The JDK's default CDS class list includes java.util.logging classes.
+        modules.add('java.logging')
+        jlinkOptions.add('--generate-cds-archive')
+    }
     // MVStore uses SQL classes through its automatic module.
     if (product == 'validator') modules.add('java.sql')
     def runtime = layout.buildDirectory.dir("runtime/${appName}")
@@ -106,6 +112,7 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
             [home.dir('jmods'), home.file('lib/modules'), home.dir('legal')]
         }
         inputs.property 'modules', modules
+        inputs.property 'jlinkOptions', jlinkOptions
         outputs.dir runtime
         doFirst {
             if (hostTarget == null) throw new GradleException("Unsupported application platform: ${os} ${arch}")
@@ -113,8 +120,7 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
             runtime.get().asFile.parentFile.mkdirs()
             def home = jdk.get().metadata.installationPath
             commandLine home.file(os.startsWith('Windows') ? 'bin/jlink.exe' : 'bin/jlink').asFile,
-                    '--add-modules', modules.join(','),
-                    '--no-header-files', '--no-man-pages', '--output', runtime.get().asFile
+                    '--add-modules', modules.join(','), *jlinkOptions, '--output', runtime.get().asFile
         }
     }
     tasks.register("${product}AppZip", Zip) {
