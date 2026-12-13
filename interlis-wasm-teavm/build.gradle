@@ -1,6 +1,6 @@
 plugins {
     id 'java'
-    id 'org.teavm' version '0.16.0'
+    id 'org.teavm' version '0.17.1'
 }
 apply from: rootProject.file('gradle/java-conventions.gradle')
 java { modularity.inferModulePath = false }
