@@ -25,10 +25,15 @@ jobs:
           distribution: temurin
           java-version: '25.0.3'
       - name: Build and check JVM modules and installed packages
-        run: ./gradlew check packageTest compilerZipChecksum
+        env: &mirrorCredentials
+          SOGEO_MAVEN_MIRROR_USERNAME: ${{ secrets.SOGEO_MAVEN_MIRROR_USERNAME }}
+          SOGEO_MAVEN_MIRROR_PASSWORD: ${{ secrets.SOGEO_MAVEN_MIRROR_PASSWORD }}
+        run: ./gradlew --info check packageTest compilerZipChecksum
       - name: Run compiler test suite
+        env: *mirrorCredentials
         run: ./gradlew compilerTestSuite
       - name: Run validator test suite
+        env: *mirrorCredentials
         run: |
           git clone --depth 1 --branch master https://github.com/geostandards-ch/suite-interlis.git "$RUNNER_TEMP/suite-interlis"
           ./gradlew validatorTestSuite "-PvalidatorTestSuiteDir=$RUNNER_TEMP/suite-interlis"
@@ -97,6 +102,7 @@ jobs:
           npm ci
           npm exec -- playwright install --with-deps chromium
       - name: Check generated TeaVM JS, WasmGC and Chromium
+        env: *mirrorCredentials
         run: |
           ./gradlew "-PnodeExecutable=$(command -v node)" \
             :interlis-wasm-teavm:teavmJsTest :interlis-wasm-teavm:teavmWasmTest \
@@ -120,10 +126,13 @@ jobs:
           distribution: temurin
           java-version: '25.0.3'
       - name: Check CLI path and repository configuration
+        env: *mirrorCredentials
         run: .\gradlew.bat :interlis-compiler-cli:test --tests '*CliApplicationTest' --tests '*RepositoryNetworkConfigurationTest'
       - name: Check repository HTTP and filesystem integration
+        env: *mirrorCredentials
         run: .\gradlew.bat :interlis-repository:test --tests '*FileSourceLoaderTest' --tests '*HttpSourceLoaderTest' --tests '*HttpRedirectFailureTest' --tests '*HttpNetworkPolicyTest' --tests '*HttpIdentityCacheTest'
       - name: Check validator CLI and installed packages
+        env: *mirrorCredentials
         run: .\gradlew.bat :interlis-validator-cli:test packageTest
       - name: Retain native JVM reports
         if: always()
@@ -153,6 +162,7 @@ jobs:
           distribution: temurin
           java-version: '25.0.3'
       - run: ./gradlew packageTest
+        env: *mirrorCredentials
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: applications-darwin-arm64
@@ -185,6 +195,8 @@ jobs:
       - name: Publish JVM snapshots
         shell: bash
         env:
+          SOGEO_MAVEN_MIRROR_USERNAME: ${{ secrets.SOGEO_MAVEN_MIRROR_USERNAME }}
+          SOGEO_MAVEN_MIRROR_PASSWORD: ${{ secrets.SOGEO_MAVEN_MIRROR_PASSWORD }}
           MAVEN_USERNAME: ${{ secrets.SOGEO_MAVEN_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.SOGEO_MAVEN_PASSWORD }}
         run: |

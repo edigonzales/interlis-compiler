@@ -1,13 +1,38 @@
 pluginManagement {
+    def mirrorUser = providers.environmentVariable('SOGEO_MAVEN_MIRROR_USERNAME')
+            .orElse(providers.gradleProperty('sogeoMirrorUsername')).getOrElse('')
+    def mirrorPassword = providers.environmentVariable('SOGEO_MAVEN_MIRROR_PASSWORD')
+            .orElse(providers.gradleProperty('sogeoMirrorPassword')).getOrElse('')
+    if (mirrorUser.isBlank() != mirrorPassword.isBlank()) {
+        throw new GradleException('Configure both SOGEO_MAVEN_MIRROR_USERNAME and SOGEO_MAVEN_MIRROR_PASSWORD ' +
+                '(or sogeoMirrorUsername and sogeoMirrorPassword), or leave both unset.')
+    }
+
+    settings.ext.addCentralRepository = { handler ->
+        if (mirrorUser.isBlank()) {
+            handler.mavenCentral()
+        } else {
+            handler.maven {
+                name = 'sogeoMirror'
+                url = uri('https://jars.sogeo.services/maven-all/')
+                authentication { basic(org.gradle.authentication.http.BasicAuthentication) }
+                credentials {
+                    username = mirrorUser
+                    password = mirrorPassword
+                }
+            }
+        }
+    }
+
     repositories {
         gradlePluginPortal()
-        mavenCentral()
+        settings.ext.addCentralRepository(delegate)
     }
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { mavenCentral() }
+    repositories { settings.ext.addCentralRepository(delegate) }
 }
 
 rootProject.name = 'interlis-java'

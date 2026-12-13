@@ -17,6 +17,45 @@ Produktmodul. Testberichte liegen unter `build/test-results/` und
 `build/reports/tests/` des jeweiligen Projekts. `./gradlew clean` entfernt
 die Buildausgaben.
 
+## Optionaler Maven-Mirror
+
+Ohne Zugangsdaten verwendet Gradle Maven Central. Mit Zugangsdaten ersetzt
+[der SOGEO-Mirror](https://jars.sogeo.services/maven-all/) Maven Central
+für alle Teilprojekte und die Plugin-Auflösung. Für Plugins fragt Gradle
+weiterhin zuerst das Gradle Plugin Portal ab.
+
+Verwende ein Konto mit Leserechten und setze beide Umgebungsvariablen
+beispielsweise über einen Secret Manager. Für eine lokale zsh-Sitzung
+kannst du die Werte auch interaktiv eingeben.
+
+```zsh
+read "SOGEO_MAVEN_MIRROR_USERNAME?Benutzername: "
+read -s "SOGEO_MAVEN_MIRROR_PASSWORD?Passwort oder Token: "
+echo
+export SOGEO_MAVEN_MIRROR_USERNAME SOGEO_MAVEN_MIRROR_PASSWORD
+```
+
+Alternativ hinterlege beide Werte in deiner persönlichen
+`~/.gradle/gradle.properties`. Halte die Datei nur für dich lesbar.
+
+```properties
+sogeoMirrorUsername=dein-benutzer
+sogeoMirrorPassword=dein-passwort-oder-token
+```
+
+Jede gesetzte Umgebungsvariable hat Vorrang vor der zugehörigen Property.
+Zwei leere Werte deaktivieren den Mirror. Fehlt nur ein Wert, bricht Gradle
+bei der Konfiguration ab. Bei einem Anmeldefehler wechselt Gradle nicht zu
+Maven Central. Prüfe den Zugriff mit
+`./gradlew :interlis-compiler:compileJava --refresh-dependencies`.
+
+Lege in GitHub unter **Settings → Secrets and variables → Actions → Repository secrets**
+die beiden Secrets `SOGEO_MAVEN_MIRROR_USERNAME` und
+`SOGEO_MAVEN_MIRROR_PASSWORD` an. Der Workflow verwendet sie in den
+Gradle-Schritten. Ohne verfügbare Secrets, etwa bei Fork-PRs, bleibt Maven
+Central aktiv. Die [Zugangsdaten für Snapshot-Veröffentlichungen](release.md#veröffentlichung)
+bleiben separat.
+
 ## JVM und Auslieferung
 
 | Gradle-Aufgabe | Ausgabe oder Funktion |
