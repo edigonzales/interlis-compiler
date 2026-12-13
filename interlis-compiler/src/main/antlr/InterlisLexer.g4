@@ -246,10 +246,12 @@ SingleLineComment : '!!' ~[\r\n]* -> channel(HIDDEN);
 // Delimiters must belong to the recursive rule, never to the ordinary-character
 // alternative: otherwise an unfinished outer comment can end at an inner close.
 BlockComment : '/*'
-    (BlockComment | '!!' ~[\r\n]* {_input.LA(1) == '\r' || _input.LA(1) == '\n'}?
-    | {!(_input.LA(1) == '/' && _input.LA(2) == '*')
-                    && !(_input.LA(1) == '*' && _input.LA(2) == '/')
-                    && !(_input.LA(1) == '!' && _input.LA(2) == '!')}? .)*
+    (BlockComment
+    | '!!' ~[\r\n]* {_input.LA(1) == '\r' || _input.LA(1) == '\n'}?
+    | ~[/*!]
+    | '/' {_input.LA(1) != '*'}?
+    | '*' {_input.LA(1) != '/'}?
+    | '!' {_input.LA(1) != '!'}?)*
     '*/' -> channel(HIDDEN);
 
 // Ignore whitespace

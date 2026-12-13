@@ -43,7 +43,7 @@ class NestedBlockCommentContractTest {
         for (String newline : List.of("\n", "\r\n")) {
             for (String comment : List.of("/**/", "/* ä😀" + newline + "!! text" + newline + " */",
                     "/* outer /* middle /* inner 😀 */ middle */ outer */",
-                    "/* / // ** ***/", "/*/**/*/")) {
+                    "/* / // ** ***/", "/*/**/*/", "/* Hinweis!*/")) {
                 var valid = source(version, "!! prefix 😀" + newline + comment + newline
                         + "TOPIC T = CLASS C = END C; END T;");
                 int start = valid.text().indexOf(comment);
