@@ -220,6 +220,37 @@ class NameVisibilityContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"2.3", "2.4"})
+    void unqualifiedDomainFollowsTheSelectedImportAcrossSameNamedProviders(String edition) {
+        var root = source(edition, "Root", "IMPORTS UNQUALIFIED Base;" + holder("D"));
+        var first = source(edition, "Base", "DOMAIN D = TEXT*13;");
+        var second = CompilerTestSupport.source("memory:/other-base.ili",
+                model(edition, "Base", "DOMAIN D = TEXT*47;"));
+        var sources = Map.of(root.id(), root, first.id(), first, second.id(), second);
+        var consumer = CompilerTestSupport.parse(root);
+        var firstBinding = CompilerTestSupport.binding(consumer, "Base", first, CompilerTestSupport.parse(first));
+        var secondBinding = CompilerTestSupport.binding(consumer, "Base", second, CompilerTestSupport.parse(second));
+        var engine = CompilerEngines.create();
+        var initialRequest = CompilerTestSupport.request(List.of("Root"), sources,
+                List.of(firstBinding), CompilerOptions.defaults());
+        var initial = succeeded(engine.compile(initialRequest, TOKEN));
+        assertDomain(initial, root, "D", 13, "Base", "D");
+
+        var changed = CompilerTestSupport.request(List.of("Root"), sources,
+                List.of(secondBinding), CompilerOptions.defaults());
+        var fresh = succeeded(CompilerEngines.create().compile(changed, TOKEN));
+        var reused = succeeded(engine.compile(changed,
+                new AnalysisReuse(Optional.of(initial.analysis()), initial.analysis().syntaxSnapshots()), TOKEN));
+        for (var outcome : List.of(fresh, reused)) {
+            assertDomain(outcome, root, "D", 47, "Base", "D");
+            var graph = outcome.schema().semanticGraph();
+            var domain = graph.qualifiedNames().get(QualifiedName.of("Base", "D")).getFirst();
+            assertEquals(second.id(), graph.symbol(domain).orElseThrow().nameRange().orElseThrow().source());
+        }
+        assertDomain(initial, root, "D", 13, "Base", "D");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
     void invisibleAndAmbiguousNamesKeepDistinctUseSiteDiagnostics(String edition) {
         var base = source(edition, "Base", "DOMAIN D = TEXT*13;");
         var other = source(edition, "Other", "DOMAIN D = TEXT*22;");

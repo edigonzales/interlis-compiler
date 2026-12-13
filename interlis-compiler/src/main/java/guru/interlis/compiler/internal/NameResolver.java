@@ -115,8 +115,22 @@ final class NameResolver {
 
     private List<SymbolId> members(SymbolId owner, String name, Set<SymbolKind> kinds,
                                    SymbolId useModel, SourceRange cutoff) {
-        return index.children(owner).stream().filter(d -> d.name().equals(name) && kinds.contains(d.kind()))
-                .filter(d -> visibleAt(d, useModel, cutoff)).map(DeclInfo::id).toList();
+        var scope = index.byId(owner).orElse(null);
+        if (scope == null) return List.of();
+
+        // Constraints and unsupported declarations use '#' instead of '.' in the index.
+        var candidates = kinds.contains(SymbolKind.CONSTRAINT) || kinds.contains(SymbolKind.UNSUPPORTED)
+                ? index.children(owner) : index.byQualifiedName(scope.qualifiedName() + "." + name);
+        if (candidates.isEmpty()) return List.of();
+
+        var matches = new ArrayList<SymbolId>();
+        for (var candidate : candidates) {
+            if (owner.equals(candidate.owner().orElse(null)) && candidate.name().equals(name)
+                    && kinds.contains(candidate.kind()) && visibleAt(candidate, useModel, cutoff)) {
+                matches.add(candidate.id());
+            }
+        }
+        return matches;
     }
 
     private boolean visibleAt(DeclInfo declaration, SymbolId useModel, SourceRange cutoff) {
