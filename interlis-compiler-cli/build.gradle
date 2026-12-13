@@ -18,24 +18,8 @@ dependencies {
 
 application { applicationName = 'interlis-compiler' }
 
-def revision = providers.exec {
-    workingDir rootProject.projectDir
-    commandLine 'git', 'rev-parse', '--verify', 'HEAD'
-    ignoreExitValue = true
-}.standardOutput.asText.map { it.trim() }
-def revisionFile = layout.buildDirectory.file('generated/revision/guru/interlis/cli/build-revision.txt')
-def writeRevision = tasks.register('writeBuildRevision') {
-    inputs.property 'revision', revision
-    outputs.file revisionFile
-    doLast {
-        def file = revisionFile.get().asFile
-        file.parentFile.mkdirs()
-        file.setText(revision.get(), 'US-ASCII')
-    }
-}
 tasks.named('processResources') {
-    dependsOn writeRevision
-    from layout.buildDirectory.dir('generated/revision')
+    from(rootProject.tasks.named('writeBuildRevision')) { into 'guru/interlis/cli' }
 }
 
 def versionManifest = layout.buildDirectory.file('version/version-manifest.json')

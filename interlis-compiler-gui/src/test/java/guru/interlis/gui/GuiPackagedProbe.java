@@ -1,17 +1,16 @@
 package guru.interlis.gui;
 
+import guru.interlis.model.VersionManifest;
+
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JDialog;
-import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
-import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
-import javax.swing.JTree;
+import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
-import javax.swing.tree.TreePath;
 import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.awt.Container;
@@ -52,92 +51,74 @@ public final class GuiPackagedProbe {
         Files.writeString(repository.resolve("SharedModel.ili"),
                 "INTERLIS 2.4; MODEL SharedModel AT \"x\" VERSION \"1\" = DOMAIN TextValue = TEXT*20; END SharedModel.");
         Path invalid = Files.writeString(workspace.resolve("Invalid Local.ili"),
-                "!! ä 🦊\r\nINTERLIS 2.4; MODEL InvalidLocal AT \"x\" VERSION \"1\" = IMPORTS MissingModel; END InvalidLocal.");
+                "!! ä 🦊\r\nINTERLIS 2.4; MODEL InvalidLocal AT \"x\" VERSION \"1\" = TOPIC T = CLASS C = value : MissingModel; END C; END T; END InvalidLocal.");
+        require(Files.readString(workspace.resolve("INTERLIS Compiler.app/Contents/Licenses/JetBrainsMono-OFL.txt"))
+                .contains("SIL OPEN FONT LICENSE"), "packaged font licence");
         GuiMain.main(new String[0]);
         MainFrame frame = waitFor(() -> Arrays.stream(Window.getWindows()).filter(MainFrame.class::isInstance)
                 .map(MainFrame.class::cast).filter(MainFrame::isShowing).findFirst().orElse(null));
         try {
+            SwingUtilities.invokeLater(() -> frame.getJMenuBar().getMenu(1).getItem(0).doClick());
+            var about = waitForDialog(frame, "About");
+            SwingUtilities.invokeAndWait(() -> {
+                var text = (JTextArea) about.getMessage();
+                require(!text.isEditable() && text.getText().contains("Version " + VersionManifest.current().toolVersion()),
+                        "compiler version in About");
+                System.out.println(text.getText());
+                about.setValue(JOptionPane.OK_OPTION);
+            });
             SwingUtilities.invokeAndWait(() -> drop(frame, invalid));
-            await(frame, "session-inputs", "1 files");
+            await(frame, "session-status", "Ready");
             SwingUtilities.invokeAndWait(() -> press(frame, "compile"));
-            await(frame, "session-status", "Rejected");
+            await(frame, "session-status", "failed");
             SwingUtilities.invokeAndWait(() -> {
                 var table = component(frame, "problems", JTable.class);
                 require(table.getRowCount() > 0, "real compiler problems");
                 table.setRowSelectionInterval(0, 0);
-                var source = component(frame, "source-preview", JTextArea.class);
+                var source = component(frame, "source-preview", JTextPane.class);
                 require(!source.isEditable() && source.getText().contains("MissingModel"), "diagnostic source preview");
                 requireMarkVisible(source, "MissingModel");
+                require(source.getFont().getFamily().equals("JetBrains Mono") && source.getFont().getSize() == 14,
+                        "JetBrains Mono 14");
+                require(GuiMain.class.getResource("JetBrainsMono-Regular.ttf").getProtocol().equals("jrt"),
+                        "font in the linked application");
                 capture(frame, workspace.resolve("check.png"));
                 var files = component(frame, "local-files", JList.class);
                 files.setSelectedIndex(0);
-                press(frame, "remove-files");
-                component(frame, "work-areas", JTabbedPane.class).setSelectedIndex(2);
+                files.getActionMap().get("remove-files").actionPerformed(null);
             });
-            await(frame, "session-inputs", "0 files");
-
-            SwingUtilities.invokeLater(() -> press(frame, "add-repository"));
-            JOptionPane dialog = waitFor(() -> Arrays.stream(frame.getOwnedWindows())
-                    .filter(JDialog.class::isInstance).map(JDialog.class::cast)
-                    .filter(window -> window.isShowing() && window.getTitle().equals("Add repository"))
-                    .map(GuiPackagedProbe::optionPane).findFirst().orElse(null));
+            await(frame, "session-status", "Add or drop");
+            SwingUtilities.invokeLater(() -> frame.getJMenuBar().getMenu(0).getItem(4).doClick());
+            var dialog = waitForDialog(frame, "Compiler settings");
+            Path root = Files.move(repository.resolve("PackageRoot.ili"), workspace.resolve("PackageRoot.ili"));
             SwingUtilities.invokeAndWait(() -> {
-                dialog.setInputValue(repository.toString());
+                component(dialog, "settings-repositories", JTextArea.class).setText(repository.toString());
                 dialog.setValue(JOptionPane.OK_OPTION);
             });
-            await(frame, "session-inputs", "1 enabled");
-            SwingUtilities.invokeAndWait(() -> press(frame, "reload-repositories"));
-            await(frame, "repository-counts", "1/1 indexes loaded");
+            SwingUtilities.invokeAndWait(() -> drop(frame, root));
+            await(frame, "session-status", "Inputs changed");
+            await(frame, "source-location", "PackageRoot.ili");
             SwingUtilities.invokeAndWait(() -> {
-                var catalog = component(frame, "repository-catalog", JTable.class);
-                require(catalog.getRowCount() == 2, "indexed model rows");
-                for (int row = 0; row < catalog.getRowCount(); row++) {
-                    if (catalog.getValueAt(row, 0).equals("PackageRoot")) {
-                        catalog.setRowSelectionInterval(row, row);
-                        break;
-                    }
-                }
-                require(catalog.getSelectedRow() >= 0, "selected exact root");
-                press(frame, "repository-preview");
-            });
-            waitFor(() -> {
-                var panel = (Container) component(frame, "work-areas", JTabbedPane.class).getSelectedComponent();
-                var source = component(panel, "source-preview", JTextArea.class);
-                return source.getText().contains("IMPORTS SharedModel") ? source : null;
-            });
-            SwingUtilities.invokeAndWait(() -> {
-                capture(frame, workspace.resolve("repositories.png"));
-                press(frame, "repository-add-exact-root");
-                require(component(frame, "selected-repository-roots", JList.class).getModel().getSize() == 1, "repository-only root");
-                require(component(frame, "session-status", JLabel.class).getText().contains("Rejected"), "no implicit compile");
+                require(component(frame, "source-preview", JTextPane.class).getText().contains("IMPORTS SharedModel"),
+                        "local preview");
                 press(frame, "compile");
             });
-            await(frame, "session-status", "Succeeded");
+            await(frame, "session-status", "succeeded");
             SwingUtilities.invokeAndWait(() -> {
-                component(frame, "work-areas", JTabbedPane.class).setSelectedIndex(1);
-                var tree = component(frame, "dependency-tree", JTree.class);
-                var model = tree.getModel();
-                Object hidden = model.getRoot();
-                Object root = model.getChild(hidden, 0);
-                require(root.toString().startsWith("PackageRoot"), "explicit package root in captured graph");
-                var rootPath = new TreePath(new Object[]{hidden, root});
-                tree.expandPath(rootPath);
-                Object imported = model.getChild(root, 0);
-                require(imported.toString().startsWith("SharedModel"), "actual resolved import");
-                tree.setSelectionPath(rootPath.pathByAddingChild(imported));
-                String overview = component(frame, "dependency-overview", JTextArea.class).getText();
-                require(overview.contains("SharedModel.ili") && overview.contains("Repository"), "actual import source");
-                capture(frame, workspace.resolve("dependencies.png"));
+                require(component(frame, "problems", JTable.class).getRowCount() == 0, "resolved import");
+                require(component(frame, "source-preview", JTextPane.class).getText().contains("IMPORTS SharedModel"),
+                        "new run source");
+                capture(frame, workspace.resolve("success.png"));
             });
         } finally {
             SwingUtilities.invokeAndWait(() -> frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
         }
         require(!frame.isDisplayable(), "normal window close");
-        System.out.println("GUI_PACKAGED_PASS checkProblems=true sourceMarkVisible=true exactRepositoryRoot=true capturedImport=true nativeWindowClosed=true"
+        System.out.println("GUI_PACKAGED_PASS checkProblems=true sourceMarkVisible=true bundledFont=true resolvedImport=true nativeWindowClosed=true"
                 + " java.home=" + javaHome + " user.dir=" + System.getProperty("user.dir"));
     }
 
-    private static void requireMarkVisible(JTextArea source, String token) {
+    private static void requireMarkVisible(JTextPane source, String token) {
         var mark = Arrays.stream(source.getHighlighter().getHighlights())
                 .filter(span -> span.getEndOffset() > span.getStartOffset()).findFirst().orElseThrow();
         int offset = source.getText().indexOf(token);
@@ -155,6 +136,13 @@ public final class GuiPackagedProbe {
         var button = component(frame, name, JButton.class);
         require(button.isEnabled(), name + " enabled");
         button.doClick();
+    }
+
+    private static JOptionPane waitForDialog(MainFrame frame, String title) throws Exception {
+        return waitFor(() -> Arrays.stream(frame.getOwnedWindows())
+                .filter(JDialog.class::isInstance).map(JDialog.class::cast)
+                .filter(window -> window.isShowing() && window.getTitle().equals(title))
+                .map(GuiPackagedProbe::optionPane).findFirst().orElse(null));
     }
 
     private static JOptionPane optionPane(Container parent) {

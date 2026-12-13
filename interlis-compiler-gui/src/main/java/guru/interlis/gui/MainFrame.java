@@ -5,48 +5,35 @@ import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
 
 import guru.interlis.compiler.CompilationOutcome;
-import guru.interlis.compiler.WarningPolicy;
-import guru.interlis.diagnostics.DiagnosticLanguage;
 import guru.interlis.diagnostics.Severity;
 import guru.interlis.execution.RunContextFactory;
 import guru.interlis.gui.application.CompileResult;
 import guru.interlis.gui.application.CompileService;
 import guru.interlis.gui.application.SessionOptions;
 import guru.interlis.gui.controller.SessionController;
-import guru.interlis.gui.presentation.SourcePreviewModel;
 import guru.interlis.gui.infrastructure.GuiSettings;
 import guru.interlis.gui.infrastructure.GuiSettingsStore;
-import guru.interlis.repository.RepositoryCacheConfiguration;
-import guru.interlis.repository.FetchPolicy;
-import guru.interlis.repository.RepositoryConfig;
+import guru.interlis.model.VersionManifest;
 
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
-import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JFileChooser;
-import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JProgressBar;
-import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
-import javax.swing.JTabbedPane;
-import javax.swing.JRadioButtonMenuItem;
-import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
+import javax.swing.UIManager;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -57,9 +44,8 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -68,34 +54,18 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 final class MainFrame extends JFrame {
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
-
-    private final JTabbedPane views = new JTabbedPane();
-    private final JLabel inputs = new JLabel();
     private final JLabel status = new JLabel();
-    private final JLabel settingsWarning = new JLabel();
-    private final JProgressBar progress = new JProgressBar();
-    private final JButton showLog = new JButton("Show log");
     private final Optional<WindowPreferences> preferences;
-    private final java.util.EnumMap<DiagnosticLanguage, JRadioButtonMenuItem> languageItems =
-            new java.util.EnumMap<>(DiagnosticLanguage.class);
     private GuiSettings.Theme theme;
     private Optional<Path> lastDirectory;
     private boolean initialized;
-    private JDialog logWindow;
-    private JTextArea logText;
+    private String warning;
     private final SessionController session;
     private final CheckInputsPanel check;
-    private final DependenciesPanel dependencies;
-    private final RepositoriesPanel repositories;
-    private JDialog sourceInspector;
-    private SourcePreviewPanel inspectorPreview;
-    private CompileResult displayedResult;
     private final Action add;
     private final Action compile;
     private final Action cancel;
-    private final Action offline;
-    private final Action rejectWarnings;
+    private final JButton run = new JButton();
     private final Action settings;
 
     MainFrame(Path directory, CompileService backend) {
@@ -120,21 +90,19 @@ final class MainFrame extends JFrame {
         }
         theme = saved.theme();
         lastDirectory = saved.lastDirectory();
-        settingsWarning.setName("settings-warning");
-        settingsWarning.putClientProperty("html.disable", true);
-        showSettingsWarning(warning);
+        this.warning = warning;
         preferences = store.map(value -> new WindowPreferences(value, this::showSettingsWarning));
         session = new SessionController(Executors.newSingleThreadExecutor(Thread.ofPlatform().name("interlis-session").factory()),
                 backend, discovery, RunContextFactory.defaults(), directory, saved.session(), this::render);
         setName("compiler-window");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        setMinimumSize(new Dimension(1000, 700));
-        setSize(1280, 860);
+        setMinimumSize(new Dimension(640, 470));
+        setSize(1000, 690);
         setLocationRelativeTo(null);
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {
-                repositories.close();
+                check.close();
                 session.close();
                 persistPreferences();
                 preferences.ifPresent(WindowPreferences::close);
@@ -144,58 +112,25 @@ final class MainFrame extends JFrame {
         add = action("Add files…", event -> chooseFiles());
         compile = action("Compile", event -> session.compile());
         cancel = action("Cancel", event -> session.cancel());
-        offline = action("Offline", event -> toggleOffline());
-        rejectWarnings = action("Reject warnings", event -> {
-            var options = session.view().options();
-            session.updateOptions(options.withWarnings(options.warnings() == WarningPolicy.REJECT_WARNINGS
-                    ? WarningPolicy.ALLOW_WARNINGS : WarningPolicy.REJECT_WARNINGS));
-        });
         settings = action("Settings…", event -> editSettings());
-        setJMenuBar(menuBar(settings));
+        setJMenuBar(menuBar());
 
-        var toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 8));
-        toolbar.setName("session-actions");
+        var toolbar = javax.swing.Box.createHorizontalBox();
         toolbar.add(button(add, "add-files"));
-        toolbar.add(button(compile, "compile"));
-        toolbar.add(button(cancel, "cancel"));
-        toolbar.add(new JToggleButton(offline));
-        toolbar.add(button(settings, "compiler-settings"));
-        inputs.setName("session-inputs");
-        inputs.setBorder(BorderFactory.createEmptyBorder(0, 12, 8, 12));
-        var header = new JPanel(new BorderLayout());
-        header.add(toolbar, BorderLayout.NORTH);
-        header.add(inputs, BorderLayout.SOUTH);
-        add(header, BorderLayout.NORTH);
-
-        views.setName("work-areas");
-        check = new CheckInputsPanel(session, add, clipboard);
-        views.addTab("Check", check);
-        dependencies = new DependenciesPanel(this::showSourceInspector, range -> {
-            check.showRelated(range);
-            views.setSelectedIndex(0);
-        });
-        views.addTab("Dependencies", dependencies);
-        repositories = new RepositoriesPanel(session, directory);
-        views.addTab("Repositories", repositories);
-        add(views, BorderLayout.CENTER);
-
+        toolbar.add(javax.swing.Box.createHorizontalStrut(8));
+        run.setName("compile");
+        toolbar.add(run);
+        toolbar.add(javax.swing.Box.createHorizontalGlue());
+        check = new CheckInputsPanel(session, clipboard);
         status.setName("session-status");
-        status.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
-        var footer = new JPanel(new BorderLayout());
-        footer.add(status, BorderLayout.CENTER);
-        showLog.setName("show-run-log");
-        showLog.addActionListener(event -> showRunLog());
-        progress.setName("compile-progress");
-        progress.setIndeterminate(true);
-        progress.setPreferredSize(new Dimension(100, 16));
-        var activity = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 4));
-        activity.add(progress);
-        activity.add(showLog);
-        footer.add(activity, BorderLayout.EAST);
-        footer.add(settingsWarning, BorderLayout.NORTH);
-        add(footer, BorderLayout.SOUTH);
+        status.putClientProperty("html.disable", true);
+        var panel = new JPanel(new BorderLayout(0, 14));
+        panel.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
+        panel.add(toolbar, BorderLayout.NORTH);
+        panel.add(check, BorderLayout.CENTER);
+        panel.add(status, BorderLayout.SOUTH);
+        setContentPane(panel);
         setTransferHandler(new FileDrop());
-        session.configureRepositories(saved.repositories());
         render(session.view());
         WindowPreferences.restore(this, saved);
         initialized = true;
@@ -206,75 +141,58 @@ final class MainFrame extends JFrame {
         add.setEnabled(idle);
         compile.setEnabled(view.canCompile());
         cancel.setEnabled(view.job() == SessionController.Job.COMPILING);
-        offline.setEnabled(idle);
         settings.setEnabled(idle);
-        progress.setVisible(view.job() == SessionController.Job.COMPILING || view.job() == SessionController.Job.CANCELLING);
-        showLog.setEnabled(view.last().isPresent());
-        languageItems.get(view.options().diagnosticLanguage()).setSelected(true);
-        offline.putValue(Action.SELECTED_KEY, view.options().repositories().fetchPolicy().offline());
-        rejectWarnings.setEnabled(idle);
-        rejectWarnings.putValue(Action.SELECTED_KEY, view.options().warnings() == WarningPolicy.REJECT_WARNINGS);
-        inputs.setText("Inputs: " + view.files().size() + " files · " + view.roots().size() + " explicit roots · "
-                + view.options().repositories().sources().size() + " enabled repositories");
-        String running = switch (view.job()) {
-            case IDLE -> "";
-            case ADDING -> " · Reading inputs…";
-            case COMPILING -> " · Compiling…";
-            case CANCELLING -> " · Cancelling…";
+        run.setAction(idle || view.job() == SessionController.Job.ADDING ? compile : cancel);
+        check.render(view);
+        updateStatus(view);
+        if (initialized && idle) persistPreferences();
+    }
+
+    private void updateStatus(SessionController.View view) {
+        String summary = switch (view.job()) {
+            case ADDING -> "Reading files…";
+            case COMPILING -> "Compiling…";
+            case CANCELLING -> "Cancelling…";
+            case IDLE -> {
+                if (!view.notice().isEmpty()) yield view.notice();
+                if (view.files().isEmpty()) yield "Add or drop INTERLIS files to get started.";
+                if (view.outdated()) yield "Inputs changed. Compile again to update the messages.";
+                yield view.last().map(MainFrame::runSummary).orElse("Ready to compile.");
+            }
         };
-        String last = view.last().map(result -> runSummary(result) + " · " + TIME.format(result.completedAt())).orElse("None");
-        status.setText("Last run: " + last + running + (view.outdated() ? " · Inputs changed — compile again" : ""));
-        check.render(view, view.last().map(MainFrame::runSummary).orElse("Add INTERLIS files to start a check."));
-        CompileResult result = view.last().orElse(null);
-        if (result != displayedResult && sourceInspector != null) {
-            sourceInspector.setVisible(false);
-            inspectorPreview.clear("Select a source location.");
-        }
-        if (result != displayedResult && logWindow != null && logWindow.isVisible()) {
-            logText.setText(RunLog.text(result));
-            logText.setCaretPosition(0);
-        }
-        displayedResult = result;
-        dependencies.render(result);
-        repositories.render(view);
-        if (initialized && idle) {
-            persistPreferences();
-        }
+        String value = warning.isEmpty() ? summary : warning + "  " + summary;
+        status.setText(value);
+        status.setToolTipText(value);
     }
 
     private static String runSummary(CompileResult result) {
         String outcome = switch (result.outcome()) {
             case CompileResult.Compiled(var compiled) -> switch (compiled) {
-                case CompilationOutcome.Succeeded ignored -> "Succeeded";
-                case CompilationOutcome.Rejected(var analysis, var rejection) -> "Rejected · "
-                        + String.join(", ", rejection.reasons().stream().map(reason -> display(reason.name())).toList());
-                case CompilationOutcome.Cancelled(var analysis, var reason) -> "Cancelled · " + display(reason.name());
+                case CompilationOutcome.Succeeded ignored -> "Compilation succeeded.";
+                case CompilationOutcome.Rejected(var analysis, var rejection) -> rejection.reasons().equals(
+                        java.util.Set.of(guru.interlis.compiler.RejectionReason.SOURCE_ERRORS)) ? "Compilation failed."
+                        : "Compilation failed (" + String.join(", ", rejection.reasons().stream()
+                                .map(reason -> display(reason.name())).toList()) + ").";
+                case CompilationOutcome.Cancelled(var analysis, var reason) -> "Cancelled (" + display(reason.name()) + ").";
                 case CompilationOutcome.Failed(var id, var diagnostic) -> "Internal failure " + id.value();
             };
-            case CompileResult.InputFailed(var problems) -> "Input failure · " + String.join(", ",
-                    problems.stream().map(problem -> problem.path().getFileName() + " · " + problem.message()).toList());
-            case CompileResult.RepositoryRejected(var rejection) -> "Repository resolution rejected · "
-                    + display(rejection.problems().getFirst().reason().name());
-            case CompileResult.ResolutionStale ignored -> "Repository resolution became stale";
-            case CompileResult.Cancelled(var reason) -> "Cancelled · " + display(reason.name());
-            case CompileResult.Failed ignored -> "Internal failure";
+            case CompileResult.InputFailed(var problems) -> "Cannot read " + String.join(", ", problems.stream()
+                    .map(problem -> problem.path().getFileName() + " — " + problem.message()).toList());
+            case CompileResult.RepositoryRejected rejected -> "Import resolution failed ("
+                    + display(rejected.rejection().problems().getFirst().reason().name()) + ").";
+            case CompileResult.ResolutionStale ignored -> "Model sources changed. Compile again.";
+            case CompileResult.Cancelled(var reason) -> "Cancelled (" + display(reason.name()) + ").";
+            case CompileResult.Failed ignored -> "Internal failure.";
         };
-        long errors = result.diagnostics().stream().filter(diagnostic -> diagnostic.severity() == Severity.ERROR).count();
-        long warnings = result.diagnostics().stream().filter(diagnostic -> diagnostic.severity() == Severity.WARNING).count();
-        return outcome + " · " + errors + " errors · " + warnings + " warnings · "
-                + String.format(Locale.ROOT, "%.2f s", result.elapsed().toMillis() / 1000.0);
+        if (!(result.outcome() instanceof CompileResult.Compiled) && result.diagnostics().isEmpty()) return outcome;
+        long errors = result.diagnostics().stream().filter(d -> d.severity() == Severity.ERROR).count();
+        long warnings = result.diagnostics().stream().filter(d -> d.severity() == Severity.WARNING).count();
+        return outcome + " " + errors + (errors == 1 ? " error, " : " errors, ")
+                + warnings + (warnings == 1 ? " warning." : " warnings.");
     }
 
     private static String display(String name) {
         return name.toLowerCase(Locale.ROOT).replace('_', ' ');
-    }
-
-    private void toggleOffline() {
-        var options = session.view().options();
-        var policy = options.repositories().fetchPolicy();
-        session.updateOptions(new SessionOptions(new RepositoryConfig(options.repositories().sources(),
-                new FetchPolicy(!policy.offline(), policy.maxBytes(), policy.connectTimeout(), policy.readTimeout(), policy.requestTimeout())),
-                options.cache(), options.proxy(), options.warnings(), options.diagnosticLanguage()));
     }
 
     private void chooseFiles() {
@@ -289,26 +207,10 @@ final class MainFrame extends JFrame {
     }
 
     void addFiles(List<Path> paths) {
-        views.setSelectedIndex(0);
         session.addFiles(paths);
     }
 
-    private void showSourceInspector(SourcePreviewModel model) {
-        if (sourceInspector == null) {
-            sourceInspector = new JDialog(this, "Captured source");
-            sourceInspector.setName("dependency-source-inspector");
-            sourceInspector.setDefaultCloseOperation(JDialog.HIDE_ON_CLOSE);
-            inspectorPreview = new SourcePreviewPanel();
-            sourceInspector.add(inspectorPreview);
-            sourceInspector.setSize(780, 500);
-            sourceInspector.setLocationRelativeTo(this);
-        }
-        inspectorPreview.show(model);
-        sourceInspector.setVisible(true);
-        sourceInspector.toFront();
-    }
-
-    private JMenuBar menuBar(Action settings) {
+    private JMenuBar menuBar() {
         var menus = new JMenuBar();
         var file = new JMenu("File");
         int shortcut = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
@@ -316,43 +218,37 @@ final class MainFrame extends JFrame {
         file.add(compile).setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, shortcut));
         file.add(cancel).setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0));
         file.addSeparator();
-        file.add(action("Close", event -> dispose()));
+        var preferences = file.add(settings);
+        preferences.setName("compiler-settings");
+        preferences.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, shortcut));
+        file.add(action("Close", event -> dispose())).setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_W, shortcut));
         menus.add(file);
-        var view = new JMenu("View");
-        String[] titles = {"Check", "Dependencies", "Repositories"};
-        for (int index = 0; index < titles.length; index++) {
-            String title = titles[index];
-            view.add(action(title, event -> views.setSelectedIndex(views.indexOfTab(title))))
-                    .setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_1 + index, shortcut));
-        }
-        menus.add(view);
-        var preferences = new JMenu("Settings");
-        preferences.add(new JCheckBoxMenuItem(rejectWarnings));
-        var language = new JMenu("Diagnostic language");
-        var languages = new ButtonGroup();
-        for (DiagnosticLanguage value : List.of(DiagnosticLanguage.EN, DiagnosticLanguage.DE)) {
-            var item = new JRadioButtonMenuItem(action(value == DiagnosticLanguage.EN ? "English" : "German",
-                    event -> session.setDiagnosticLanguage(value)));
-            item.setName("diagnostic-language-" + value.name());
-            item.setSelected(session.view().options().diagnosticLanguage() == value);
-            languageItems.put(value, item);
-            languages.add(item);
-            language.add(item);
-        }
-        preferences.add(language);
-        preferences.add(settings);
-        menus.add(preferences);
         var help = new JMenu("Help");
-        help.add(action("About INTERLIS Compiler", event -> JOptionPane.showMessageDialog(MainFrame.this,
-                "INTERLIS Compiler", "About", JOptionPane.INFORMATION_MESSAGE)));
+        help.add(action("About INTERLIS Compiler", event -> showAbout()));
         menus.add(help);
         return menus;
     }
 
+    private void showAbout() {
+        var text = new JTextArea("INTERLIS Compiler\nVersion " + VersionManifest.current().toolVersion());
+        try (var resource = MainFrame.class.getResourceAsStream("build-revision.txt")) {
+            if (resource != null) {
+                String revision = new String(resource.readNBytes(65), StandardCharsets.US_ASCII);
+                if (revision.matches("[0-9a-f]{40}|[0-9a-f]{64}")) text.append("\nGit SHA " + revision);
+            }
+        } catch (IOException unavailable) {
+            // As in the CLI, a build without revision metadata still identifies the tool version.
+        }
+        text.setEditable(false);
+        text.setOpaque(false);
+        text.setBorder(null);
+        text.setFont(UIManager.getFont("Label.font"));
+        text.setCaretPosition(0);
+        JOptionPane.showMessageDialog(this, text, "About", JOptionPane.INFORMATION_MESSAGE);
+    }
+
     private void editSettings() {
-        Path home = Path.of(System.getProperty("user.home"));
-        Path suggestedCache = RepositoryCacheConfiguration.defaults(home).directory().orElseThrow();
-        SettingsDialog.edit(this, theme, session.view().options(), suggestedCache)
+        SettingsDialog.edit(this, theme, session.view().options())
                 .ifPresent(choice -> applySettings(choice.theme(), choice.options()));
     }
 
@@ -367,41 +263,27 @@ final class MainFrame extends JFrame {
             }
             theme = chosenTheme;
             FlatLaf.updateUI();
+            check.refreshTheme();
         }
         session.updateOptions(chosenOptions);
         persistPreferences();
     }
 
     static boolean setupTheme(GuiSettings.Theme theme) {
-        return theme == GuiSettings.Theme.DARK ? FlatDarkLaf.setup() : FlatLightLaf.setup();
+        boolean installed = theme == GuiSettings.Theme.DARK ? FlatDarkLaf.setup() : FlatLightLaf.setup();
+        javax.swing.UIManager.put("SplitPaneDivider.style", "plain");
+        return installed;
     }
 
     private void persistPreferences() {
         var view = session.view();
-        preferences.ifPresent(saver -> saver.save(new GuiSettings(theme, view.options(), view.repositories(),
+        preferences.ifPresent(saver -> saver.save(new GuiSettings(theme, view.options(),
                 WindowPreferences.bounds(this), WindowPreferences.dividers(this), lastDirectory)));
     }
 
     private void showSettingsWarning(String warning) {
-        settingsWarning.setText(warning);
-        settingsWarning.setVisible(!warning.isEmpty());
-    }
-
-    private void showRunLog() {
-        if (logWindow == null) {
-            logWindow = new JDialog(this, "Compiler run log");
-            logWindow.setName("compiler-run-log");
-            logWindow.setDefaultCloseOperation(JDialog.HIDE_ON_CLOSE);
-            logText = new JTextArea();
-            logText.setName("compiler-run-log-text");
-            logText.setEditable(false);
-            logWindow.add(new JScrollPane(logText));
-            logWindow.setSize(720, 440);
-            logWindow.setLocationRelativeTo(this);
-        }
-        logText.setText(RunLog.text(displayedResult));
-        logText.setCaretPosition(0);
-        logWindow.setVisible(true);
+        this.warning = warning;
+        updateStatus(session.view());
     }
 
     private static JButton button(Action action, String name) {

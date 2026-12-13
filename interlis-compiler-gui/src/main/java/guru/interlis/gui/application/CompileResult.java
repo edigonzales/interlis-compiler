@@ -6,16 +6,13 @@ import guru.interlis.workspace.WorkspaceCapture;
 import guru.interlis.workspace.resolution.PreparedClosure;
 import guru.interlis.diagnostics.Diagnostic;
 import guru.interlis.execution.CancellationReason;
-import guru.interlis.execution.RunEvent;
 import guru.interlis.repository.ContentDigest;
 import guru.interlis.repository.RepositoryResolutionOutcome;
-import guru.interlis.repository.RepositorySearchStep;
 import guru.interlis.repository.ResolutionLock;
 import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceText;
+import guru.interlis.syntax.SyntaxSnapshot;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,24 +23,27 @@ import java.util.Optional;
  * The capture, when present, is the strict preparation actually supplied to the compiler.
  * The actual compiler outcome supplies the gate decision and request diagnostics.
  */
-public record CompileResult(CompileRequest request, Instant completedAt, Duration elapsed, Outcome outcome,
+public record CompileResult(CompileRequest request, Outcome outcome,
                             Map<SourceId, SourceSnapshot> sources, Optional<WorkspaceCapture> capture,
-                            Optional<ResolutionLock> repositoryLock, List<RepositorySearchStep> repositorySteps,
-                            List<RunEvent> events) {
+                            Optional<ResolutionLock> repositoryLock) {
     public CompileResult {
         Objects.requireNonNull(request);
-        Objects.requireNonNull(completedAt);
-        Objects.requireNonNull(elapsed);
         Objects.requireNonNull(outcome);
         sources = Map.copyOf(sources);
         Objects.requireNonNull(capture);
         Objects.requireNonNull(repositoryLock);
-        repositorySteps = List.copyOf(repositorySteps);
-        events = List.copyOf(events);
     }
 
     public Optional<PreparedClosure> preparedClosure() {
         return capture.map(WorkspaceCapture::resolution);
+    }
+
+    /** Syntax from the same run, including partial resolution failures. */
+    public Optional<SyntaxSnapshot> syntax(SourceId id) {
+        if (outcome instanceof RepositoryRejected rejected && rejected.syntax().containsKey(id)) {
+            return Optional.of(rejected.syntax().get(id));
+        }
+        return capture.map(value -> value.reuse().previousSyntax().get(id));
     }
 
     public List<Diagnostic> diagnostics() {
@@ -55,12 +55,12 @@ public record CompileResult(CompileRequest request, Instant completedAt, Duratio
                         analysis.map(AnalysisSnapshot::requestDiagnostics).orElse(List.of());
                 case CompilationOutcome.Failed(var failureId, var error) -> List.of(error);
             };
-            case RepositoryRejected(var rejection) -> rejection.diagnostics();
+            case RepositoryRejected rejected -> rejected.rejection().diagnostics();
             default -> List.of();
         };
     }
 
-    public enum Origin { LOCAL_INPUT, REPOSITORY }
+    public enum Origin { LOCAL_INPUT, NEIGHBOUR, REPOSITORY }
 
     /** Original text and revision. A byte digest is present only when available from the loader. */
     public record SourceSnapshot(SourceText source, Optional<ContentDigest> digest, Origin origin) {
@@ -80,9 +80,10 @@ public record CompileResult(CompileRequest request, Instant completedAt, Duratio
         }
     }
 
-    public record RepositoryRejected(RepositoryResolutionOutcome.Rejected rejection) implements Outcome {
+    public record RepositoryRejected(RepositoryResolutionOutcome.Rejected rejection, Map<SourceId, SyntaxSnapshot> syntax) implements Outcome {
         public RepositoryRejected {
             Objects.requireNonNull(rejection);
+            syntax = Map.copyOf(syntax);
         }
     }
 

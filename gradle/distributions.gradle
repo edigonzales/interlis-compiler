@@ -31,6 +31,22 @@ configure([project(':interlis-model'), project(':interlis-compiler')]) { library
     }
 }
 
+def revision = providers.exec {
+    workingDir rootProject.projectDir
+    commandLine 'git', 'rev-parse', '--verify', 'HEAD'
+    ignoreExitValue = true
+}.standardOutput.asText.map { it.trim() }
+def revisionFile = layout.buildDirectory.file('generated/revision/build-revision.txt')
+tasks.register('writeBuildRevision') {
+    inputs.property 'revision', revision
+    outputs.file revisionFile
+    doLast {
+        def file = revisionFile.get().asFile
+        file.parentFile.mkdirs()
+        file.setText(revision.get(), 'US-ASCII')
+    }
+}
+
 evaluationDependsOn(':interlis-compiler-cli')
 evaluationDependsOn(':interlis-lsp')
 

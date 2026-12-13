@@ -5,16 +5,12 @@ import guru.interlis.diagnostics.DiagnosticLanguage;
 import guru.interlis.gui.application.ConfiguredRepository;
 import guru.interlis.gui.application.SessionOptions;
 import guru.interlis.repository.FetchPolicy;
-import guru.interlis.repository.RepositoryBase;
 import guru.interlis.repository.RepositoryCacheConfiguration;
-import guru.interlis.repository.RepositoryConfig;
 import guru.interlis.repository.RepositoryProxyConfiguration;
 import guru.interlis.repository.RepositorySource;
-import guru.interlis.repository.SourceLocator;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -94,7 +90,7 @@ public final class GuiSettingsStore {
         }
         var defaults = GuiSettings.defaults();
         var options = defaults.session();
-        var fetch = options.repositories().fetchPolicy();
+        var fetch = options.fetchPolicy();
         var repositories = new ArrayList<ConfiguredRepository>();
         int count = integer(p, "repositories.count", 0);
         if (count < 0 || count > MAX_REPOSITORIES) {
@@ -108,7 +104,6 @@ public final class GuiSettingsStore {
             }
             repositories.add(new ConfiguredRepository(source, flag(p, prefix + "enabled", true)));
         }
-        var enabled = repositories.stream().filter(ConfiguredRepository::enabled).map(ConfiguredRepository::source).toList();
         var policy = new FetchPolicy(flag(p, "network.offline", fetch.offline()), fetch.maxBytes(),
                 duration(p, "network.connect", fetch.connectTimeout()), duration(p, "network.read", fetch.readTimeout()),
                 optional(p, "network.request").map(Duration::parse));
@@ -120,7 +115,7 @@ public final class GuiSettingsStore {
             default -> throw new IllegalArgumentException("Unknown proxy mode");
         };
         var cache = new RepositoryCacheConfiguration(optional(p, "cache.directory").map(GuiSettingsStore::absolutePath));
-        var session = new SessionOptions(new RepositoryConfig(enabled, policy), cache, proxy,
+        var session = new SessionOptions(repositories, policy, cache, proxy,
                 WarningPolicy.valueOf(p.getProperty("warnings", options.warnings().name())),
                 DiagnosticLanguage.valueOf(p.getProperty("diagnostics.language", options.diagnosticLanguage().name())));
         Optional<GuiSettings.Bounds> bounds = Optional.empty();
@@ -136,7 +131,7 @@ public final class GuiSettingsStore {
             }
         });
         return new GuiSettings(GuiSettings.Theme.valueOf(p.getProperty("theme", defaults.theme().name())), session,
-                repositories, bounds, dividers, optional(p, "file.lastDirectory").map(GuiSettingsStore::absolutePath));
+                bounds, dividers, optional(p, "file.lastDirectory").map(GuiSettingsStore::absolutePath));
     }
 
     private static Properties encode(GuiSettings settings) {
@@ -146,7 +141,7 @@ public final class GuiSettingsStore {
         var options = settings.session();
         p.setProperty("diagnostics.language", options.diagnosticLanguage().name());
         p.setProperty("warnings", options.warnings().name());
-        var policy = options.repositories().fetchPolicy();
+        var policy = options.fetchPolicy();
         p.setProperty("network.offline", Boolean.toString(policy.offline()));
         p.setProperty("network.connect", policy.connectTimeout().toString());
         p.setProperty("network.read", policy.readTimeout().toString());
@@ -161,12 +156,12 @@ public final class GuiSettingsStore {
                 p.setProperty("proxy.port", Integer.toString(port));
             }
         }
-        if (settings.repositories().size() > MAX_REPOSITORIES) {
+        if (options.repositories().size() > MAX_REPOSITORIES) {
             throw new IllegalArgumentException("Too many repositories");
         }
-        p.setProperty("repositories.count", Integer.toString(settings.repositories().size()));
-        for (int i = 0; i < settings.repositories().size(); i++) {
-            var configured = settings.repositories().get(i);
+        p.setProperty("repositories.count", Integer.toString(options.repositories().size()));
+        for (int i = 0; i < options.repositories().size(); i++) {
+            var configured = options.repositories().get(i);
             String prefix = "repository." + i + ".";
             var source = repository(configured.source().base().uri().toString());
             if (!source.equals(configured.source())) {
@@ -187,21 +182,8 @@ public final class GuiSettingsStore {
     }
 
     private static RepositorySource repository(String value) {
-        URI uri = URI.create(value);
-        if (!uri.isAbsolute() || uri.isOpaque() || uri.getRawUserInfo() != null || uri.getRawQuery() != null
-                || uri.getRawFragment() != null || uri.getPath() == null || !uri.getPath().endsWith("/")) {
-            throw new IllegalArgumentException("Invalid repository base");
-        }
-        switch (uri.getScheme()) {
-            case "file" -> absolutePath(Path.of(uri).toString());
-            case "http", "https" -> {
-                if (uri.getHost() == null) {
-                    throw new IllegalArgumentException("Invalid repository host");
-                }
-            }
-            default -> throw new IllegalArgumentException("Invalid repository scheme");
-        }
-        return new RepositorySource(new RepositoryBase(uri), new SourceLocator(uri.resolve("ilimodels.xml").toString()));
+        if (!value.endsWith("/")) throw new IllegalArgumentException("Invalid saved repository base");
+        return ConfiguredRepository.source(value);
     }
 
     private static Path absolutePath(String value) {

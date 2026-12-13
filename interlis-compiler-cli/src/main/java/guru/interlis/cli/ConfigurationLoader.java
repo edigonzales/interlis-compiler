@@ -2,6 +2,7 @@ package guru.interlis.cli;
 
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.repository.*;
+import guru.interlis.repository.internal.LocalModelDiscovery;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -10,7 +11,6 @@ import java.util.*;
 
 /** Explicit UTF-8 properties configuration: CLI overrides file, then profile defaults. */
 public final class ConfigurationLoader {
-    private static final String DEFAULT_REPOSITORY = "https://models.interlis.ch/";
     /** Setting provenance, without retaining configuration text or credentials. */
     public enum Origin { CLI, CONFIGURATION_FILE, PROFILE_DEFAULT }
 
@@ -97,7 +97,7 @@ public final class ConfigurationLoader {
             }
         }
         if (!options.containsKey("--repository")) {
-            options.put("--repository", List.of(List.of(DEFAULT_REPOSITORY)));
+            options.put("--repository", List.of(List.of(LocalModelDiscovery.DEFAULT_REPOSITORY)));
             origins.put("--repository", Origin.PROFILE_DEFAULT);
         }
         RepositoryNetworkOptions.normalize(options, origins);

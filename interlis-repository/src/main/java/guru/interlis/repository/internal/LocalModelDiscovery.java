@@ -1,4 +1,4 @@
-package guru.interlis.cli;
+package guru.interlis.repository.internal;
 
 import guru.interlis.execution.CancellationReason;
 import guru.interlis.execution.CancellationToken;
@@ -25,21 +25,28 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
 /** Discovers loose model files beside the explicitly supplied sources. */
-final class LocalModelDiscovery {
+public final class LocalModelDiscovery {
+    public static final String DEFAULT_REPOSITORY = "https://models.interlis.ch/";
+
     private final FileSourceLoader loader;
 
-    LocalModelDiscovery(CliEnvironment environment) {
-        loader = new FileSourceLoader(environment.workingDirectory());
+    public LocalModelDiscovery(Path workingDirectory) {
+        loader = new FileSourceLoader(workingDirectory);
     }
 
-    List<ModelHeader> scan(Set<SourceId> inputs, RepositoryResolveOptions options,
+    /**
+     * Scans only the immediate input directories, in input order. Returns immutable headers in
+     * path order and adds their byte digests to sourcePins. Callbacks run synchronously, including
+     * the host check for every decoded candidate, even if no model is ultimately selected.
+     * Cancellation and load failures propagate. Only optional, unpinned invalid UTF-8 is skipped.
+     */
+    public List<ModelHeader> scan(Set<SourceId> inputs, RepositoryResolveOptions options,
                            Map<SourceId, ContentDigest> sourcePins, long remainingEntries,
-                           Optional<Path> lockOutput,
+                           Consumer<Path> checkCandidate,
                            Consumer<Path> directorySearch, Consumer<Path> skippedInvalidEncoding,
                            CancellationToken token) {
         var directories = new LinkedHashSet<Path>();
@@ -84,9 +91,7 @@ final class LocalModelDiscovery {
                 skippedInvalidEncoding.accept(path);
                 continue;
             }
-            if (lockOutput.filter(target -> OutputPlanner.sameFile(path, target)).isPresent()) {
-                throw new CliUsageException("lock output collides with a local model source");
-            }
+            checkCandidate.accept(path);
             var declarations = SyntaxServices.scanModels(source.text(), token);
             if (!declarations.isEmpty()) {
                 sourcePins.putIfAbsent(id, new ContentDigest("sha256", source.byteSha256()));

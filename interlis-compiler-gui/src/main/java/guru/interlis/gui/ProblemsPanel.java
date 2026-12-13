@@ -1,347 +1,228 @@
 package guru.interlis.gui;
 
-import guru.interlis.diagnostics.DiagnosticId;
 import guru.interlis.diagnostics.DiagnosticLanguage;
 import guru.interlis.diagnostics.Severity;
 import guru.interlis.gui.application.CompileResult;
 import guru.interlis.gui.presentation.DiagnosticPresenter;
-import guru.interlis.gui.presentation.SourcePreviewModel;
-import guru.interlis.source.SourcePosition;
 import guru.interlis.source.SourceRange;
 
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
-import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
+import javax.swing.SwingConstants;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.TableRowSorter;
 import java.awt.BorderLayout;
-import java.awt.FlowLayout;
-import java.util.EnumSet;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 
 final class ProblemsPanel extends JPanel {
-    private static final String ALL = "All severities";
-    private final ProblemsTableModel tableModel = new ProblemsTableModel();
-    private final JTable table = new JTable(tableModel);
-    private final JComboBox<Object> severity = new JComboBox<>();
-    private final JTextField search = new JTextField(13);
-    private final JCheckBox group = new JCheckBox("Group related");
-    private final JLabel counts = new JLabel();
-    private final JLabel dependencyFilter = new JLabel();
-    private final JTextArea details = new JTextArea(7, 20);
-    private final JComboBox<DiagnosticPresenter.Related> locations = new JComboBox<>();
-    private final JComboBox<Reference> references = new JComboBox<>();
-    private final JButton openLocation = new JButton("Show location");
-    private final JButton openReference = new JButton("Go to diagnostic");
-    private final JButton copyMessage = new JButton("Copy message");
-    private final JButton copyDetails = new JButton("Copy details");
-    private final JButton clearFilters = new JButton("Clear filters");
-    private final JLabel navigationNotice = new JLabel();
-    private final SourcePreviewPanel preview = new SourcePreviewPanel();
+    private final ProblemsTableModel model = new ProblemsTableModel();
+    private final JTable table = new JTable(model) {
+        @Override public boolean getScrollableTracksViewportWidth() {
+            return getParent() != null && getMinimumSize().width <= getParent().getWidth();
+        }
+    };
+    private final JTextArea message = new JTextArea(2, 1);
+    private final JButton related = new JButton();
+    private final JPanel description = new JPanel(new BorderLayout(8, 0));
+    private final SourcePreviewPanel preview;
+    private final Runnable onSelection;
     private DiagnosticPresenter presenter;
-    private DiagnosticPresenter.Details selection;
-    private DiagnosticLanguage language;
     private CompileResult result;
-    private boolean refreshing;
-    private Optional<SourceRange> scope = Optional.empty();
+    private DiagnosticLanguage language;
+    private DiagnosticPresenter.Details selected;
+    private boolean visiting;
+    private boolean updating;
 
-    private record Reference(String label, DiagnosticId id) {
-        @Override
-        public String toString() {
-            return label + " · " + id.value();
-        }
-    }
-
-    ProblemsPanel(Consumer<String> copy) {
-        super(new BorderLayout());
-        setBorder(BorderFactory.createTitledBorder("Problems"));
+    ProblemsPanel(SourcePreviewPanel preview, Runnable onSelection, Consumer<String> clipboard) {
+        super(new BorderLayout(0, 8));
+        this.preview = preview;
+        this.onSelection = onSelection;
+        setMinimumSize(new Dimension(220, 160));
+        setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+        var title = new JLabel("Messages");
+        title.setFont(title.getFont().deriveFont(Font.BOLD));
+        title.setLabelFor(table);
+        add(title, BorderLayout.NORTH);
         table.setName("problems");
+        table.setRowHeight(28);
+        table.setShowGrid(false);
+        table.setFillsViewportHeight(true);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setDefaultRenderer(Object.class, new PlainTableRenderer());
-        var sorter = new TableRowSorter<>(tableModel);
-        sorter.setComparator(4, java.util.Comparator.comparingInt(SourcePosition::line)
-                .thenComparingInt(SourcePosition::character));
-        table.setRowSorter(sorter);
-        table.getColumnModel().getColumn(2).setPreferredWidth(250);
+        table.setAutoCreateRowSorter(true);
+        table.getTableHeader().setReorderingAllowed(false);
+        var renderer = new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
+                                                                       boolean focus, int row, int col) {
+                super.getTableCellRendererComponent(table, "", selected, focus, row, col);
+                putClientProperty("html.disable", true);
+                String label = value == null ? "" : value.toString();
+                if (value instanceof Severity) label = label.charAt(0) + label.substring(1).toLowerCase(java.util.Locale.ROOT);
+                setText(label);
+                setHorizontalAlignment(col >= 4 ? SwingConstants.RIGHT : SwingConstants.LEFT);
+                setToolTipText(col == 3 ? model.sourceDetailAt(table.convertRowIndexToModel(row)) : null);
+                return this;
+            }
+        };
+        int[] widths = {78, 116, 290, 112, 51, 71};
+        int[] minimum = {63, 97, 110, 64, 39, 59};
+        for (int i = 0; i < widths.length; i++) {
+            var column = table.getColumnModel().getColumn(i);
+            column.setCellRenderer(renderer);
+            column.setPreferredWidth(widths[i]);
+            column.setMinWidth(minimum[i]);
+        }
         table.getSelectionModel().addListSelectionListener(event -> {
-            if (!refreshing && !event.getValueIsAdjusting()) {
-                showSelection();
+            if (!updating && !event.getValueIsAdjusting()) selectMessage();
+        });
+        var scroll = new JScrollPane(table);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        add(scroll, BorderLayout.CENTER);
+        message.setName("diagnostic-message");
+        message.setEditable(false);
+        message.setLineWrap(true);
+        message.setWrapStyleWord(true);
+        message.setFont(title.getFont().deriveFont(Font.PLAIN));
+        message.setOpaque(false);
+        message.setBorder(BorderFactory.createEmptyBorder());
+        var full = new JScrollPane(message);
+        full.setBorder(BorderFactory.createEmptyBorder());
+        full.setOpaque(false);
+        full.getViewport().setOpaque(false);
+        description.add(full, BorderLayout.CENTER);
+        related.setName("related-location");
+        related.putClientProperty("JButton.buttonType", "borderless");
+        related.addActionListener(event -> navigate());
+        description.add(related, BorderLayout.EAST);
+        description.setVisible(false);
+        add(description, BorderLayout.SOUTH);
+        var copy = new AbstractAction("Copy message") {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (selected != null) clipboard.accept(selected.report());
+            }
+        };
+        var menu = new JPopupMenu();
+        menu.add(copy);
+        table.setComponentPopupMenu(menu);
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                if ((e.isPopupTrigger() || javax.swing.SwingUtilities.isRightMouseButton(e)) && row >= 0) {
+                    table.setRowSelectionInterval(row, row);
+                }
             }
         });
-
-        var filters = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 2));
-        severity.setName("diagnostic-severity");
-        severity.addItem(ALL);
-        for (Severity level : Severity.values()) {
-            severity.addItem(level);
-        }
-        severity.addActionListener(event -> refresh(selectedId()));
-        search.setName("diagnostic-search");
-        search.getAccessibleContext().setAccessibleName("Search diagnostics");
-        search.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent event) {
-                refresh(selectedId());
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent event) {
-                refresh(selectedId());
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent event) {
-                refresh(selectedId());
-            }
-        });
-        group.setName("group-diagnostics");
-        group.addActionListener(event -> refresh(selectedId()));
-        clearFilters.setName("reset-diagnostic-filter");
-        clearFilters.addActionListener(event -> resetFilters());
-        counts.setName("diagnostic-counts");
-        filters.add(severity);
-        filters.add(new JLabel("Search"));
-        filters.add(search);
-        filters.add(group);
-        var controls = new JPanel(new BorderLayout());
-        controls.add(filters, BorderLayout.NORTH);
-        dependencyFilter.setName("dependency-problem-filter");
-        dependencyFilter.putClientProperty("html.disable", true);
-        controls.add(buttons(clearFilters, counts, dependencyFilter), BorderLayout.SOUTH);
-
-        details.setName("diagnostic-details");
-        details.setEditable(false);
-        details.setLineWrap(true);
-        details.setWrapStyleWord(true);
-        var detailPanel = new JPanel(new BorderLayout());
-        detailPanel.setBorder(BorderFactory.createTitledBorder("Details"));
-        detailPanel.setMinimumSize(new java.awt.Dimension(245, 100));
-        detailPanel.add(new JScrollPane(details), BorderLayout.CENTER);
-        var commands = new JPanel();
-        commands.setLayout(new javax.swing.BoxLayout(commands, javax.swing.BoxLayout.Y_AXIS));
-        locations.setName("related-locations");
-        locations.setRenderer(new PlainListRenderer());
-        locations.setPreferredSize(new java.awt.Dimension(150, locations.getPreferredSize().height));
-        references.setName("diagnostic-references");
-        references.setRenderer(new PlainListRenderer());
-        references.setPreferredSize(new java.awt.Dimension(150, references.getPreferredSize().height));
-        locations.addActionListener(event -> updateActions());
-        references.addActionListener(event -> updateActions());
-        openLocation.setName("open-related-location");
-        openLocation.addActionListener(event -> {
-            var related = (DiagnosticPresenter.Related) locations.getSelectedItem();
-            if (related != null) {
-                showLocation(Optional.of(related.range()));
-            }
-        });
-        openReference.setName("open-diagnostic-reference");
-        openReference.addActionListener(event -> {
-            var reference = (Reference) references.getSelectedItem();
-            if (reference != null) {
-                navigate(reference.id());
-            }
-        });
-        copyMessage.setName("copy-diagnostic-message");
-        copyMessage.addActionListener(event -> copy(copy, selection.message().text()));
-        copyDetails.setName("copy-diagnostic-details");
-        copyDetails.addActionListener(event -> copy(copy, selection.report()));
-        commands.add(buttons(locations, openLocation));
-        commands.add(buttons(references, openReference));
-        commands.add(buttons(copyMessage, copyDetails));
-        navigationNotice.setName("diagnostic-navigation-notice");
-        navigationNotice.putClientProperty("html.disable", true);
-        commands.add(navigationNotice);
-        detailPanel.add(commands, BorderLayout.SOUTH);
-
-        var inspector = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, detailPanel, preview);
-        inspector.setName("problems-inspector");
-        inspector.setResizeWeight(.43);
-        var content = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table), inspector);
-        content.setName("problems-main");
-        content.setResizeWeight(.45);
-        add(controls, BorderLayout.NORTH);
-        add(content, BorderLayout.CENTER);
-        refresh(Optional.empty());
+        table.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_C,
+                Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()), "copy-message");
+        table.getActionMap().put("copy-message", copy);
     }
 
-    void render(CompileResult next, DiagnosticLanguage nextLanguage) {
-        if (result == next && language == nextLanguage) {
+    void clearSelection() {
+        table.clearSelection();
+    }
+
+    void render(CompileResult latest, DiagnosticLanguage requested) {
+        if (result == latest && language == requested) return;
+        boolean newRun = result != latest;
+        var previous = selected;
+        result = latest;
+        language = requested;
+        presenter = result == null ? null : new DiagnosticPresenter(result, language);
+        var rows = presenter == null ? List.<DiagnosticPresenter.Row>of() : presenter.rows();
+        updating = true;
+        try {
+            model.show(rows);
+            int target = -1;
+            if (newRun && !rows.isEmpty()) {
+                target = 0;
+                for (int i = 0; i < table.getRowCount(); i++) {
+                    if (table.getValueAt(i, 0) == Severity.ERROR) {
+                        target = i;
+                        break;
+                    }
+                }
+            } else if (previous != null && !newRun) {
+                target = table.convertRowIndexToView(model.rowOf(previous.diagnostic().id()));
+            }
+            if (target >= 0) {
+                table.setRowSelectionInterval(target, target);
+                table.scrollRectToVisible(table.getCellRect(target, 0, true));
+                if (newRun) table.requestFocusInWindow();
+            }
+        } finally {
+            updating = false;
+        }
+        selectMessage();
+    }
+
+    private void selectMessage() {
+        int index = table.getSelectedRow();
+        selected = index < 0 ? null : presenter.details(model.idAt(table.convertRowIndexToModel(index))).orElseThrow();
+        description.setVisible(selected != null);
+        if (selected == null) {
+            message.setText("");
             return;
         }
-        var preserve = result == next ? selectedId() : Optional.<DiagnosticId>empty();
-        if (result != next) {
-            scope = Optional.empty();
-            dependencyFilter.setText("");
-        }
-        result = next;
-        language = nextLanguage;
-        presenter = next == null ? null : new DiagnosticPresenter(next, nextLanguage);
-        refresh(preserve);
+        onSelection.run();
+        primary();
     }
 
-    private Optional<DiagnosticId> selectedId() {
-        int row = table.getSelectedRow();
-        return row < 0 ? Optional.empty() : Optional.of(tableModel.idAt(table.convertRowIndexToModel(row)));
+    private void primary() {
+        visiting = false;
+        related.setText(selected.related().size() > 1 ? "Related locations…" : "Related location");
+        related.setVisible(!selected.related().isEmpty());
+        message.setText(selected.message().text() + selected.message().hint().map(hint -> "\nHint: " + hint).orElse(""));
+        message.setCaretPosition(0);
+        showLocation(selected.diagnostic().primaryRange());
     }
 
-    private void refresh(Optional<DiagnosticId> preserve) {
-        if (refreshing) {
-            return;
-        }
-        refreshing = true;
-        try {
-            var selected = severity.getSelectedItem();
-            var levels = selected instanceof Severity level ? EnumSet.of(level) : EnumSet.allOf(Severity.class);
-            var projection = presenter == null ? new DiagnosticPresenter.Projection(List.of(), 0, 0)
-                    : presenter.present(levels, search.getText(), group.isSelected(), scope);
-            table.clearSelection();
-            tableModel.show(projection.visible());
-            counts.setText(projection.visible().size() + " of " + projection.total() + " visible"
-                    + (projection.grouped() > 0 ? " · " + projection.grouped() + " grouped" : ""));
-            preserve.ifPresent(this::selectVisible);
-        } finally {
-            refreshing = false;
-        }
-        showSelection();
-    }
-
-    void showRelated(SourceRange range) {
-        resetFilters();
-        scope = Optional.of(range);
-        dependencyFilter.setText("Dependency source: " + DiagnosticPresenter.shortSource(range.source()));
-        refresh(Optional.empty());
-    }
-
-    private void resetFilters() {
-        var preserve = selectedId();
-        refreshing = true;
-        try {
-            severity.setSelectedItem(ALL);
-            search.setText("");
-            group.setSelected(false);
-            scope = Optional.empty();
-            dependencyFilter.setText("");
-        } finally {
-            refreshing = false;
-        }
-        refresh(preserve);
-    }
-
-    private void navigate(DiagnosticId id) {
-        if (!selectVisible(id)) {
-            if (presenter.details(id).isPresent()) {
-                resetFilters();
-                selectVisible(id);
-            } else {
-                navigationNotice.setText("That diagnostic is unavailable in this run.");
-            }
-        }
-    }
-
-    private boolean selectVisible(DiagnosticId id) {
-        int row = tableModel.rowOf(id);
-        if (row < 0) {
-            return false;
-        }
-        int viewRow = table.convertRowIndexToView(row);
-        table.setRowSelectionInterval(viewRow, viewRow);
-        table.scrollRectToVisible(table.getCellRect(viewRow, 0, true));
-        return true;
-    }
-
-    private void showSelection() {
-        navigationNotice.setText("");
-        selection = presenter == null ? null : selectedId().flatMap(presenter::details).orElse(null);
-        locations.removeAllItems();
-        references.removeAllItems();
-        if (selection == null) {
-            details.setText("Select a diagnostic to see its details.");
-            preview.clear("No source location selected.");
+    private void navigate() {
+        if (visiting) {
+            primary();
+        } else if (selected.related().size() == 1) {
+            visit(selected.related().getFirst());
         } else {
-            details.setText(selection.report());
-            details.setCaretPosition(0);
-            selection.related().forEach(locations::addItem);
-            var diagnostic = selection.diagnostic();
-            diagnostic.causeId().ifPresent(id -> references.addItem(new Reference("Cause", id)));
-            diagnostic.dependsOn().stream().filter(id -> !diagnostic.causeId().filter(id::equals).isPresent())
-                    .forEach(id -> references.addItem(new Reference("Depends on", id)));
-            presenter.dependents(diagnostic.id()).forEach(id -> references.addItem(new Reference("Dependent", id)));
-            showLocation(diagnostic.primaryRange());
+            var choices = new JPopupMenu();
+            for (var item : selected.related()) {
+                var option = new JMenuItem();
+                option.putClientProperty("html.disable", true);
+                option.setText(item.toString());
+                option.addActionListener(event -> visit(item));
+                choices.add(option);
+            }
+            choices.show(related, 0, related.getHeight());
         }
-        updateActions();
+    }
+
+    private void visit(DiagnosticPresenter.Related item) {
+        visiting = true;
+        related.setText("Back to message");
+        message.setText(item.message());
+        message.setCaretPosition(0);
+        showLocation(Optional.of(item.range()));
     }
 
     private void showLocation(Optional<SourceRange> range) {
-        var source = range.flatMap(presenter::source);
-        var model = source.flatMap(text -> SourcePreviewModel.from(text, range));
-        if (model.isPresent()) {
-            preview.show(model.orElseThrow());
-        } else {
-            preview.clear(range.isPresent() ? "The matching source revision is unavailable." : "No source location is available.");
-        }
-    }
-
-    private void copy(Consumer<String> sink, String value) {
-        try {
-            sink.accept(value);
-        } catch (IllegalStateException failure) {
-            navigationNotice.setText("The clipboard is unavailable. Try again.");
-        }
-    }
-
-    private void updateActions() {
-        openLocation.setEnabled(locations.getSelectedItem() != null);
-        openReference.setEnabled(references.getSelectedItem() != null);
-        copyMessage.setEnabled(selection != null);
-        copyDetails.setEnabled(selection != null);
-    }
-
-    private static JPanel buttons(java.awt.Component... components) {
-        var panel = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 1));
-        for (var component : components) {
-            panel.add(component);
-        }
-        return panel;
-    }
-
-    private static final class PlainTableRenderer extends DefaultTableCellRenderer {
-        private PlainTableRenderer() {
-            putClientProperty("html.disable", true);
-        }
-
-        @Override
-        public java.awt.Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
-                                                               boolean focus, int row, int column) {
-            super.getTableCellRendererComponent(table, value, selected, focus, row, column);
-            int modelColumn = table.convertColumnIndexToModel(column);
-            var model = (ProblemsTableModel) table.getModel();
-            String tooltip = modelColumn == 3 ? model.sourceDetailAt(table.convertRowIndexToModel(row)) : null;
-            setToolTipText(tooltip);
-            return this;
-        }
-
-        @Override
-        protected void setValue(Object value) {
-            super.setValue(value instanceof SourcePosition position ? DiagnosticPresenter.displayPosition(position) : value);
-        }
-    }
-
-    private static final class PlainListRenderer extends javax.swing.DefaultListCellRenderer {
-        private PlainListRenderer() {
-            putClientProperty("html.disable", true);
-        }
+        range.flatMap(presenter::source).ifPresentOrElse(
+                source -> preview.showSource(source, result.syntax(source.id()), range),
+                () -> preview.clear(range.isEmpty() ? "No source location" : "Source unavailable"));
     }
 }

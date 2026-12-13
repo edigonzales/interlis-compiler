@@ -28,21 +28,18 @@ public final class GuiShellProbe {
                 frame.set(window);
                 require(UIManager.getLookAndFeel().getClass().getName().equals("com.formdev.flatlaf.FlatLightLaf"), "FlatLaf");
                 require(window.getName().equals("compiler-window"), "window identity");
-                var contents = window.getContentPane().getComponents();
-                var tabs = Arrays.stream(contents).filter(JTabbedPane.class::isInstance).map(JTabbedPane.class::cast)
-                        .findFirst().orElseThrow();
-                var expected = new String[]{"Check", "Dependencies", "Repositories"};
-                require(tabs.getTabCount() == expected.length, "tab count");
-                var menu = window.getJMenuBar().getMenu(1);
+                require(components(window.getContentPane()).noneMatch(JTabbedPane.class::isInstance), "single view");
+                var table = GuiCompileProbe.component(window, "problems", javax.swing.JTable.class);
+                var expected = new String[]{"Severity", "Code", "Message", "File", "Line", "Column"};
+                require(table.getColumnCount() == expected.length, "message columns");
                 for (int i = 0; i < expected.length; i++) {
-                    require(tabs.getTitleAt(i).equals(expected[i]), "tab label " + i);
-                    menu.getItem(i).doClick();
-                    require(tabs.getSelectedIndex() == i, "tab selection " + i);
+                    require(expected[i].equals(table.getColumnName(i)), "column name " + i);
                 }
-                tabs.setSelectedIndex(0);
-                require(components(window.getContentPane()).anyMatch(component -> component instanceof JLabel label
-                        && "session-status".equals(label.getName()) && label.getText().equals("Last run: None")), "session status");
-                window.setSize(1000, 700);
+                require(!table.getShowVerticalLines() && !table.getShowHorizontalLines(), "gridless");
+                require(!GuiCompileProbe.component(window, "compile", javax.swing.JButton.class).isEnabled(), "no input");
+                require(GuiCompileProbe.component(window, "session-status", JLabel.class).getText().contains("drop"), "empty state");
+                require(window.getSize().equals(new java.awt.Dimension(1000, 690)), "default dimensions");
+                window.setSize(640, 470);
                 window.validate();
                 require(window.getSize().equals(window.getMinimumSize()), "minimum-size layout");
                 window.toFront();
@@ -70,7 +67,7 @@ public final class GuiShellProbe {
                 }
             });
         }
-        System.out.println("GUI_SHELL_PASS tabs=3 menuNavigation=true resize=1000x700 close=disposed java.home="
+        System.out.println("GUI_SHELL_PASS singleView=true columns=6 resize=640x470 close=disposed java.home="
                 + System.getProperty("java.home"));
     }
 

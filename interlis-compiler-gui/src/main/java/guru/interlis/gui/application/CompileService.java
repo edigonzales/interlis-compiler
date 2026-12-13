@@ -1,28 +1,29 @@
 package guru.interlis.gui.application;
 
+import guru.interlis.compiler.CompilerEngine;
 import guru.interlis.compiler.CompilerEngines;
 import guru.interlis.compiler.CompilerOptions;
-import guru.interlis.compiler.CompilerServices;
 import guru.interlis.compiler.ModelSelector;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
-import guru.interlis.execution.RunEvent;
 import guru.interlis.repository.ContentDigest;
 import guru.interlis.repository.FetchPolicy;
 import guru.interlis.repository.FileSourceLoader;
 import guru.interlis.repository.HostRepositories;
 import guru.interlis.repository.LoadedSource;
+import guru.interlis.repository.RepositoryProblem;
 import guru.interlis.repository.RepositoryResolutionOutcome;
 import guru.interlis.repository.RepositoryResolveOptions;
 import guru.interlis.repository.RepositorySearchStep;
 import guru.interlis.repository.ResolutionLock;
 import guru.interlis.repository.SourceLoadException;
 import guru.interlis.repository.SourceLocator;
+import guru.interlis.repository.internal.LocalModelDiscovery;
 import guru.interlis.source.SourceId;
+import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
 import guru.interlis.syntax.ParseMode;
 import guru.interlis.syntax.ParseOptions;
-import guru.interlis.syntax.SyntaxServices;
 import guru.interlis.workspace.AnalysisRequest;
 import guru.interlis.workspace.SourceChange;
 import guru.interlis.workspace.SourceExpectation;
@@ -30,16 +31,12 @@ import guru.interlis.workspace.SourceUpdate;
 import guru.interlis.workspace.UpdateRejectedException;
 import guru.interlis.workspace.UpdateRejectionCode;
 import guru.interlis.workspace.Workspace;
-import guru.interlis.workspace.WorkspaceCompileRequest;
 import guru.interlis.workspace.WorkspaceConfiguration;
 import guru.interlis.workspace.Workspaces;
 import guru.interlis.workspace.WorkspaceCapture;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -49,7 +46,6 @@ import java.util.Optional;
 
 /** Synchronous background adapter. Each compile owns a fresh workspace and immutable result. */
 public final class CompileService {
-    private static final int MAX_EVENTS = 256;
 
     public Optional<LocalInput> inspect(Path path, Path workingDirectory, CancellationToken token) {
         token.throwIfCancellationRequested();
@@ -57,23 +53,23 @@ public final class CompileService {
             return Optional.empty();
         }
         try {
-            LoadedSource loaded = load(new FileSourceLoader(workingDirectory), path, token);
-            try (Workspace workspace = Workspaces.create(CompilerEngines.create(), WorkspaceConfiguration.defaults())) {
-                add(workspace, loaded);
-                var syntax = SyntaxServices.create().parse(workspace.source(loaded.sourceId()).orElseThrow(),
-                        ParseOptions.defaults(ParseMode.EDITOR), token);
-                var models = syntax.root().models().stream().filter(model -> !model.name().isBlank())
-                        .map(model -> new RootChoice.Local(model.name(), version(model.modelVersion()), loaded.sourceId()))
-                        .distinct().toList();
-                return Optional.of(new LocalInput(path, Optional.of(loaded.sourceId()), models, Optional.empty()));
-            }
+            var source = readSource(path, workingDirectory, token);
+            return Optional.of(new LocalInput(path, source.id(), Optional.empty()));
         } catch (SourceLoadException failure) {
-            return Optional.of(new LocalInput(path, Optional.empty(), List.of(), Optional.of(problem(path, failure))));
+            var id = new SourceId(workingDirectory.resolve(path).normalize().toUri().toString());
+            return Optional.of(new LocalInput(path, id, Optional.of(problem(path, failure))));
         }
     }
 
-    private static Optional<String> version(String version) {
-        return version.isEmpty() ? Optional.empty() : Optional.of(version);
+    /** Loads a standalone preview. Its revision is local to this read, never a compiler revision. */
+    public static SourceText readSource(Path path, Path directory, CancellationToken token) {
+        var loaded = load(new FileSourceLoader(directory), path, token);
+        int limit = ParseOptions.defaults(ParseMode.EDITOR).budget().maxSourceUtf16Length();
+        if (loaded.text().length() > limit) {
+            throw new SourceLoadException(SourceLoadException.Reason.TOO_LARGE,
+                    "Source exceeds the limit of " + limit + " UTF-16 code units", null);
+        }
+        return new SourceText(loaded.sourceId(), new SourceRevision(1), loaded.text());
     }
 
     public CompileResult compile(CompileRequest request, CancellationToken token) {
@@ -83,23 +79,25 @@ public final class CompileService {
         var configuration = new WorkspaceConfiguration(new CompilerOptions(options.semanticProfile(),
                 options.allowedLanguages(), request.options().warnings(), options.budget(), options.overlays()),
                 defaults.resolutionPolicy(), defaults.resolverCatalog(), defaults.cacheLimits());
-        var services = CompilerServices.defaults();
-        var engine = CompilerEngines.create(new CompilerServices(state::observe, services.clock(), services.runContexts()));
+        var engine = CompilerEngines.create();
         try (Workspace workspace = Workspaces.create(engine, configuration)) {
             try {
-                return state.complete(execute(workspace, state, token));
+                return state.complete(execute(engine, workspace, state, token));
+            } catch (SourceLoadException failure) {
+                Path path = failure.source().map(id -> Path.of(java.net.URI.create(id.value()))).orElse(request.workingDirectory());
+                return state.complete(new CompileResult.InputFailed(List.of(problem(path, failure))));
             } catch (OperationCancelledException cancelled) {
                 return state.complete(new CompileResult.Cancelled(cancelled.reason()));
             }
         }
     }
 
-    private CompileResult.Outcome execute(Workspace workspace, RunState state, CancellationToken token) {
+    private CompileResult.Outcome execute(CompilerEngine engine, Workspace workspace, RunState state, CancellationToken token) {
         var request = state.request;
         var loader = new FileSourceLoader(request.workingDirectory());
         var local = new LinkedHashSet<SourceId>();
         var problems = new ArrayList<LocalInput.Problem>();
-        for (Path file : request.inputs().files()) {
+        for (Path file : request.files()) {
             try {
                 var loaded = load(loader, file, token);
                 if (local.add(loaded.sourceId())) {
@@ -118,59 +116,60 @@ public final class CompileService {
             return new CompileResult.InputFailed(problems);
         }
 
-        List<ModelSelector> roots = request.inputs().roots().isEmpty()
-                ? local.stream().<ModelSelector>map(ModelSelector.BySource::new).toList()
-                : request.inputs().roots().stream().<ModelSelector>map(RootChoice::selector).toList();
-        var repositories = request.options().repositories();
-        if (!repositories.sources().isEmpty()) {
-            var host = HostRepositories.createObserved(request.workingDirectory(), request.options().cache(),
-                    ignored -> { }, request.options().proxy());
-            var resolved = host.closureService().resolve(workspace, new AnalysisRequest(workspace.currentRevision(), roots),
-                    RepositoryResolveOptions.defaults(repositories), token);
-            switch (resolved) {
-                case RepositoryResolutionOutcome.Prepared(var update) -> {
-                    token.throwIfCancellationRequested();
-                    state.lock = Optional.of(update.lock());
-                    state.steps = update.lock().steps();
-                    try {
+        var roots = local.stream().<ModelSelector>map(ModelSelector.BySource::new).toList();
+        var analysis = new AnalysisRequest(workspace.currentRevision(), roots);
+        var capture = workspace.capture(analysis, ParseMode.STRICT, Map.of(), token);
+        var options = request.options();
+        boolean defaults = options.repositories().isEmpty();
+        if (capture.resolution().pendingFetches().stream().anyMatch(fetch -> !fetch.modelName().isEmpty())) {
+            var pins = new LinkedHashMap<SourceId, ContentDigest>();
+            var candidates = defaults ? new LocalModelDiscovery(request.workingDirectory()).scan(local,
+                    RepositoryResolveOptions.defaults(options.resolutionConfig()), pins,
+                    workspace.configuration().compilerOptions().budget().maxSemanticWorkUnits(),
+                    ignored -> {}, ignored -> {}, ignored -> {}, token)
+                    : List.<guru.interlis.workspace.resolution.ModelHeader>of();
+            var neighbours = java.util.Set.copyOf(pins.keySet());
+            var resolveOptions = new RepositoryResolveOptions(options.resolutionConfig(), Map.of(), pins, Optional.empty());
+            try (var host = HostRepositories.createObserved(request.workingDirectory(), options.cache(),
+                    ignored -> {}, options.proxy())) {
+                var resolution = host.closureService().resolveCaptured(workspace, capture, workspace.configuration(),
+                        resolveOptions, candidates, ParseMode.STRICT, ignored -> {}, token);
+                switch (resolution.outcome()) {
+                    case RepositoryResolutionOutcome.Prepared(var update) -> {
+                        token.throwIfCancellationRequested();
+                        state.lock = Optional.of(update.lock());
                         update.apply(workspace);
-                    } catch (UpdateRejectedException conflict) {
-                        if (conflict.code() == UpdateRejectionCode.VERSION_CONFLICT) {
-                            return new CompileResult.ResolutionStale();
-                        }
-                        throw conflict;
+                        update.lock().models().values().forEach(group ->
+                                group.forEach(pin -> pins.putIfAbsent(pin.source(), pin.digest())));
                     }
-                    var digests = new LinkedHashMap<SourceId, ContentDigest>();
-                    update.lock().models().values().forEach(pins ->
-                            pins.forEach(pin -> digests.put(pin.source(), pin.digest())));
-                    workspace.state().sourceRevisions().keySet().forEach(id -> {
-                        if (!local.contains(id)) {
-                            state.repositorySource(workspace.source(id).orElseThrow(), Optional.ofNullable(digests.get(id)));
+                    case RepositoryResolutionOutcome.Rejected rejected -> {
+                        rejected.sources().values().forEach(source -> state.remember(source, pins, neighbours));
+                        // Like the CLI, preserve other diagnostics if ordinary lookup simply found no model.
+                        if (!defaults || rejected.problems().getFirst().reason() != RepositoryProblem.Reason.NOT_FOUND
+                                || rejected.steps().stream().anyMatch(step -> step.kind() == RepositorySearchStep.Kind.SELECTED)) {
+                            state.capture = Optional.of(capture);
+                            return new CompileResult.RepositoryRejected(rejected, resolution.syntax());
                         }
-                    });
+                        var available = rejected.sources().values().stream().filter(source -> !local.contains(source.id()))
+                                .map(source -> new SourceUpdate(source.id(), new SourceExpectation.Absent(),
+                                        new SourceChange.Replace(source.text()))).toList();
+                        if (!available.isEmpty()) workspace.applyBatch(available, capture.workspaceRevision());
+                    }
+                    case RepositoryResolutionOutcome.Cancelled(var reason) -> { return new CompileResult.Cancelled(reason); }
+                    case RepositoryResolutionOutcome.Stale ignored -> { return new CompileResult.ResolutionStale(); }
                 }
-                case RepositoryResolutionOutcome.Rejected rejected -> {
-                    state.steps = rejected.steps();
-                    rejected.sources().values().forEach(source -> {
-                        if (!local.contains(source.id())) {
-                            state.repositorySource(source, Optional.empty());
-                        }
-                    });
-                    return new CompileResult.RepositoryRejected(rejected);
+                if (!capture.workspaceRevision().equals(workspace.currentRevision())) {
+                    capture = workspace.capture(new AnalysisRequest(workspace.currentRevision(), roots),
+                            ParseMode.STRICT, resolution.syntax(), token);
+                    capture.request().sources().sources().values().forEach(source -> state.remember(source, pins, neighbours));
                 }
-                case RepositoryResolutionOutcome.Cancelled(var reason) -> {
-                    return new CompileResult.Cancelled(reason);
-                }
-                case RepositoryResolutionOutcome.Stale ignored -> {
-                    return new CompileResult.ResolutionStale();
-                }
+            } catch (UpdateRejectedException conflict) {
+                if (conflict.code() == UpdateRejectionCode.VERSION_CONFLICT) return new CompileResult.ResolutionStale();
+                throw conflict;
             }
         }
-
-        var revision = workspace.currentRevision();
-        var compilation = workspace.compileCaptured(new WorkspaceCompileRequest(revision, roots), request.context(), token);
-        state.capture = compilation.capture();
-        return new CompileResult.Compiled(compilation.outcome());
+        state.capture = Optional.of(capture);
+        return new CompileResult.Compiled(engine.compile(capture.request(), capture.reuse(), request.context(), token));
     }
 
     private static LoadedSource load(FileSourceLoader loader, Path path, CancellationToken token) {
@@ -198,31 +197,23 @@ public final class CompileService {
 
     private static final class RunState {
         private final CompileRequest request;
-        private final long started = System.nanoTime();
         private final Map<SourceId, CompileResult.SourceSnapshot> sources = new LinkedHashMap<>();
-        private final ArrayDeque<RunEvent> events = new ArrayDeque<>();
         private Optional<WorkspaceCapture> capture = Optional.empty();
         private Optional<ResolutionLock> lock = Optional.empty();
-        private List<RepositorySearchStep> steps = List.of();
 
         private RunState(CompileRequest request) {
             this.request = request;
         }
 
-        private void observe(RunEvent event) {
-            if (events.size() == MAX_EVENTS) {
-                events.removeFirst();
-            }
-            events.addLast(event);
-        }
-
-        private void repositorySource(SourceText text, Optional<ContentDigest> digest) {
-            sources.put(text.id(), new CompileResult.SourceSnapshot(text, digest, CompileResult.Origin.REPOSITORY));
+        private void remember(SourceText source, Map<SourceId, ContentDigest> pins,
+                              java.util.Set<SourceId> neighbours) {
+            sources.computeIfAbsent(source.id(), id -> new CompileResult.SourceSnapshot(source,
+                    Optional.ofNullable(pins.get(id)), neighbours.contains(id)
+                            ? CompileResult.Origin.NEIGHBOUR : CompileResult.Origin.REPOSITORY));
         }
 
         private CompileResult complete(CompileResult.Outcome outcome) {
-            return new CompileResult(request, Instant.now(), Duration.ofNanos(System.nanoTime() - started),
-                    outcome, sources, capture, lock, steps, List.copyOf(events));
+            return new CompileResult(request, outcome, sources, capture, lock);
         }
     }
 }

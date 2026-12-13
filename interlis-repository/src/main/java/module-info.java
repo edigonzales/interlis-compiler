@@ -5,4 +5,5 @@ module guru.interlis.repository {
     requires java.net.http;
     requires java.xml;
     exports guru.interlis.repository;
+    exports guru.interlis.repository.internal to guru.interlis.compiler.cli, guru.interlis.compiler.gui;
 }

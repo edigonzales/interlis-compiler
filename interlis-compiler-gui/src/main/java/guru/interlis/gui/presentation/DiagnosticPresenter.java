@@ -1,12 +1,10 @@
 package guru.interlis.gui.presentation;
 
 import guru.interlis.diagnostics.Diagnostic;
-import guru.interlis.diagnostics.DiagnosticDisplayPolicy;
 import guru.interlis.diagnostics.DiagnosticId;
 import guru.interlis.diagnostics.DiagnosticLanguage;
 import guru.interlis.diagnostics.DiagnosticMessage;
 import guru.interlis.diagnostics.DiagnosticMessageFormatter;
-import guru.interlis.diagnostics.DiagnosticPresentation;
 import guru.interlis.diagnostics.Severity;
 import guru.interlis.gui.application.CompileResult;
 import guru.interlis.repository.RepositorySearchStep;
@@ -17,11 +15,9 @@ import guru.interlis.source.SourceText;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 
 /** Projects only the canonical diagnostics and the source revisions of one completed run. */
 public final class DiagnosticPresenter {
@@ -38,7 +34,7 @@ public final class DiagnosticPresenter {
     public record Related(String message, SourceRange range, String location, String label) {
         @Override
         public String toString() {
-            return label + " · " + message;
+            return label + "  " + message;
         }
     }
 
@@ -46,12 +42,6 @@ public final class DiagnosticPresenter {
                           List<Related> related, String report) {
         public Details {
             related = List.copyOf(related);
-        }
-    }
-
-    public record Projection(List<Row> visible, int total, int grouped) {
-        public Projection {
-            visible = List.copyOf(visible);
         }
     }
 
@@ -76,18 +66,9 @@ public final class DiagnosticPresenter {
         rows = Map.copyOf(index);
     }
 
-    /** Filters and groups the view while leaving the original diagnostics and total intact. */
-    public Projection present(Set<Severity> severities, String query, boolean groupRelated, Optional<SourceRange> scope) {
-        String search = query.strip().toLowerCase(Locale.ROOT);
-        var matching = original.stream()
-                .filter(diagnostic -> severities.contains(diagnostic.severity()))
-                .filter(diagnostic -> scope.isEmpty() || associated(diagnostic, scope.orElseThrow()))
-                .filter(diagnostic -> matches(rows.get(diagnostic.id()), search))
-                .toList();
-        var view = new DiagnosticPresentation().project(matching,
-                new DiagnosticDisplayPolicy(groupRelated, Integer.MAX_VALUE));
-        return new Projection(view.visibleDiagnostics().stream().map(diagnostic -> rows.get(diagnostic.id())).toList(),
-                original.size(), view.hiddenCount());
+    /** All diagnostics in the compiler's request order. Sorting is confined to the Swing view. */
+    public List<Row> rows() {
+        return original.stream().map(diagnostic -> rows.get(diagnostic.id())).toList();
     }
 
     public Optional<Details> details(DiagnosticId id) {
@@ -96,23 +77,17 @@ public final class DiagnosticPresenter {
             var related = diagnostic.relatedLocations().stream().map(location ->
                     new Related(formatter.formatRelated(location, language), location.range(), location(location.range()),
                             shortSource(location.range().source()) + position(location.range())
-                                    .map(pos -> " · " + displayPosition(pos)).orElse(""))).toList();
+                                    .map(pos -> "  " + displayPosition(pos)).orElse(""))).toList();
             String location = diagnostic.primaryRange().map(this::location).orElse("No source location");
-            var report = new StringBuilder(diagnostic.severity() + " " + diagnostic.code().value() + " · "
+            var report = new StringBuilder(diagnostic.severity() + " " + diagnostic.code().value() + "  "
                     + diagnostic.phase() + "\n" + message.text() + "\n" + location);
             message.hint().ifPresent(hint -> report.append("\nHint: ").append(hint));
-            related.forEach(item -> report.append("\nRelated: ").append(item.location()).append(" · ").append(item.message()));
+            related.forEach(item -> report.append("\nRelated: ").append(item.location()).append("  ").append(item.message()));
             diagnostic.causeId().ifPresent(cause -> report.append("\nCause: ").append(cause.value()));
             diagnostic.dependsOn().forEach(dependency -> report.append("\nDepends on: ").append(dependency.value()));
             diagnostic.failureId().ifPresent(failure -> report.append("\nFailure ID: ").append(failure.value()));
             return new Details(diagnostic, message, location, related, report.toString());
         });
-    }
-
-    public List<DiagnosticId> dependents(DiagnosticId cause) {
-        return original.stream().filter(diagnostic -> diagnostic.causeId().filter(cause::equals).isPresent()
-                        || diagnostic.dependsOn().contains(cause))
-                .map(Diagnostic::id).toList();
     }
 
     public Optional<SourceText> source(SourceRange range) {
@@ -126,9 +101,9 @@ public final class DiagnosticPresenter {
     }
 
     private String location(SourceRange range) {
-        return displaySource(range.source()) + " · revision " + range.revision().value()
-                + position(range).map(pos -> " · " + displayPosition(pos)).orElse("")
-                + " · UTF-16 " + range.startOffset() + "–" + range.endOffset();
+        return displaySource(range.source()) + "  revision " + range.revision().value()
+                + position(range).map(pos -> "  " + displayPosition(pos)).orElse("")
+                + "  UTF-16 " + range.startOffset() + "–" + range.endOffset();
     }
 
     public static String displaySource(SourceId id) {
@@ -136,6 +111,14 @@ public final class DiagnosticPresenter {
     }
 
     public static String shortSource(SourceId id) {
+        if (id.value().startsWith("file:")) {
+            try {
+                var name = java.nio.file.Path.of(java.net.URI.create(id.value())).getFileName();
+                if (name != null) return DiagnosticMessageFormatter.safeText(name.toString());
+            } catch (IllegalArgumentException ignored) {
+                // Source identifiers can also be opaque.
+            }
+        }
         String value = displaySource(id);
         int separator = value.lastIndexOf('/');
         return separator >= 0 && separator < value.length() - 1 ? value.substring(separator + 1) : value;
@@ -143,26 +126,5 @@ public final class DiagnosticPresenter {
 
     public static String displayPosition(SourcePosition position) {
         return (position.line() + 1) + ":" + (position.character() + 1);
-    }
-
-    private static boolean associated(Diagnostic diagnostic, SourceRange scope) {
-        return diagnostic.primaryRange().filter(range -> overlaps(range, scope)).isPresent()
-                || diagnostic.relatedLocations().stream().anyMatch(related -> overlaps(related.range(), scope));
-    }
-
-    private static boolean overlaps(SourceRange first, SourceRange second) {
-        if (!first.source().equals(second.source()) || !first.revision().equals(second.revision())) {
-            return false;
-        }
-        if (first.isEmpty()) {
-            return second.isEmpty() ? first.startOffset() == second.startOffset() : second.contains(first.startOffset());
-        }
-        return second.isEmpty() ? first.contains(second.startOffset())
-                : first.startOffset() < second.endOffset() && second.startOffset() < first.endOffset();
-    }
-
-    private static boolean matches(Row row, String search) {
-        return (row.code() + " " + row.message() + " " + row.sourceDetail() + " " + row.severity())
-                .toLowerCase(Locale.ROOT).contains(search);
     }
 }

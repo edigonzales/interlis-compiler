@@ -32,10 +32,18 @@ prüfen tatsächliche Schreibverbote des Betriebssystems.
   die Validator Test Suite gegen die modulare Validator-Installation aus. Gradle gibt den Commit
   des Suite-Checkouts aus. Die Ergebnisse liegen unter
   `build/conformance/validator-test-suite/` und `build/test-results/validatorTestSuiteAdapterTest/`.
-- `./gradlew guiImageTest` prüft das GUI-Laufzeitimage. `guiShellTest` und
-  `:interlis-compiler-gui:guiProbe -PguiProbe=compile` benötigen einen Desktop.
-  Weitere Profile sind `diagnostics`, `dependencies`, `repositories` und
-  `lifecycle`. `guiAppTest` prüft das macOS-ARM64-Paket mit echten Fenstern.
+- `./gradlew :interlis-compiler-gui:test` prüft Modellimporte mit lokalen
+  HTTP-Gegenstellen, Compilerentscheidungen, Einstellungen, Syntaxfarben und
+  Quellpositionen ohne Desktop. `./gradlew guiImageTest` prüft das Laufzeitimage.
+- `./gradlew guiShellTest` prüft das Hauptfenster auf einem Desktop.
+  `./gradlew :interlis-compiler-gui:guiProbe -PguiProbe=compile` prüft
+  Dateiauswahl, manuelle Prüfung und Abbruch. Mit `-PguiProbe=diagnostics`
+  prüft dieselbe Aufgabe Sortierung, Quellnavigation, Sprach- und Themenwechsel
+  und schreibt Fensteraufnahmen für 1000 × 690 und 640 × 470 unter
+  `interlis-compiler-gui/build/gui/probes/diagnostics/`. Das Profil
+  `-PguiProbe=lifecycle` prüft Tastaturbedienung, Einstellungen und Schliessen
+  während eines laufenden Auftrags. `./gradlew guiAppTest` prüft die paketierte
+  App auf macOS ARM64 mit Fenstern, gebündelter Schrift und realen Modellprüfungen.
 
 - Die [Buildanleitung](build.md#portable-backends) zeigt die Node-Smokes für die
   erzeugten JS-/WasmGC-Artefakte. Der Portable-CI-Job führt `browserSmoke`

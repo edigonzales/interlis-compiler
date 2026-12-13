@@ -28,7 +28,7 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-explorer-gui` | model, compiler, workspace, repository, transfer, xtf, explorer, validation, validation-jts | Lokaler Swing-Host für Modellauflösung, Import, Objektinspektion, Abfragen und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
-| `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Modellprüfung, Diagnosen, Abhängigkeiten und Repositoryexplorer |
+| `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
 | `interlis-lsp` | workspace, compiler, projection, model, repository | LSP-/Editorhost, Scheduling und Ausgaben |
 | `interlis-wasm-bridge` | workspace, compiler, projection, model | Gemeinsames JSON-Protokoll und Sitzungen |
 
@@ -122,11 +122,22 @@ einzige Entscheidung über die gültige Schemasicht.
 4. Der Host verwirft veraltete Ergebnisse vor Übernahme oder Veröffentlichung.
    Darstellung und Layout bleiben vom Compiler getrennt.
 
-Die Compiler-CLI unterscheidet bei der Standardsuche lexikalische
-Dateikandidaten und ausgewählte Quellen. Der Repositorylauf prüft die
+Compiler-CLI und Compiler-GUI teilen die lokale Standardsuche im
+Repository-Modul. Nur diese Hosts erhalten über einen qualifizierten
+JPMS-Export Zugriff auf `guru.interlis.repository.internal`. Die Suche
+unterscheidet lexikalische Dateikandidaten und ausgewählte Quellen.
+Der Repositorylauf prüft die
 Closure mit dem gemeinsamen Resolver und führt die Syntax neu geladener
 Quellen im selben Lauf weiter. Die endgültige Compile- oder Analysesicht
 verwendet diese Syntax nach Prüfung von Revision, Inhalt und Parseprofil.
+
+Die Compiler-GUI verwendet alle expliziten Dateien als `BySource`-Wurzeln.
+Dateivorschau, Syntaxdienst, Auflösung und Kompilierung arbeiten im
+Hintergrund. Der Swing-Ereignisthread übernimmt nur Ergebnisse der aktuellen
+Auswahl bzw. Sitzung. Meldungen verweisen auf unveränderliche Quellen des
+Laufs. Die Quellansicht bildet Syntaxbereiche und Diagnosen auf denselben
+UTF-16-Ausschnitt ab. Eine fehlende oder unpassende Syntax lässt den Text
+ungefärbt. Die Gültigkeit entscheidet das Compiler-Gate.
 
 Im LSP-Host verwaltet `LspDocumentRegistry` die akzeptierten Dokumentstände
 und `LspFileIdentityRegistry` die vom Dateisystem bestätigten Identitäten.

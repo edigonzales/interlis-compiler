@@ -7,7 +7,7 @@ import javax.swing.table.AbstractTableModel;
 import java.util.List;
 
 final class ProblemsTableModel extends AbstractTableModel {
-    private static final List<String> COLUMNS = List.of("Severity", "Code", "Message", "Source", "Position");
+    private static final List<String> COLUMNS = List.of("Severity", "Code", "Message", "File", "Line", "Column");
     private List<DiagnosticPresenter.Row> rows = List.of();
 
     void show(List<DiagnosticPresenter.Row> visible) {
@@ -38,6 +38,15 @@ final class ProblemsTableModel extends AbstractTableModel {
     }
 
     @Override
+    public Class<?> getColumnClass(int column) {
+        return switch (column) {
+            case 0 -> guru.interlis.diagnostics.Severity.class;
+            case 4, 5 -> Integer.class;
+            default -> String.class;
+        };
+    }
+
+    @Override
     public int getRowCount() {
         return rows.size();
     }
@@ -55,7 +64,8 @@ final class ProblemsTableModel extends AbstractTableModel {
             case 1 -> row.code();
             case 2 -> row.message();
             case 3 -> row.source();
-            case 4 -> row.position().orElse(null);
+            case 4 -> row.position().map(position -> position.line() + 1).orElse(null);
+            case 5 -> row.position().map(position -> position.character() + 1).orElse(null);
             default -> throw new IndexOutOfBoundsException(columnIndex);
         };
     }

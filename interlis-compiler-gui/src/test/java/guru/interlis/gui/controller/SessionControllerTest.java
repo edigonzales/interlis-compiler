@@ -109,7 +109,7 @@ class SessionControllerTest {
             var problem = files.getFirst().problem().orElseThrow();
             assertEquals(guru.interlis.repository.SourceLoadException.Reason.TOO_LARGE, problem.reason());
             assertTrue(problem.message().contains("2097152 UTF-16"), problem.message());
-            assertEquals("Good", files.getLast().models().getFirst().name());
+            assertEquals(valid.toUri().toString(), files.getLast().source().value());
 
             SwingUtilities.invokeAndWait(session::compile);
             var result = next(views, view -> view.job() == SessionController.Job.IDLE).last().orElseThrow();
@@ -117,12 +117,18 @@ class SessionControllerTest {
             assertEquals(List.of(problem), failed.problems());
             assertEquals(List.of(valid.toUri().toString()), result.sources().keySet().stream().map(id -> id.value()).toList());
 
+            write("Large");
+            SwingUtilities.invokeAndWait(session::compile);
+            var fixed = next(views, view -> view.job() == SessionController.Job.IDLE);
+            assertTrue(fixed.files().getFirst().problem().isEmpty());
+            assertTrue(fixed.last().orElseThrow().sources().containsKey(files.getFirst().source()));
+
             SwingUtilities.invokeAndWait(() -> {
                 session.removeFiles(List.of(oversized));
                 session.compile();
             });
             var recovered = next(views, view -> view.job() == SessionController.Job.IDLE
-                    && view.last().map(current -> current != result).orElse(false)).last().orElseThrow();
+                    && !view.outdated() && view.last().isPresent()).last().orElseThrow();
             assertInstanceOf(guru.interlis.compiler.CompilationOutcome.Succeeded.class,
                     assertInstanceOf(CompileResult.Compiled.class, recovered.outcome()).result());
         } finally {
@@ -131,7 +137,7 @@ class SessionControllerTest {
     }
 
     @Test
-    void rootAndOptionEditsKeepTheOldResultAndMarkItOutdated() throws Exception {
+    void inputAndOptionEditsKeepTheOldResultAndMarkItOutdated() throws Exception {
         Path source = write("A");
         Path folder = Files.createDirectory(directory.resolve("folder.ili"));
         var backend = new CompileService();
@@ -146,18 +152,16 @@ class SessionControllerTest {
             var added = next(views, v -> v.job() == SessionController.Job.IDLE);
             assertEquals(1, added.files().size());
             assertTrue(added.notice().contains("directories"));
-            var model = added.files().getFirst().models().getFirst();
             SwingUtilities.invokeAndWait(session::compile);
             var compiled = next(views, v -> v.last().isPresent());
             var first = compiled.last().orElseThrow();
             assertFalse(compiled.outdated());
             SwingUtilities.invokeAndWait(() -> {
-                session.setLocalRoots(List.of(model));
+                session.updateOptions(options.withWarnings(WarningPolicy.REJECT_WARNINGS));
                 assertTrue(session.view().outdated());
                 assertSame(first, session.view().last().orElseThrow());
-                session.updateOptions(options.withWarnings(WarningPolicy.REJECT_WARNINGS));
                 session.removeFiles(List.of(source));
-                assertTrue(session.view().roots().isEmpty());
+                assertTrue(session.view().files().isEmpty());
                 assertFalse(session.view().canCompile());
                 assertSame(first, session.view().last().orElseThrow());
             });

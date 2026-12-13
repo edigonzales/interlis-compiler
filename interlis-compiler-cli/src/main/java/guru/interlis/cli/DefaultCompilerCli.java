@@ -38,6 +38,7 @@ import guru.interlis.repository.FileSourceLoader;
 import guru.interlis.repository.LoadedSource;
 import guru.interlis.repository.SourceLoadException;
 import guru.interlis.repository.SourceLocator;
+import guru.interlis.repository.internal.LocalModelDiscovery;
 import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
@@ -492,9 +493,14 @@ public final class DefaultCompilerCli implements CliApplication {
                 List<guru.interlis.workspace.resolution.ModelHeader> localCandidates = List.of();
                 if (pendingModels && !loaded.sources().isEmpty()) {
                     var sourcePins = new LinkedHashMap<>(resolveOptions.sourcePins());
-                    localCandidates = new LocalModelDiscovery(environment).scan(loaded.sources().keySet(),
+                    var lockOutput = parsed.writeLock().map(value -> hostPath(value, environment));
+                    localCandidates = new LocalModelDiscovery(environment.workingDirectory()).scan(loaded.sources().keySet(),
                             resolveOptions, sourcePins, workspace.configuration().compilerOptions().budget().maxSemanticWorkUnits(),
-                            parsed.writeLock().map(value -> hostPath(value, environment)),
+                            path -> {
+                                if (lockOutput.filter(target -> OutputPlanner.sameFile(path, target)).isPresent()) {
+                                    throw new CliUsageException("lock output collides with a local model source");
+                                }
+                            },
                             directory -> {
                                 if (logResolution) environment.err().println(resolutionRenderer.renderLocalSearch(
                                         directory, invocation.language, invocation.ansiEnabled));

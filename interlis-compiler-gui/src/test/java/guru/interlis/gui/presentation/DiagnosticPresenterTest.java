@@ -15,7 +15,6 @@ import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
 import org.junit.jupiter.api.Test;
 
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DiagnosticPresenterTest {
     @Test
-    void filteringAndCauseGroupingRetainCanonicalCountsAndLinks() {
+    void allMessagesStayInRequestOrderIncludingRelatedAndGlobalMessages() {
         var first = new SourceText(new SourceId("memory:/first.ili"), new SourceRevision(2), "x\r\näbc");
         var second = new SourceText(new SourceId("memory:/second.ili"), new SourceRevision(5), "z");
         var cause = diagnostic("root", Severity.ERROR, Optional.of(first.range(3, 4)), Optional.empty(), List.of());
@@ -34,17 +33,10 @@ class DiagnosticPresenterTest {
         var presenter = new DiagnosticPresenter(originals, Map.of(first.id(), snapshot(first), second.id(), snapshot(second)),
                 DiagnosticLanguage.EN);
 
-        var grouped = presenter.present(EnumSet.allOf(Severity.class), "", true, Optional.empty());
-        assertEquals(3, grouped.total());
-        assertEquals(1, grouped.grouped());
-        assertEquals(List.of(cause.id(), global.id()), grouped.visible().stream().map(DiagnosticPresenter.Row::id).toList());
-        assertEquals(List.of(child.id()), presenter.dependents(cause.id()));
+        assertEquals(List.of(cause.id(), child.id(), global.id()),
+                presenter.rows().stream().map(DiagnosticPresenter.Row::id).toList());
         assertEquals(child, presenter.details(child.id()).orElseThrow().diagnostic());
-
-        var filtered = presenter.present(EnumSet.of(Severity.WARNING), "second", true, Optional.empty());
-        assertEquals(3, filtered.total());
-        assertEquals(List.of(child.id()), filtered.visible().stream().map(DiagnosticPresenter.Row::id).toList());
-        assertTrue(grouped.visible().getLast().position().isEmpty());
+        assertTrue(presenter.rows().getLast().position().isEmpty());
         assertEquals("No source location", presenter.details(global.id()).orElseThrow().location());
     }
 
@@ -67,8 +59,7 @@ class DiagnosticPresenterTest {
         var stale = new SourceText(source.id(), new SourceRevision(6), source.text());
         var unavailable = new DiagnosticPresenter(List.of(diagnostic), Map.of(source.id(), snapshot(stale)), DiagnosticLanguage.EN);
         assertTrue(unavailable.source(related.range()).isEmpty());
-        assertTrue(unavailable.present(EnumSet.allOf(Severity.class), "", false, Optional.empty())
-                .visible().getFirst().position().isEmpty());
+        assertTrue(unavailable.rows().getFirst().position().isEmpty());
     }
 
     private static Diagnostic diagnostic(String id, Severity severity, Optional<SourceRange> range,

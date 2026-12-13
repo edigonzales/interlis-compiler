@@ -1,23 +1,16 @@
 package guru.interlis.gui.controller;
 
-import guru.interlis.diagnostics.DiagnosticLanguage;
 import guru.interlis.execution.CancellationReason;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
 import guru.interlis.execution.RunContextFactory;
 import guru.interlis.gui.application.CompileRequest;
 import guru.interlis.gui.application.CompileResult;
-import guru.interlis.gui.application.ConfiguredRepository;
 import guru.interlis.gui.application.LocalInput;
-import guru.interlis.gui.application.RootChoice;
-import guru.interlis.gui.application.SessionInputs;
 import guru.interlis.gui.application.SessionOptions;
-import guru.interlis.repository.RepositoryConfig;
 
 import javax.swing.SwingUtilities;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,8 +32,6 @@ public final class SessionController implements AutoCloseable {
     private final Path directory;
     private final Consumer<View> render;
     private final Map<Path, LocalInput> inputs = new LinkedHashMap<>();
-    private List<RootChoice> roots = List.of();
-    private List<ConfiguredRepository> repositories;
     private SessionOptions options;
     private CompileResult last;
     private WorkToken active;
@@ -62,17 +53,15 @@ public final class SessionController implements AutoCloseable {
     public enum Job { IDLE, ADDING, COMPILING, CANCELLING }
 
     /** An immutable, ordered view of the current EDT state. */
-    public record View(List<LocalInput> files, List<RootChoice> roots, List<ConfiguredRepository> repositories,
+    public record View(List<LocalInput> files,
                        SessionOptions options, Job job,
                        Optional<CompileResult> last, boolean outdated, String notice) {
         public View {
             files = List.copyOf(files);
-            roots = List.copyOf(roots);
-            repositories = List.copyOf(repositories);
         }
 
         public boolean canCompile() {
-            return job == Job.IDLE && (!files.isEmpty() || !roots.isEmpty());
+            return job == Job.IDLE && !files.isEmpty();
         }
     }
 
@@ -85,13 +74,12 @@ public final class SessionController implements AutoCloseable {
         this.contexts = Objects.requireNonNull(contexts);
         this.directory = directory.toAbsolutePath().normalize();
         this.options = Objects.requireNonNull(options);
-        repositories = options.repositories().sources().stream().map(source -> new ConfiguredRepository(source, true)).toList();
         this.render = Objects.requireNonNull(render);
     }
 
     public View view() {
         requireEdt();
-        return new View(List.copyOf(inputs.values()), roots, repositories, options, job, Optional.ofNullable(last),
+        return new View(List.copyOf(inputs.values()), options, job, Optional.ofNullable(last),
                 last != null && last.request().generation() != generation, notice);
     }
 
@@ -149,10 +137,10 @@ public final class SessionController implements AutoCloseable {
         if (!warning.isEmpty()) {
             notice = warning;
         }
-        var known = new LinkedHashSet<>(inputs.values().stream().flatMap(input -> input.source().stream()).toList());
+        var known = new LinkedHashSet<>(inputs.values().stream().map(LocalInput::source).toList());
         boolean changed = false;
         for (LocalInput input : discovered) {
-            if (input.source().isEmpty() || known.add(input.source().orElseThrow())) {
+            if (known.add(input.source())) {
                 inputs.put(input.path(), input);
                 changed = true;
             }
@@ -170,95 +158,6 @@ public final class SessionController implements AutoCloseable {
         }
         var removed = paths.stream().map(inputs::remove).filter(Objects::nonNull).toList();
         if (!removed.isEmpty()) {
-            var sources = removed.stream().flatMap(input -> input.source().stream()).toList();
-            roots = roots.stream().filter(root -> !(root instanceof RootChoice.Local local
-                    && sources.contains(local.source()))).toList();
-            change();
-        }
-    }
-
-    public void setLocalRoots(List<RootChoice.Local> choices) {
-        requireEdt();
-        if (!idle()) {
-            return;
-        }
-        var available = inputs.values().stream().flatMap(input -> input.models().stream()).toList();
-        if (!available.containsAll(choices)) {
-            throw new IllegalArgumentException("Root choice does not belong to an input file");
-        }
-        var selected = new LinkedHashSet<RootChoice>();
-        roots.stream().filter(RootChoice.Repository.class::isInstance).forEach(selected::add);
-        for (var choice : choices) {
-            if (selected.stream().anyMatch(root -> root instanceof RootChoice.Repository repository
-                    && repository.name().equals(choice.name()) && !root.selector().equals(choice.selector()))) {
-                notice = "Remove the conflicting repository root before changing this local root.";
-                publish();
-                return;
-            }
-        }
-        selected.addAll(choices);
-        setRoots(List.copyOf(selected));
-    }
-
-    public enum RootAddition { ADDED, ALREADY_SELECTED, CONFLICT, BUSY }
-
-    public RootAddition addRepositoryRoot(RootChoice.Repository root) {
-        requireEdt();
-        if (!idle()) {
-            return RootAddition.BUSY;
-        }
-        if (roots.stream().anyMatch(selected -> selected.selector().equals(root.selector()))) {
-            return RootAddition.ALREADY_SELECTED;
-        }
-        if (roots.stream().anyMatch(selected -> selected.selector().modelName().equals(root.name()))) {
-            return RootAddition.CONFLICT;
-        }
-        var updated = new ArrayList<>(roots);
-        updated.add(root);
-        setRoots(List.copyOf(updated));
-        return RootAddition.ADDED;
-    }
-
-    public void removeRepositoryRoots(List<RootChoice.Repository> selected) {
-        requireEdt();
-        if (idle()) {
-            setRoots(roots.stream().filter(root -> !selected.contains(root)).toList());
-        }
-    }
-
-    public boolean configureRepositories(List<ConfiguredRepository> updated) {
-        requireEdt();
-        if (!idle()) {
-            return false;
-        }
-        if (updated.stream().map(repository -> repository.source().base()).distinct().count() != updated.size()) {
-            throw new IllegalArgumentException("Repository bases must be unique");
-        }
-        if (!repositories.equals(updated)) {
-            repositories = List.copyOf(updated);
-            var enabled = repositories.stream().filter(ConfiguredRepository::enabled).map(ConfiguredRepository::source).toList();
-            var config = new RepositoryConfig(enabled, options.repositories().fetchPolicy());
-            var changed = new SessionOptions(config, options.cache(), options.proxy(), options.warnings(), options.diagnosticLanguage());
-            if (!options.sameCompileOptions(changed)) {
-                generation++;
-            }
-            options = changed;
-            notice = "";
-            publish();
-        }
-        return true;
-    }
-
-    public void useAllInputs() {
-        requireEdt();
-        if (idle()) {
-            setRoots(List.of());
-        }
-    }
-
-    private void setRoots(List<RootChoice> selected) {
-        if (!roots.equals(selected)) {
-            roots = selected;
             change();
         }
     }
@@ -276,35 +175,26 @@ public final class SessionController implements AutoCloseable {
         }
     }
 
-    public void setDiagnosticLanguage(DiagnosticLanguage language) {
-        requireEdt();
-        if (!closed && options.diagnosticLanguage() != language) {
-            options = options.withDiagnosticLanguage(language);
-            publish();
-        }
-    }
-
     public void compile() {
         requireEdt();
         if (!idle() || !view().canCompile()) {
             return;
         }
         var request = new CompileRequest(contexts.createRoot(), generation,
-                new SessionInputs(List.copyOf(inputs.keySet()), roots), options, directory);
+                List.copyOf(inputs.keySet()), options, directory);
         notice = "";
         var token = begin(Job.COMPILING);
         worker.execute(() -> {
             CompileResult completed;
-            long start = System.nanoTime();
             try {
                 completed = compiler.compile(request, token);
             } catch (OperationCancelledException cancelled) {
-                completed = terminal(request, new CompileResult.Cancelled(cancelled.reason()), start);
+                completed = terminal(request, new CompileResult.Cancelled(cancelled.reason()));
             } catch (RuntimeException failure) {
-                completed = terminal(request, new CompileResult.Failed(), start);
+                completed = terminal(request, new CompileResult.Failed());
             }
             CompileResult result = completed;
-            SwingUtilities.invokeLater(() -> finishCompile(token, request, result, start));
+            SwingUtilities.invokeLater(() -> finishCompile(token, request, result));
         });
     }
 
@@ -317,23 +207,30 @@ public final class SessionController implements AutoCloseable {
         }
     }
 
-    private void finishCompile(WorkToken token, CompileRequest request, CompileResult result, long start) {
+    private void finishCompile(WorkToken token, CompileRequest request, CompileResult result) {
         if (closed || token != active || generation != request.generation()) {
             return;
         }
         if (token.isCancellationRequested()) {
-            last = terminal(request, new CompileResult.Cancelled(token.reason()), start);
+            last = terminal(request, new CompileResult.Cancelled(token.reason()));
         } else if (result.request().equals(request)) {
             last = result;
+            inputs.replaceAll((path, input) -> input.problem().isPresent() && result.sources().containsKey(input.source())
+                    ? new LocalInput(path, input.source(), Optional.empty()) : input);
+            if (result.outcome() instanceof CompileResult.InputFailed failed) {
+                for (var problem : failed.problems()) {
+                    inputs.computeIfPresent(problem.path(), (path, input) ->
+                            new LocalInput(path, input.source(), Optional.of(problem)));
+                }
+            }
         } else {
-            last = terminal(request, new CompileResult.Failed(), start);
+            last = terminal(request, new CompileResult.Failed());
         }
         finish();
     }
 
-    private static CompileResult terminal(CompileRequest request, CompileResult.Outcome outcome, long start) {
-        return new CompileResult(request, Instant.now(), Duration.ofNanos(System.nanoTime() - start), outcome,
-                Map.of(), Optional.empty(), Optional.empty(), List.of(), List.of());
+    private static CompileResult terminal(CompileRequest request, CompileResult.Outcome outcome) {
+        return new CompileResult(request, outcome, Map.of(), Optional.empty(), Optional.empty());
     }
 
     @Override

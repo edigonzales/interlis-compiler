@@ -10,9 +10,6 @@ import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
-import javax.swing.JProgressBar;
-import javax.swing.JTabbedPane;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -68,21 +65,21 @@ public final class GuiLifecycleProbe {
             }, service::inspect, ignored -> {}, loaded.settings(), Optional.of(store), loaded.warning());
             window.setVisible(true);
             frame.set(window);
-            require(component(window, "settings-warning", JLabel.class).getText().contains("backed up"), "invalid settings notice");
+            require(component(window, "session-status", JLabel.class).getText().contains("backed up"), "invalid settings notice");
             window.setSize(1000, 700);
             window.validate();
             require(window.getSize().equals(new Dimension(1000, 700)), "minimum dimensions");
-            int modifiers = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-            var event = new KeyEvent(window.getRootPane(), KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
-                    modifiers, KeyEvent.VK_2, '2');
-            require(SwingUtilities.processKeyBindings(event), "keyboard binding dispatched");
-            require(component(window, "work-areas", JTabbedPane.class).getSelectedIndex() == 1, "keyboard selected Dependencies");
             window.addFiles(List.of(source));
         });
         MainFrame window = frame.get();
         try {
-            await(window, "session-inputs", "1 files");
-            SwingUtilities.invokeLater(() -> component(window, "compiler-settings", JButton.class).doClick());
+            await(window, "session-status", "Ready");
+            SwingUtilities.invokeLater(() -> {
+                int modifiers = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+                var event = new KeyEvent(window.getRootPane(), KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
+                        modifiers, KeyEvent.VK_COMMA, ',');
+                require(SwingUtilities.processKeyBindings(event), "open settings with keyboard");
+            });
             JDialog settings = waitForDialog(window, "Compiler settings");
             SwingUtilities.invokeAndWait(() -> {
                 component(settings, "settings-theme", JComboBox.class).setSelectedItem(GuiSettings.Theme.DARK);
@@ -91,24 +88,18 @@ public final class GuiLifecycleProbe {
             SwingUtilities.invokeAndWait(() -> require(FlatLaf.isLafDark(), "dark theme applied through settings dialog"));
 
             SwingUtilities.invokeAndWait(() -> component(window, "compile", JButton.class).doClick());
-            await(window, "session-status", "Succeeded");
+            await(window, "session-status", "succeeded");
             SwingUtilities.invokeAndWait(() -> {
-                component(window, "show-run-log", JButton.class).doClick();
-                var log = Arrays.stream(window.getOwnedWindows()).filter(JDialog.class::isInstance).map(JDialog.class::cast)
-                        .filter(dialog -> "compiler-run-log".equals(dialog.getName())).findFirst().orElseThrow();
-                require(component(log, "compiler-run-log-text", JTextArea.class).getText().contains("Finished"), "captured log");
-                log.setVisible(false);
-                var warnings = window.getJMenuBar().getMenu(2).getItem(0);
-                warnings.doClick();
+                window.applySettings(GuiSettings.Theme.DARK, loaded.settings().session()
+                        .withWarnings(guru.interlis.compiler.WarningPolicy.REJECT_WARNINGS));
                 require(component(window, "session-status", JLabel.class).getText().contains("Inputs changed"), "stale result");
                 component(window, "compile", JButton.class).doClick();
             });
             require(secondStarted.await(8, TimeUnit.SECONDS), "second run started");
             SwingUtilities.invokeAndWait(() -> {
-                var bar = component(window, "compile-progress", JProgressBar.class);
-                require(bar.isVisible() && bar.isIndeterminate(), "indeterminate progress");
-                require(!component(window, "compiler-settings", JButton.class).isEnabled(), "settings frozen during compile");
-                component(window, "cancel", JButton.class).doClick();
+                require(component(window, "session-status", JLabel.class).getText().contains("Compiling"), "busy");
+                require(!window.getJMenuBar().getMenu(0).getItem(4).isEnabled(), "settings frozen during compile");
+                component(window, "compile", JButton.class).doClick();
             });
             release.countDown();
             await(window, "session-status", "Cancelled");
@@ -126,7 +117,7 @@ public final class GuiLifecycleProbe {
             SwingUtilities.invokeAndWait(window::dispose);
         }
         System.out.println("GUI_LIFECYCLE_PASS keyboard=true darkTheme=true resize=true corruptSettingsRecovered=true "
-                + "saved=true runLog=true stale=true cancel=true closeWithActiveWorker=true");
+                + "saved=true stale=true cancel=true closeWithActiveWorker=true");
     }
 
     private static void waitForRelease(CountDownLatch latch) {

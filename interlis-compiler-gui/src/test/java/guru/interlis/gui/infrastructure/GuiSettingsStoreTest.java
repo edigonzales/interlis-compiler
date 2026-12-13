@@ -2,13 +2,10 @@ package guru.interlis.gui.infrastructure;
 
 import guru.interlis.compiler.WarningPolicy;
 import guru.interlis.diagnostics.DiagnosticLanguage;
-import guru.interlis.execution.CancellationToken;
 import guru.interlis.gui.application.ConfiguredRepository;
-import guru.interlis.gui.application.RepositoryCatalogService;
 import guru.interlis.gui.application.SessionOptions;
 import guru.interlis.repository.FetchPolicy;
 import guru.interlis.repository.RepositoryCacheConfiguration;
-import guru.interlis.repository.RepositoryConfig;
 import guru.interlis.repository.RepositoryProxyConfiguration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,18 +26,16 @@ class GuiSettingsStoreTest {
 
     @Test
     void roundTripRetainsConfigurationOrderAndOnlyPreferences() throws Exception {
-        var adapter = new RepositoryCatalogService();
-        var first = adapter.repository("https://example.invalid/sub", directory, CancellationToken.none());
+        var first = ConfiguredRepository.source("https://example.invalid/sub");
         var local = Files.createDirectory(directory.resolve("Repository ä"));
-        var second = adapter.repository(local.toString(), directory, CancellationToken.none());
-        var config = new RepositoryConfig(List.of(second),
+        var second = ConfiguredRepository.source(local.toString());
+        var session = new SessionOptions(List.of(new ConfiguredRepository(first, false), new ConfiguredRepository(second, true)),
                 new FetchPolicy(true, FetchPolicy.defaults().maxBytes(), Duration.ofSeconds(9),
-                        Duration.ofSeconds(20), Optional.of(Duration.ofSeconds(42))));
-        var session = new SessionOptions(config, RepositoryCacheConfiguration.at(directory.resolve("cache")),
+                        Duration.ofSeconds(20), Optional.of(Duration.ofSeconds(42))),
+                RepositoryCacheConfiguration.at(directory.resolve("cache")),
                 new RepositoryProxyConfiguration.HttpProxy("proxy.example.invalid", 8080),
                 WarningPolicy.REJECT_WARNINGS, DiagnosticLanguage.DE);
         var expected = new GuiSettings(GuiSettings.Theme.DARK, session,
-                List.of(new ConfiguredRepository(first, false), new ConfiguredRepository(second, true)),
                 Optional.of(new GuiSettings.Bounds(12, 18, 1100, 780)), Map.of("repository-main", 250), Optional.of(local));
         var root = directory.resolve("settings");
         var store = new GuiSettingsStore(root);
@@ -63,7 +58,7 @@ class GuiSettingsStoreTest {
         var store = new GuiSettingsStore(directory);
         Files.writeString(file, "schemaVersion=1\ntheme=DARK\nunknown.property=ignored\n");
         assertEquals(GuiSettings.Theme.DARK, store.load().settings().theme());
-        assertEquals(SessionOptions.defaults(), store.load().settings().session());
+        assertEquals(RepositoryCacheConfiguration.disabled(), store.load().settings().session().cache());
         for (String content : List.of("schemaVersion=93\n", "network.read=not-a-duration\n",
                 "repositories.count=1\nrepository.0.base=https://user:secret@example.invalid/repo/\n")) {
             Files.writeString(file, content);
@@ -94,8 +89,10 @@ class GuiSettingsStoreTest {
         var unsafeBase = new guru.interlis.repository.RepositoryBase(java.net.URI.create("https://name:secret@example.invalid/"));
         var unsafe = new guru.interlis.repository.RepositorySource(unsafeBase,
                 new guru.interlis.repository.SourceLocator("https://name:secret@example.invalid/ilimodels.xml"));
-        var value = new GuiSettings(GuiSettings.Theme.LIGHT, SessionOptions.defaults(),
-                List.of(new ConfiguredRepository(unsafe, false)), Optional.empty(), Map.of(), Optional.empty());
+        var defaults = SessionOptions.defaults();
+        var session = new SessionOptions(List.of(new ConfiguredRepository(unsafe, false)), defaults.fetchPolicy(),
+                defaults.cache(), defaults.proxy(), defaults.warnings(), defaults.diagnosticLanguage());
+        var value = new GuiSettings(GuiSettings.Theme.LIGHT, session, Optional.empty(), Map.of(), Optional.empty());
         assertThrows(IllegalArgumentException.class, () -> store.save(value));
         assertArrayEquals(original, Files.readAllBytes(good));
         assertThrows(IOException.class, () -> new GuiSettingsStore(good.resolve("cannot-create")).save(GuiSettings.defaults()));

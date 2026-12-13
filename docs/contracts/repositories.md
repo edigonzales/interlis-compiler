@@ -55,7 +55,7 @@ kanonischer Quellen- und anschliessender Deklarationsreihenfolge abgeleitet.
 Parsing und Closurevorbereitung finden ausserhalb des Workspace-Monitors statt;
 die Übernahme von Wiederverwendungsdaten bleibt an `acceptAnalysis` gebunden.
 
-Der CLI-Host erfasst bei offener Standardsuche die lexikalischen
+Der jeweilige Host (Compiler-CLI oder Compiler-GUI) erfasst bei offener Standardsuche die lexikalischen
 Modellidentitäten der unmittelbaren Nachbardateien einmal pro Lauf. Die
 Köpfe ergänzen die Kandidaten des reinen Resolvers. Sie haben die gleiche
 Priorität wie lokale Workspace-Quellen. Eine ausgewählte lexikalische
@@ -331,14 +331,17 @@ RES-001/004/007–009/011: `check`, `compile`, `analyze` und `diagram` beschaffe
 benannte Roots und transitive Imports über dieselbe Hostvorbereitung
 mit RepositoryClosureService. Der CLI-Options-/Konfigurations- und Lockvertrag
 steht in [CLI-Vertrag](../usage/cli.md). `format` benötigt nur Syntax und führt keine Beschaffung
-aus. Der CLI-Host sucht ohne explizite Repositoryliste zuerst in den
-Verzeichnissen der übergebenen Modelldateien und verwendet anschliessend
+aus. Die Compiler-CLI und die [Desktop-App](../usage/desktop.md) suchen
+ohne explizite Repositoryliste zuerst in den
+Verzeichnissen der übergebenen Modelldateien und verwenden anschliessend
 das zentrale HTTPS-Repository für noch offene Modellanfragen. Die lokale
 Suche arbeitet ohne Index und ohne Rekursion. In der offenen Suche werden
 optionale Nachbarn mit `INVALID_ENCODING` übersprungen. Explizite Eingaben,
 Quellen aus Modell- oder Quellenpins und Lock-Quellen behalten den strikten
-Ladevertrag. Lokal entdeckte, aufgelöste Modelle werden im Lock mit
-Quellenidentität und Digest erfasst.
+Ladevertrag. Die GUI verwendet alle Modelle der expliziten Dateien als
+Wurzeln. Eine konfigurierte Repositoryliste ersetzt die Standardsuche.
+Die CLI erfasst lokal entdeckte, aufgelöste Modelle im Lock mit
+Quellenidentität und Digest.
 Der Compilerkern erhält die aufgelösten Quellen vom Host.
 `SemanticRepositoryCommandsTest` prüft lokale und HTTP-Closures, explizite
 Quellen, mehrere Repositories, Pins, Locks, Offlinebetrieb, Fehler und Abbruch.
@@ -474,7 +477,7 @@ verfügbaren verifizierten Indexe aus. Beim Standardhost kommt der freie
 Offline-Lookup aus dem HTTP-URL-Cache. Für lokale Dateiindizes stellt der
 Dateiloader keinen Offlinecache bereit. Ein verifizierter Lock kann ihre
 gespeicherten Index- und Modellbytes direkt laden. Explizit bereitgestellte
-Quellen und die lokale CLI-Nachbarsuche bleiben verfügbar. Optionale
+Quellen und die lokale Nachbarsuche von CLI und GUI bleiben verfügbar. Optionale
 Site-Ausfälle bleiben Warnungen. Fehlt das
 Modell in den verfügbaren Indizes, bleibt `NOT_FOUND` oder
 `VERSION_MISMATCH` erhalten. Fehlende erforderliche Indizes oder Quellen

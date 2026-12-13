@@ -15,6 +15,10 @@ dependencies {
     implementation 'com.formdev:flatlaf:3.7'
 }
 
+tasks.named('processResources') {
+    from(rootProject.tasks.named('writeBuildRevision')) { into 'guru/interlis/gui' }
+}
+
 javaModuleTesting.whitebox(testing.suites.test) {
     requires.add('jdk.httpserver')
 }
@@ -58,6 +62,7 @@ def image = tasks.register('guiRuntime', Exec) {
 
 def notices = tasks.register('guiLicenses', Sync) {
     def libs = install.map { fileTree(new File(it.destinationDir, 'lib')) }
+    from('src/main/resources/guru/interlis/gui/JetBrainsMono-OFL.txt')
     from(rootProject.file('LICENSE')) { rename { 'INTERLIS.txt' } }
     from(rootProject.file('interlis-compiler/src/main/antlr/LICENSE')) { rename { 'ANTLR.txt' } }
     from(rootProject.file('interlis-compiler/src/main/antlr/NOTICE')) { rename { 'ANTLR-NOTICE.txt' } }
@@ -94,7 +99,6 @@ tasks.register('guiProbe', Exec) {
     timeout = java.time.Duration.ofSeconds(90)
     doFirst {
         def probes = [compile: 'GuiCompileProbe', diagnostics: 'GuiDiagnosticsProbe',
-                      dependencies: 'GuiDependenciesProbe', repositories: 'GuiRepositoriesProbe',
                       lifecycle: 'GuiLifecycleProbe']
         def profile = providers.gradleProperty('guiProbe').getOrElse('compile')
         def probe = probes[profile]

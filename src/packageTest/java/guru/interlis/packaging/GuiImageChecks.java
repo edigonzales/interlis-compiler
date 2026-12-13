@@ -102,10 +102,17 @@ final class GuiImageChecks {
                 throw new IllegalStateException("Packaged driver must use the original native launcher and linked modules");
             }
             process(run, "interactive-packaged", outside, List.of(launcher.toString()), Map.of("PATH", "/usr/bin:/bin"));
-            if (!Files.readString(run.resolve("interactive-packaged.stdout")).contains("GUI_PACKAGED_PASS")) {
+            String report = Files.readString(run.resolve("interactive-packaged.stdout"));
+            if (!report.contains("GUI_PACKAGED_PASS")) {
                 throw new IllegalStateException("The packaged interaction produced no assertions");
             }
-            for (String area : List.of("check", "dependencies", "repositories")) {
+            process(run, "revision", Path.of(System.getProperty("repo.root")),
+                    List.of("git", "rev-parse", "--verify", "HEAD"), Map.of());
+            String revision = Files.readString(run.resolve("revision.stdout")).strip();
+            if (report.lines().noneMatch(line -> line.equals("Git SHA " + revision))) {
+                throw new IllegalStateException("The About dialog does not identify the built commit");
+            }
+            for (String area : List.of("check", "success")) {
                 Files.copy(outside.resolve(area + ".png"), run.resolve("packaged-" + area + ".png"));
             }
         } finally {

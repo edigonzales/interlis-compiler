@@ -6,7 +6,7 @@ import guru.interlis.gui.application.CompileService;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
-import javax.swing.JTabbedPane;
+import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
 import java.awt.Component;
@@ -63,33 +63,32 @@ public final class GuiCompileProbe {
         });
         MainFrame window = frame.get();
         try {
-            await(window, "session-inputs", "1 files");
+            await(window, "session-status", "Ready");
+            await(window, "source-location", "Two models.ili");
             SwingUtilities.invokeAndWait(() -> {
-                var list = component(window, "local-models", JList.class);
-                require(list.getModel().getSize() == 2, "two models discovered in one file");
-                list.setSelectedIndex(1);
-                component(window, "use-selected-roots", JButton.class).doClick();
-                require(component(window, "root-mode", JLabel.class).getText().contains("Explicit roots: 1"), "explicit root");
+                var list = component(window, "local-files", JList.class);
+                require(list.getModel().getSize() == 1, "one file");
+                var text = component(window, "source-preview", JTextPane.class).getText();
+                require(text.contains("First") && text.contains("Second"), "both models visible before compilation");
+                require(calls.get() == 0, "no implicit run");
                 component(window, "compile", JButton.class).doClick();
             });
-            await(window, "session-status", "Succeeded");
+            await(window, "session-status", "succeeded");
             SwingUtilities.invokeAndWait(() -> drop(window, invalid));
-            await(window, "session-inputs", "2 files");
+            await(window, "session-status", "Inputs changed");
             SwingUtilities.invokeAndWait(() -> {
                 require(component(window, "session-status", JLabel.class).getText().contains("Inputs changed"), "stale badge");
-                component(window, "use-all-inputs", JButton.class).doClick();
+                require(component(window, "local-files", JList.class).getModel().getSize() == 2, "second file");
                 component(window, "compile", JButton.class).doClick();
             });
-            await(window, "session-status", "Rejected");
+            await(window, "session-status", "failed");
             SwingUtilities.invokeAndWait(() -> component(window, "compile", JButton.class).doClick());
             require(started.await(8, TimeUnit.SECONDS), "controlled compiler start");
             SwingUtilities.invokeAndWait(() -> {
-                var tabs = component(window, "work-areas", JTabbedPane.class);
-                tabs.setSelectedIndex(2);
-                require(tabs.getSelectedIndex() == 2, "repository tab remains available");
-                require(!component(window, "compile", JButton.class).isEnabled(), "single run");
+                var run = component(window, "compile", JButton.class);
+                require(run.isEnabled() && run.getText().equals("Cancel"), "single cancel action");
                 require(!component(window, "add-files", JButton.class).isEnabled(), "inputs frozen");
-                component(window, "cancel", JButton.class).doClick();
+                run.doClick();
                 require(component(window, "session-status", JLabel.class).getText().contains("Cancelling"), "cancel pending");
             });
             release.countDown();
@@ -100,8 +99,8 @@ public final class GuiCompileProbe {
             release.countDown();
             SwingUtilities.invokeAndWait(() -> window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING)));
         }
-        System.out.println("GUI_COMPILE_PASS fileTransfer=true multiModel=2 explicitRoot=1 success=true "
-                + "badHeaderRejected=true tabSwitch=true cooperativeCancel=true java.home=" + System.getProperty("java.home"));
+        System.out.println("GUI_COMPILE_PASS fileTransfer=true multiModel=2 allInputs=true success=true "
+                + "badHeaderRejected=true cooperativeCancel=true java.home=" + System.getProperty("java.home"));
     }
 
     static void drop(MainFrame window, Path file) {

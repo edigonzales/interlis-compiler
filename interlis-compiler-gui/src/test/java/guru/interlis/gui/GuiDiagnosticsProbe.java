@@ -1,19 +1,14 @@
 package guru.interlis.gui;
 
 import com.formdev.flatlaf.FlatLaf;
-import com.formdev.flatlaf.FlatLightLaf;
-import com.formdev.flatlaf.FlatDarkLaf;
 import guru.interlis.gui.application.CompileResult;
 import guru.interlis.gui.application.CompileService;
 
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
-import javax.swing.JComboBox;
-import javax.swing.JLabel;
-import javax.swing.JMenu;
+import javax.swing.JList;
 import javax.swing.JTable;
-import javax.swing.JTextArea;
-import javax.swing.JTextField;
+import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultHighlighter;
@@ -33,20 +28,19 @@ public final class GuiDiagnosticsProbe {
     public static void main(String[] args) throws Exception {
         Path cwd = Path.of("").toAbsolutePath();
         Path dir = Files.createTempDirectory(cwd, "diagnostic-fixtures-");
-        Path conflict = Files.writeString(dir.resolve("Zulu.ili"),
-                "!! ä 🦊\r\nINTERLIS 2.4;\r\nMODEL Conflict AT \"https://example.invalid\" VERSION \"1\" =\r\n"
+        String originalSource = "!! Gebäude und Büros in Zürich, Sektor 𝐀\r\nINTERLIS 2.4;\r\nMODEL Registry AT \"https://example.invalid\" VERSION \"1\" =\r\n"
                 + "  TOPIC Office = END Office;\r\n"
-                + "  TOPIC Records =\r\n    CLASS Office = END Office;\r\n  END Records;\r\nEND Conflict.\r\n");
-        Path other = Files.writeString(dir.resolve("Alpha.ili"),
-                "INTERLIS 2.4; MODEL Other AT \"https://example.invalid\" VERSION \"1\" = "
-                + "TOPIC T = CLASS C = value: Missing; END C; END T; END Other.");
+                + "  TOPIC Records =\r\n    CLASS Office = END Office;\r\n  END Records;\r\nEND Registry.\r\n";
+        Path conflict = Files.writeString(dir.resolve("Registry.ili"), originalSource);
+        Path other = Files.writeString(dir.resolve("Addresses.ili"),
+                "INTERLIS 2.4; MODEL Addresses AT \"https://example.invalid\" VERSION \"1\" = "
+                + "TOPIC T = CLASS C = value: Missing; END C; END T; END Addresses.");
         var copied = new AtomicReference<String>();
         var frame = new AtomicReference<MainFrame>();
-        var screenshot = new AtomicReference<BufferedImage>();
         var service = new CompileService();
         var lastResult = new AtomicReference<CompileResult>();
         SwingUtilities.invokeAndWait(() -> {
-            require(FlatLightLaf.setup(), "look and feel");
+            require(MainFrame.setupTheme(guru.interlis.gui.infrastructure.GuiSettings.Theme.LIGHT), "look and feel");
             var window = new MainFrame(dir, (request, token) -> {
                 var compiled = service.compile(request, token);
                 lastResult.set(compiled);
@@ -54,36 +48,37 @@ public final class GuiDiagnosticsProbe {
             }, service::inspect, copied::set);
             window.setVisible(true);
             frame.set(window);
-            drop(window, conflict);
         });
 
         MainFrame window = frame.get();
         try {
-            await(window, "session-inputs", "1 files");
+            captureSizes(window, "empty");
+            SwingUtilities.invokeAndWait(() -> drop(window, conflict));
+            await(window, "session-status", "Ready");
+            await(window, "source-location", "Registry.ili");
+            captureSizes(window, "preview");
             SwingUtilities.invokeAndWait(() -> drop(window, other));
-            await(window, "session-inputs", "2 files");
+            await(window, "session-status", "Ready");
             SwingUtilities.invokeAndWait(() -> component(window, "compile", JButton.class).doClick());
-            await(window, "session-status", "Rejected");
+            await(window, "session-status", "failed");
+            Files.writeString(conflict, "modified after compilation");
             SwingUtilities.invokeAndWait(() -> {
                 var table = component(window, "problems", JTable.class);
                 require(table.getRowCount() >= 2, "two distinct diagnostic sources");
-                var count = component(window, "diagnostic-counts", JLabel.class);
-                int allRows = table.getRowCount();
+                require(table.getSelectedRow() == 0, "first error selected");
+                require(table.getValueAt(0, 4) instanceof Integer && table.getValueAt(0, 5) instanceof Integer,
+                        "numeric line and column");
                 table.getRowSorter().toggleSortOrder(3);
-                require(table.getValueAt(0, 3).toString().contains("Alpha.ili"), "ascending source sort");
+                require(table.getValueAt(0, 3).toString().contains("Addresses.ili"), "ascending source sort");
                 table.getRowSorter().toggleSortOrder(3);
-                require(table.getValueAt(0, 3).toString().contains("Zulu.ili"), "descending source sort");
-                component(window, "diagnostic-search", JTextField.class).setText("Zulu.ili");
-                require(table.getRowCount() < allRows && table.getRowCount() > 0, "search filter");
-                require(count.getText().contains(" of " + allRows + " visible"), "canonical total");
-                require(component(window, "session-status", JLabel.class).getText().contains("Rejected"), "filter preserves outcome");
-                component(window, "reset-diagnostic-filter", JButton.class).doClick();
+                require(table.getValueAt(0, 3).toString().contains("Registry.ili"), "descending source sort");
                 int row = findCode(table, "ILI-SEM-0010");
                 require(table.convertRowIndexToModel(row) != row, "selection uses a moved row");
-                require(table.getValueAt(row, 3).toString().contains("Zulu.ili"), "conflict row source");
+                require(table.getValueAt(row, 3).toString().contains("Registry.ili"), "conflict row source");
                 table.setRowSelectionInterval(row, row);
-                var preview = component(window, "source-preview", JTextArea.class);
-                require(!preview.isEditable() && preview.getText().contains("ä 🦊"), "read-only original text");
+                var preview = component(window, "source-preview", JTextPane.class);
+                require(!preview.isEditable() && preview.getText().contains("Gebäude und Büros in Zürich, Sektor 𝐀"),
+                        "read-only original text, including supplementary characters");
                 var result = lastResult.get();
                 var diagnostic = result.diagnostics().stream().filter(item -> item.code().value().equals("ILI-SEM-0010"))
                         .findFirst().orElseThrow();
@@ -94,51 +89,117 @@ public final class GuiDiagnosticsProbe {
                 int end = original.substring(0, range.endOffset()).replace("\r\n", "\n").length();
                 require(span.getStartOffset() == start && span.getEndOffset() == end, "primary range follows sorted row");
                 requirePaintedRange(preview, start);
-                var related = component(window, "related-locations", JComboBox.class);
-                require(related.getItemCount() == 1, "related location count");
-                component(window, "open-related-location", JButton.class).doClick();
+                var related = component(window, "related-location", JButton.class);
+                require(related.isVisible(), "related location offered");
+                related.doClick();
                 require(highlight(preview).getStartOffset() == preview.getText().indexOf("Office"), "related exact range");
-                int relatedStart = highlight(preview).getStartOffset();
-                requirePaintedRange(preview, relatedStart);
-                require(FlatDarkLaf.setup(), "dark theme");
-                FlatLaf.updateUI();
-                requirePaintedRange(preview, relatedStart);
-                require(FlatLightLaf.setup(), "restore light theme");
-                FlatLaf.updateUI();
-                component(window, "copy-diagnostic-message", JButton.class).doClick();
+                requirePaintedRange(preview, highlight(preview).getStartOffset());
+                related.doClick();
+                require(highlight(preview).getStartOffset() == start, "return to primary range");
+                table.getActionMap().get("copy-message").actionPerformed(null);
                 require(copied.get().contains("local type name 'Office'"), "English copied message");
-                var settings = window.getJMenuBar().getMenu(2);
-                var languages = (JMenu) settings.getItem(1);
-                languages.getItem(1).doClick();
-                component(window, "copy-diagnostic-details", JButton.class).doClick();
+                component(window, "local-files", JList.class).setSelectedIndex(0);
+                require(table.getSelectedRow() == -1, "file preview clears the selected message");
+                table.setRowSelectionInterval(row, row);
+                require(highlight(preview).getStartOffset() == start, "diagnostic supersedes pending file read");
+            });
+            captureSizes(window, "diagnostics");
+            SwingUtilities.invokeAndWait(() -> component(window, "related-location", JButton.class).doClick());
+            captureSizes(window, "related");
+            SwingUtilities.invokeAndWait(() -> component(window, "related-location", JButton.class).doClick());
+            var options = lastResult.get().request().options();
+            var german = new guru.interlis.gui.application.SessionOptions(options.repositories(), options.fetchPolicy(),
+                    options.cache(), options.proxy(), options.warnings(), guru.interlis.diagnostics.DiagnosticLanguage.DE);
+            SwingUtilities.invokeAndWait(() -> {
+                window.applySettings(guru.interlis.gui.infrastructure.GuiSettings.Theme.DARK, german);
+                var table = component(window, "problems", JTable.class);
+                table.getActionMap().get("copy-message").actionPerformed(null);
                 require(copied.get().contains("Der lokale Typname 'Office'") && copied.get().contains("Hint:")
                         && copied.get().contains("Kollidierende Deklaration"), "German copied details and shared hint");
-                var pane = window.getRootPane();
-                var image = new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);
-                var graphics = image.createGraphics();
-                try {
-                    pane.printAll(graphics);
-                } finally {
-                    graphics.dispose();
-                }
-                screenshot.set(image);
             });
-            require(ImageIO.write(screenshot.get(), "png", cwd.resolve("diagnostics.png").toFile()), "PNG writer");
+            SwingUtilities.invokeAndWait(() -> {
+                var preview = component(window, "source-preview", JTextPane.class);
+                require(FlatLaf.isLafDark(), "dark theme");
+                requirePaintedRange(preview, highlight(preview).getStartOffset());
+            });
+            captureSizes(window, "dark");
+            SwingUtilities.invokeAndWait(() -> window.applySettings(guru.interlis.gui.infrastructure.GuiSettings.Theme.LIGHT, options));
 
-            Files.writeString(conflict, "INTERLIS 2.4; MODEL Conflict AT \"https://example.invalid\" VERSION \"1\" = END Conflict.");
-            Files.writeString(other, "INTERLIS 2.4; MODEL Other AT \"https://example.invalid\" VERSION \"1\" = END Other.");
+            Files.writeString(conflict, originalSource.replace("CLASS Office = END Office;",
+                    "CLASS Building =\r\n      Street : TEXT*80;\r\n    END Building;"));
+            Files.writeString(other, "INTERLIS 2.4; MODEL Addresses AT \"https://example.invalid\" VERSION \"1\" = END Addresses.");
             SwingUtilities.invokeAndWait(() -> component(window, "compile", JButton.class).doClick());
-            await(window, "session-status", "Succeeded");
+            await(window, "session-status", "succeeded");
             SwingUtilities.invokeAndWait(() -> {
                 require(component(window, "problems", JTable.class).getRowCount() == 0, "new successful result clears old rows");
-                require(component(window, "source-preview", JTextArea.class).getText().isEmpty(), "old preview clears with old run");
-                require(!component(window, "copy-diagnostic-details", JButton.class).isEnabled(), "no stale clipboard data");
+                var preview = component(window, "source-preview", JTextPane.class);
+                require(preview.getText().contains("CLASS Building") && !preview.getText().contains("CLASS Office") && !preview.getText().contains("Missing")
+                        && preview.getText().contains("MODEL"), "latest checked source shown");
+                require(preview.getHighlighter().getHighlights().length == 0, "no stale highlights");
+                copied.set(null);
+                component(window, "problems", JTable.class).getActionMap().get("copy-message").actionPerformed(null);
+                require(copied.get() == null, "no stale clipboard data");
             });
+            captureSizes(window, "success");
         } finally {
             SwingUtilities.invokeAndWait(() -> window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING)));
         }
-        System.out.println("GUI_DIAGNOSTICS_PASS sortedTwoSources=true filterCounts=true exactRelatedRange=true "
+        System.out.println("GUI_DIAGNOSTICS_PASS sortedTwoSources=true numericPositions=true exactRelatedRange=true "
                 + "localizedCopy=true readOnly=true paintedRangeLightDark=true nextRunCleared=true");
+    }
+
+    private static void captureSizes(MainFrame window, String state) throws Exception {
+        for (int width : new int[]{640, 1000}) {
+            SwingUtilities.invokeAndWait(() -> {
+                window.setSize(width, width == 640 ? 470 : 690);
+                window.validate();
+            });
+            var image = new AtomicReference<BufferedImage>();
+            SwingUtilities.invokeAndWait(() -> {
+                var pane = window.getRootPane();
+                var preview = component(window, "source-preview", JTextPane.class);
+                var table = component(window, "problems", JTable.class);
+                require(table.getColumnModel().getTotalColumnWidth() <= table.getWidth(), "all columns accessible");
+                if (!state.equals("empty")) {
+                    var doc = preview.getStyledDocument();
+                    require(doc.getLength() > 0, "loaded source before screenshot");
+                    var font = doc.getFont(doc.getCharacterElement(0).getAttributes());
+                    require(font.getFamily().equals("JetBrains Mono") && font.getSize() == 14 && font.isPlain(),
+                            "styled text uses the bundled font, got " + font + " for " + preview.getFont());
+                    try {
+                        int first = preview.getText().indexOf("INTERLIS");
+                        double left = preview.modelToView2D(first).getX();
+                        double middle = preview.modelToView2D(first + 1).getX();
+                        double right = preview.modelToView2D(first + 2).getX();
+                        require(Math.abs((middle - left) - (right - middle)) <= 1, "monospaced source after " + state
+                                + " (" + left + ", " + middle + ", " + right + ") " + preview.getFontMetrics(font));
+                        var lines = doc.getDefaultRootElement();
+                        for (int line = 0; line < lines.getElementCount(); line++) {
+                            var element = lines.getElement(line);
+                            require(preview.modelToView2D(element.getStartOffset()).getY() ==
+                                    preview.modelToView2D(element.getEndOffset() - 1).getY(), "no wrapped lines");
+                        }
+                        if (state.equals("diagnostics") || state.equals("dark") || state.equals("related")) {
+                            var mark = highlight(preview);
+                            require(preview.getVisibleRect().contains(preview.modelToView2D(mark.getStartOffset())),
+                                    "visible diagnostic at " + width);
+                            require(table.getSelectedRow() >= 0, "diagnostic selection");
+                        }
+                    } catch (BadLocationException impossible) {
+                        throw new AssertionError(impossible);
+                    }
+                }
+                var capture = new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);
+                var graphics = capture.createGraphics();
+                try {
+                    pane.paint(graphics);
+                } finally {
+                    graphics.dispose();
+                }
+                image.set(capture);
+            });
+            require(ImageIO.write(image.get(), "png", Path.of(state + "-" + width + ".png").toFile()), "PNG writer");
+        }
     }
 
     private static int findCode(JTable table, String code) {
@@ -150,7 +211,7 @@ public final class GuiDiagnosticsProbe {
         throw new AssertionError("Missing real compiler diagnostic " + code);
     }
 
-    private static void requirePaintedRange(JTextArea preview, int offset) {
+    private static void requirePaintedRange(JTextPane preview, int offset) {
         var painter = (DefaultHighlighter.DefaultHighlightPainter) highlight(preview).getPainter();
         var mark = painter.getColor();
         require(mark != null && !mark.equals(preview.getBackground()), "visible range colour");
@@ -175,7 +236,7 @@ public final class GuiDiagnosticsProbe {
         }
     }
 
-    private static javax.swing.text.Highlighter.Highlight highlight(JTextArea preview) {
+    private static javax.swing.text.Highlighter.Highlight highlight(JTextPane preview) {
         return Arrays.stream(preview.getHighlighter().getHighlights())
                 .filter(span -> span.getEndOffset() > span.getStartOffset()).findFirst().orElseThrow();
     }

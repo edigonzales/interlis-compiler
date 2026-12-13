@@ -1,59 +1,75 @@
 # INTERLIS Compiler für den Desktop
 
-Die GUI prüft INTERLIS-2.3- und -2.4-Modelle. Die native App ist für
-macOS auf Apple Silicon gebaut und enthält Java. Öffne
-`INTERLIS Compiler.app` im Finder oder starte ihren Launcher aus einem
-Terminal.
+Die Desktop-App prüft lokale INTERLIS-2.3- und -2.4-Modelle. Öffne auf
+einem Mac mit Apple Silicon `INTERLIS Compiler.app` im Finder. Die App
+enthält die Java-Laufzeit und die Schrift für die Quellansicht.
 
-## Modelle prüfen
+**Help → About INTERLIS Compiler** zeigt die Compilerversion und, sofern
+beim Build verfügbar, die vollständige Git-SHA wie `interlis-compiler version`.
+Die Angaben lassen sich markieren und kopieren. Die SHA bezeichnet den
+letzten Commit zum Buildzeitpunkt. Lokale Änderungen sind darin nicht erfasst.
 
-1. Öffne **Check** und wähle **Add files…** oder ziehe `.ili`-Dateien
-   ins Fenster. Die Modellliste zeigt die erkannten Modelle. Mit
-   **Use selected roots** wählst du einzelne Modelle aus, auch wenn
-   mehrere in derselben Datei stehen. Überschreitet eine Datei die
-   Quellgrenze, zeigt die Dateiliste den Grössenfehler an und verarbeitet
-   die weiteren ausgewählten Dateien.
-2. Wähle **Compile**. **Cancel** bricht den laufenden Auftrag ab. Der
-   Status zeigt das Ergebnis des letzten Laufs. Nach einer Änderung
-   an Eingaben oder Optionen ist ein erneuter Lauf nötig.
-3. Wähle in **Problems** eine Zeile, um Code, Meldung und die
-   markierte Stelle in der schreibgeschützten Quellvorschau zu sehen.
-   Verwandte Fundstellen lassen sich einzeln öffnen. Filter ändern
-   die sichtbaren Zeilen. Die Gesamtzahlen gehören zum gesamten Lauf.
+## Dateien prüfen
 
-Öffne **Dependencies**, um Wurzeln und direkte Importe auszuklappen.
-Der Inspector zeigt Herkunft, direkt importierende Modelle und den
-erfassten Auflösungsweg. **Show source** öffnet die Quelle des Laufs.
-**Show problems** wechselt zur passenden Auswahl in **Check**. Bei
-unaufgelösten Importen kann der Baum unvollständig sein.
+1. Wähle eine oder mehrere `.ili`-Dateien mit **Add files…** oder ziehe sie
+   ins Fenster. Ein Klick auf einen Eintrag in **Files** öffnet den Quelltext.
+   Mit **Remove** im Kontextmenü oder der Löschtaste entfernst du ausgewählte
+   Einträge aus der Liste. Die Dateien auf der Festplatte bleiben erhalten.
+2. Starte die Prüfung mit **Compile** oder Cmd+Enter (Ctrl+Enter auf anderen
+   Systemen). Die App liest die Dateien neu, prüft alle darin enthaltenen
+   Modelle und löst ihre Importe auf. Mit **Cancel** oder Escape brichst du
+   den Lauf ab. Die Statuszeile zeigt Fortschritt und Ergebnis.
+3. Nach Änderungen im externen Editor starte **Compile** erneut. Die App
+   führt keine automatische Hintergrundprüfung durch.
 
-## Aus einem Repository prüfen
+## Meldungen und Quelltext lesen
 
-1. Öffne **Repositories** und füge mit **Add repository…** ein lokales
-   Repositoryverzeichnis oder eine HTTP(S)-Basis hinzu. Lade die
-   Indexe mit **Reload**. Die Liste zeigt die Reihenfolge, in der die Auflösung
-   die aktivierten Repositorys durchsucht.
-2. Wähle ein konkretes Indexvorkommen. Mit **Preview source** kannst
-   du den Modelltext lesen. **Compare metadata** vergleicht zwei
-   Einträge. Versionen werden so angezeigt, wie sie im Index stehen.
-3. Wähle **Add exact root** und anschliessend **Compile** in
-   **Check**. Eine lokale Datei ist für diesen Lauf nicht nötig.
-   Einträge mit `browseOnly` sind von der Rootübernahme ausgeschlossen.
+**Messages** zeigt Schweregrad, Code, Meldung, Datei, Zeile und Spalte.
+Klicke zum Sortieren auf eine Spaltenüberschrift. Bei Fehlern ist der erste
+Fehler ausgewählt. Mit Mausklick oder Pfeiltasten wechselst du die Meldung.
+Darunter findest du den vollständigen Text und gegebenenfalls einen Hinweis.
+**Copy message** im Kontextmenü oder Cmd+C bzw. Ctrl+C kopiert die Details.
 
-Aktiviere **Offline**, um Netzwerkzugriffe zu unterbinden. Explizit
-hinzugefügte Modelldateien und verifizierte HTTP(S)-Inhalte aus dem Cache
-bleiben verfügbar. **Reload** und **Preview source** für lokale
-Dateirepositorys setzen den Onlinebetrieb voraus. **Settings…** enthält
-Cache, Proxy, Timeouts, Theme und
-Diagnosesprache. Einstellungen werden unter
-`~/.interlis/gui/settings.properties` gespeichert.
+Die Quellansicht markiert die genaue Fundstelle im **geprüften Stand**,
+auch wenn die Datei auf der Festplatte inzwischen geändert wurde.
+**Related location** führt zu einer zugehörigen Stelle, **Related locations…**
+bietet bei mehreren Stellen eine Auswahl. Mit **Back to message** kehrst du
+zur ursprünglichen Markierung zurück. Ein Klick in **Files** liest wieder
+die lokale Datei.
 
-Die Oberfläche dient der Modellprüfung und Inspektion. Für Quellbearbeitung und Diagramme stehen die Editor- und Browseroberflächen zur Verfügung.
+Die schreibgeschützte Ansicht zeigt Zeilennummern und hebt Schlüsselwörter,
+Zeichenketten, Zahlen und Kommentare farblich hervor. Lange Zeilen lassen
+sich horizontal verschieben. Bei grossen Dateien blätterst du mit
+**Previous** und **Next** durch überlappende Ausschnitte von etwa 18 000
+UTF-16-Codeeinheiten. Die Zeilennummern beziehen sich auf die ganze Datei.
+
+## Importe und Einstellungen
+
+Unter **File → Settings…** (Cmd+, oder Ctrl+,) wählst du die Diagnosesprache
+Deutsch oder Englisch und das helle oder dunkle Erscheinungsbild. Mit
+**Reject warnings** können auch Warnungen zur Ablehnung der Prüfung führen.
+
+- Bei leerer Repositoryliste sucht die App fehlende Modelle zuerst in den
+  direkten Nachbardateien der Eingaben, danach unter
+  `https://models.interlis.ch/`.
+- Eine eigene Liste ersetzt die Standardsuche. Trage pro Zeile einen absoluten
+  Pfad zu einem Repository mit `ilimodels.xml` oder eine HTTP(S)-Basis ohne
+  Zugangsdaten, Query oder Fragment ein. Die Reihenfolge zählt. Ein
+  vorangestelltes `#` deaktiviert einen Eintrag. Um die Standardsuche
+  wiederherzustellen, leere die Liste.
+- **Offline** unterbindet Netzwerkzugriffe. Explizite Dateien, die lokale
+  Nachbarsuche und verifizierte HTTP(S)-Inhalte im Cache bleiben verfügbar.
+  Lokale Repositoryindexe haben keinen Offlinecache. Es gelten dieselben
+  [Netzwerk- und Cachegrenzen](../contracts/repositories.md) wie in der CLI.
+
+Die App speichert die Einstellungen unter `~/.interlis/gui/settings.properties`.
+Vorhandene Cache-, Proxy- und Timeoutwerte bleiben erhalten. Bei einer neuen
+Installation verwendet die App den CLI-Cache `~/.interlis-cache`.
 
 ## Lokal bauen und prüfen
 
-Mit einem Java-25-JDK kannst du die GUI starten, das Laufzeitimage erzeugen
-und auf macOS ARM64 die bestehende native App paketieren.
+Verwende den Gradle-Wrapper mit einem JDK 25. Für die Fensterprüfung auf
+macOS ARM64 brauchst du einen angemeldeten Desktop und Swift.
 
 ```sh
 ./gradlew :interlis-compiler-gui:run
@@ -63,32 +79,14 @@ und auf macOS ARM64 die bestehende native App paketieren.
 ```
 
 Die App liegt unter `interlis-compiler-gui/build/gui/macos-arm64/`. Das
-jlink-Image enthält die tatsächliche GUI-Modulclosure. Gradlex ergänzt dafür
-den expliziten ANTLR-Deskriptor. Die App enthält unter `Contents/Licenses`
-die INTERLIS-, ANTLR- und FlatLaf-Lizenztexte. Die JDK-Lizenzen liegen in
+jlink-Image enthält die für die GUI benötigten Module. Gradlex ergänzt den
+expliziten ANTLR-Deskriptor. Unter `Contents/Licenses` liegen die INTERLIS-,
+ANTLR- und FlatLaf-Lizenztexte sowie die SIL Open Font License 1.1 für
+JetBrains Mono Regular 2.304 (14 pt). Die JDK-Lizenzen liegen in
 `Contents/runtime/Contents/Home/legal`. Die sichtbare macOS-Bundleversion ist
 `1`, da jpackage keine führende Null zulässt.
 
-Die Fensterprüfung benötigt einen angemeldeten Desktop und Swift.
-
-Das Paket verwendet eine lokale Ad-hoc-Signatur. Der Pakettest prüft auf
-macOS ARM64 Start, Java-Runtime, native FlatLaf-Bibliothek, die drei Tabs
-und reguläres Beenden. Signierung mit Developer ID, Notarisierung und
-weitere Plattformpakete sind ausserhalb dieses Paketscopes.
-
-## Lauf- und Datengrenzen
-
-Die Sitzung und sichtbaren Modelle gehören zum Swing-Eventthread.
-Kompilierung und begrenzte Repository-I/O laufen im Hintergrund mit
-eigenen Arbeitswerten. Abbruch signalisiert den fachlichen Token. Der
-Host verwirft veraltete Ergebnisse und verhindert eine Veröffentlichung
-nach dem Schliessen. Die Modelldiagnosen verwenden dieselben Codes und
-Quellrevisionen wie der Compiler.
-
-Der Repositoryexplorer zeigt auch `browseOnly`-Einträge und alle
-indexierten Versionen. Die Übernahme verwendet die exakte auswählbare
-Identität. Vorschauen laden nur auf Anfrage und beachten die
-[Netzwerk- und Cachegrenzen](../contracts/repositories.md).
-Gespeicherte Adressen akzeptieren lokale Verzeichnisse oder HTTP(S)-Basen
-ohne Zugangsdaten, Query oder Fragment. Fremde Texte erscheinen als
-Plain Text. Gespeicherte Einstellungen starten keine Modellprüfung.
+Das Paket verwendet eine lokale Ad-hoc-Signatur. Der Pakettest prüft den
+Start, die Laufzeit, die native FlatLaf-Bibliothek, die mitgelieferte
+Schrift, die Navigation zur Fehlerstelle, eine Prüfung mit Import und das
+reguläre Beenden. Siehe auch die [Testanleitung](../development/testing.md).
