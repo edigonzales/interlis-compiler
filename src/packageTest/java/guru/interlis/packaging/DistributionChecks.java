@@ -266,7 +266,7 @@ final class DistributionChecks {
         var version = run(folder, List.of(cli, "version", "--json"));
         version.requireExit(0);
         var info = (Map<?, ?>) JSON.fromJson(version.stdout(), Map.class);
-        require("0.22".equals(info.get("apiVersion")) && "interlis.compiler/3.1".equals(info.get("protocol")),
+        require("0.23".equals(info.get("apiVersion")) && "interlis.compiler/3.1".equals(info.get("protocol")),
                 "Unexpected compiler contract versions");
         Files.copy(root.resolve("testdata/models/broken24.ili"), folder.resolve("Ungültig.ili"));
         var diagnostic = run(folder, List.of(cli, "check", "--json", "--color=always", "Ungültig.ili"));

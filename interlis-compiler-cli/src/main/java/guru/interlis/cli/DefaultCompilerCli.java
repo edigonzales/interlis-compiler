@@ -521,15 +521,18 @@ public final class DefaultCompilerCli implements CliApplication {
                                 invocation.language, diagnosticOptions(invocation)));
                     }
                 }, RepositoryNetworkOptions.proxy(configuration.command()));
-                if (capture == null) capture = workspace.capture(request, mode, Map.of(), token);
-                var resolution = access.closureService()
-                        .resolveCaptured(workspace, capture, workspace.configuration(), resolveOptions,
-                                localCandidates, mode, observation -> {
-                                    if (logResolution) {
-                                        resolutionRenderer.render(observation, invocation.language, invocation.ansiEnabled)
-                                                .ifPresent(environment.err()::println);
-                                    }
-                                }, token);
+                RepositoryClosureService.CapturedResolution resolution;
+                try (access) {
+                    if (capture == null) capture = workspace.capture(request, mode, Map.of(), token);
+                    resolution = access.closureService()
+                            .resolveCaptured(workspace, capture, workspace.configuration(), resolveOptions,
+                                    localCandidates, mode, observation -> {
+                                        if (logResolution) {
+                                            resolutionRenderer.render(observation, invocation.language, invocation.ansiEnabled)
+                                                    .ifPresent(environment.err()::println);
+                                        }
+                                    }, token);
+                }
                 switch (resolution.outcome()) {
                     case RepositoryResolutionOutcome.Prepared prepared -> {
                         token.throwIfCancellationRequested();

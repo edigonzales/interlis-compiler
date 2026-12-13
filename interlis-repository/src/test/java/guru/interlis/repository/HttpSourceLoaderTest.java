@@ -2,17 +2,23 @@ package guru.interlis.repository;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import guru.interlis.execution.CancellationReason;
 import guru.interlis.execution.CancellationToken;
+import guru.interlis.execution.OperationCancelledException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,7 +104,7 @@ class HttpSourceLoaderTest {
     }
 
     @Test
-    void cancelsWhileWaitingForBodyBytes() throws Exception {
+    void cancelsWhileWaitingForBodyBytesWithoutCachingPartialContent(@TempDir Path directory) throws Exception {
         var headersSent = new java.util.concurrent.CountDownLatch(1);
         var releaseServer = new java.util.concurrent.CountDownLatch(1);
         String base = start(exchange -> {
@@ -114,19 +120,33 @@ class HttpSourceLoaderTest {
                 exchange.close();
             }
         });
+        var cache = RepositoryCacheConfiguration.at(directory.resolve("cache"));
+        var direct = new RepositoryProxyConfiguration.Direct();
+        var source = new SourceLocator(base + "/stream");
+        var timeout = Duration.ofSeconds(10);
         var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        var result = java.util.concurrent.CompletableFuture.supplyAsync(() ->
-                new HttpSourceLoader().load(new SourceLocator(base + "/stream"),
-                        new FetchPolicy(false, 1024, Duration.ofSeconds(10), Duration.ofSeconds(10), java.util.Optional.of(Duration.ofSeconds(10))), cancelled::get));
+        var result = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try (var access = HostRepositories.createObserved(directory, cache, event -> {}, direct)) {
+                var policy = new FetchPolicy(false, 1024, timeout, timeout, Optional.of(timeout));
+                return access.loader().load(source, policy, cancelled::get);
+            }
+        });
         try {
             assertTrue(headersSent.await(2, java.util.concurrent.TimeUnit.SECONDS));
             cancelled.set(true);
             var failure = assertThrows(java.util.concurrent.ExecutionException.class,
                     () -> result.get(1, java.util.concurrent.TimeUnit.SECONDS));
-            assertTrue(failure.getCause() instanceof guru.interlis.execution.OperationCancelledException);
+            assertEquals(CancellationReason.USER_REQUESTED,
+                    assertInstanceOf(OperationCancelledException.class, failure.getCause()).reason());
         } finally {
             cancelled.set(true);
             releaseServer.countDown();
+        }
+        try (var access = HostRepositories.createObserved(directory, cache, event -> {}, direct)) {
+            var offline = new FetchPolicy(true, 1024, timeout, timeout, Optional.empty());
+            var failure = assertThrows(SourceLoadException.class,
+                    () -> access.loader().loadCached(source, offline, CancellationToken.none()));
+            assertEquals(SourceLoadException.Reason.OFFLINE, failure.reason());
         }
     }
 

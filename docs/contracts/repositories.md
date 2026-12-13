@@ -447,9 +447,18 @@ Abnahmen: `RepositorySearchContractTest`, `RepositoryParityIntegrationTest`,
 `HostRepositories.createObserved(workingDirectory, RepositoryCacheConfiguration, observer)`
 ist die explizite JVM-Komposition. `Access.loader()`, `contentStore()` und
 `closureService()` teilen Inhaltscache und den lauflokalen Beobachtungskanal.
+
+`HostRepositories.Access` besitzt seine HTTP-Clients. Der Host schliesst
+den Zugriff, sobald alle Aufrufe des Loaders und der zugehörigen Dienste
+abgeschlossen sind. Die Compiler-CLI begrenzt die Lebensdauer mit
+`try-with-resources` auf die Modellauflösung. Auch bei Fehlern und Abbruch
+leitet `close()` das Herunterfahren aller eigenen Clients ein, ohne auf deren
+Beendigung zu warten. Mehrfaches Schliessen ist erlaubt. Übergebene
+Dekoratoren und andere Zugriffe bleiben unberührt.
+
 `RepositoryCacheConfiguration.defaults(home)` wählt `home/.interlis-cache`,
 `at(path)` eine alternative Ablage und `disabled()` ausschliesslich Speicher.
-Alle Werte sind nullfrei und immutable; Pfade sind absolut normalisiert.
+Die Konfigurationswerte sind nullfrei und unveränderlich. Pfade sind absolut normalisiert.
 Die Konstruktion erzeugt keine Dateien. Es gibt keinen globalen Cache oder Lauf.
 `SourceLoader.loadCached(locator,offlinePolicy,token)` ist der explizite sichere
 Offlineport: die Defaultmethode lehnt ohne Aufruf von `load` ab. Dadurch bleiben

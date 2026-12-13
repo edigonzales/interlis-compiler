@@ -303,8 +303,8 @@ class RepositoryCacheContractTest {
     @Test void legacyFunctionalLoadersAreNeverInvokedForUnpinnedOfflineRequests() {
         var calls=new AtomicInteger();
         SourceLoader provider=(locator,policy,token)-> {calls.incrementAndGet();throw new AssertionError("live provider invoked offline");};
-        var access=new HostRepositories.Access(provider,new InMemoryContentStore(),event -> { });
-        assertInstanceOf(RepositoryResolutionOutcome.Rejected.class,resolve(access,List.of("https://example.org/"),true,Optional.empty()));
+        var service = new RepositoryClosureService(provider, new InMemoryContentStore());
+        assertInstanceOf(RepositoryResolutionOutcome.Rejected.class,resolve(service,List.of("https://example.org/"),true,Optional.empty()));
         assertEquals(0,calls.get());
     }
 

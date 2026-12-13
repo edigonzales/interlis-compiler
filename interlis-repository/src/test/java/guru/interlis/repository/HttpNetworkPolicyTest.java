@@ -46,6 +46,38 @@ class HttpNetworkPolicyTest {
         assertThrows(IllegalArgumentException.class, () -> new RepositoryProxyConfiguration.HttpProxy("localhost", 65536));
     }
 
+    @Test void closingAccessReleasesAllItsConnectionsAndLeavesOtherAccessUsable() throws Exception {
+        try (var server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(5000);
+            String url = "http://127.0.0.1:" + server.getLocalPort() + "/model.ili";
+            var policy = policy(5000, null);
+            var longerConnect = new FetchPolicy(false, 1024, Duration.ofSeconds(3), policy.readTimeout(), Optional.empty());
+            var independent = serveKeepAlive(server, 2);
+            try (var other = directAccess()) {
+                assertEquals("ok", load(other.loader(), url, policy).text());
+                Future<Integer> first, second;
+                try (var access = directAccess()) {
+                    first = serveKeepAlive(server, 1);
+                    assertEquals("ok", load(access.loader(), url, policy).text());
+                    second = serveKeepAlive(server, 1);
+                    assertEquals("ok", load(access.loader(), url, longerConnect).text());
+                }
+                assertEquals(-1, first.get());
+                assertEquals(-1, second.get());
+                assertEquals("ok", load(other.loader(), url, policy).text());
+            }
+            assertEquals(-1, independent.get());
+        }
+    }
+
+    @Test void closingUnusedAccessTwiceDoesNotCreateCacheFiles() {
+        var cache = directory.resolve("cache");
+        var access = HostRepositories.createObserved(directory, RepositoryCacheConfiguration.at(cache), event -> {});
+        access.close();
+        access.close();
+        assertFalse(Files.exists(cache));
+    }
+
     @Test void readTimeoutBeforeHeadersAndAfterPartialBody() throws Exception {
         String base = server(exchange -> {
             if (exchange.getRequestURI().getPath().equals("/body")) {
@@ -104,12 +136,19 @@ class HttpNetworkPolicyTest {
             exchange.getResponseHeaders().set("ETag", "\"strong\""); exchange.sendResponseHeaders(200, 0);
             exchange.getResponseBody().write('x'); exchange.getResponseBody().flush(); pause(1500); exchange.close();
         });
-        var access = HostRepositories.createObserved(directory, RepositoryCacheConfiguration.at(directory.resolve("cache")), e -> {}, new RepositoryProxyConfiguration.Direct());
-        assertEquals(SourceLoadException.Reason.TIMEOUT, assertThrows(SourceLoadException.class,
-                () -> load(access.loader(), base, policy(200, null))).reason());
-        var offline = new FetchPolicy(true, 1024, Duration.ofSeconds(2), Duration.ofSeconds(2), Optional.empty());
-        assertEquals(SourceLoadException.Reason.OFFLINE, assertThrows(SourceLoadException.class,
-                () -> load(access.loader(), base, offline)).reason());
+        var cache = RepositoryCacheConfiguration.at(directory.resolve("cache"));
+        var direct = new RepositoryProxyConfiguration.Direct();
+        var failure = assertThrows(SourceLoadException.class, () -> {
+            try (var access = HostRepositories.createObserved(directory, cache, e -> {}, direct)) {
+                load(access.loader(), base, policy(200, null));
+            }
+        });
+        assertEquals(SourceLoadException.Reason.TIMEOUT, failure.reason());
+        try (var access = HostRepositories.createObserved(directory, cache, e -> {}, direct)) {
+            var offline = new FetchPolicy(true, 1024, Duration.ofSeconds(2), Duration.ofSeconds(2), Optional.empty());
+            assertEquals(SourceLoadException.Reason.OFFLINE, assertThrows(SourceLoadException.class,
+                    () -> load(access.loader(), base, offline)).reason());
+        }
     }
 
     @Test void newTlsConnectionUsesConnectTimeout() throws Exception {
@@ -212,6 +251,26 @@ class HttpNetworkPolicyTest {
         }
         @Override public void close() throws IOException { socket.close(); for (var connection : connections) connection.close(); }
     }
+    private HostRepositories.Access directAccess() {
+        return HostRepositories.createObserved(directory, RepositoryCacheConfiguration.disabled(),
+                event -> {}, new RepositoryProxyConfiguration.Direct());
+    }
+
+    private Future<Integer> serveKeepAlive(ServerSocket server, int requests) {
+        return executor.submit(() -> {
+            try (var connection = server.accept()) {
+                connection.setSoTimeout(5000);
+                var input = connection.getInputStream();
+                for (int i = 0; i < requests; i++) {
+                    headers(input);
+                    connection.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+                            .getBytes(StandardCharsets.US_ASCII));
+                }
+                return input.read();
+            }
+        });
+    }
+
     private static String headers(InputStream input) throws IOException {
         var bytes = new ByteArrayOutputStream(); int next;
         while ((next = input.read()) >= 0) {

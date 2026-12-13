@@ -38,7 +38,17 @@ Andere Outcomes unterscheiden fachliche Ablehnung, Abbruch und technische
 Fehler. Diagnosen und Abfragen beziehen sich auf die jeweilige Revision.
 Siehe [Compiler- und Modellvertrag](../contracts/compiler-and-model.md).
 
-`RepositoryNetworkExample` zeigt die Hostgrenze für Dateisystem und HTTP.
+[`RepositoryNetworkExample`](../../examples/sdk/RepositoryNetworkExample.java) zeigt,
+wie du einen Repository-Zugriff mit `HostRepositories.createObserved(...)`
+erzeugst und seine HTTP-Clients nach dem letzten Gebrauch mit
+`try-with-resources` freigibst.
+
+Seit Java-API `0.23` ist `HostRepositories.Access` eine Klasse mit privatem
+Konstruktor. Der öffentliche Record-Konstruktor entfällt. Wenn du bisher
+eigene Loader und Speicher an `new HostRepositories.Access(...)` übergeben
+hast, erzeuge den Dienst direkt mit
+`new RepositoryClosureService(loader, store, observer)`.
+
 Eine Anwendung, die Quellen selbst bereitstellt, kann direkt ein `SourceSet`
 übergeben. Wiederholte Analysen im Editor verwenden einen [Workspace](../contracts/workspace-and-lsp.md).
 Diagramme und Dokumentation stammen aus [Projektionen](../contracts/projection.md).
@@ -71,7 +81,7 @@ expliziten Speicher, etwa `InMemoryValidationStorage` oder das optionale
 | Vertrag | Wert | Bedeutung |
 |---|---|---|
 | Werkzeug und Artefakte | `0.2.0-SNAPSHOT` | Entwicklungsstand der ausgelieferten Module |
-| Öffentliche Java-API | `0.22` | Öffentliche Packages und Typen von `guru.interlis` |
+| Öffentliche Java-API | `0.23` | Öffentliche Packages und Typen von `guru.interlis` |
 | Diagnosekatalog | `interlis-diagnostics/v4` | Stabile Diagnosecodes und typisierte Argumente |
 | Bridge | `interlis.compiler/3.1` | Nachrichtenhülle, Ergebnisse und Abfragen |
 | Browser-Buildmanifest | `4.0` | Produktversionen, Commit und Ressourcen des Browserpakets |

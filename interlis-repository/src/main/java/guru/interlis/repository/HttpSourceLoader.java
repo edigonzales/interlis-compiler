@@ -44,6 +44,11 @@ public final class HttpSourceLoader implements SourceLoader {
         return metadata != null && store == other;
     }
 
+    void shutdownClients() {
+        for (var client : clients.values()) client.shutdown();
+        clients.clear();
+    }
+
     @Override
     public LoadedSource loadCached(SourceLocator locator, FetchPolicy policy, CancellationToken token) {
         return loadCached(locator, policy, RepositoryCacheRequest.unconditional(), token);
