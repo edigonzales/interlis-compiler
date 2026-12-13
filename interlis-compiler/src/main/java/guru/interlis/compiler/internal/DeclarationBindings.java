@@ -778,8 +778,22 @@ final class DeclarationBindings {
         List<String> segments = List.of(path.split("\\."));
         TypeDescriptor type = decl.owner().map(state::declaredType).map(typeBindings::effectiveDescriptor).orElse(null);
         while (type instanceof CollectionType collection) type = typeBindings.effectiveDescriptor(collection.elementType());
-        int ordinal = type instanceof EnumerationType enumeration ? enumeration.values().stream()
-                .filter(value -> value.path().equals(path)).mapToInt(EnumerationValue::order).findFirst().orElse(-1) : -1;
+        int ordinal = -1;
+        if (type instanceof EnumerationType enumeration) {
+            // The index places elements after their owner, but inherited values can shift their positions.
+            int position = decl.order() - owner.order() - 1;
+            var values = enumeration.values();
+            if (position >= 0 && position < values.size() && values.get(position).path().equals(path)) {
+                ordinal = values.get(position).order();
+            } else {
+                for (EnumerationValue value : values) {
+                    if (value.path().equals(path)) {
+                        ordinal = value.order();
+                        break;
+                    }
+                }
+            }
+        }
         if (ordinal < 0) {
             // Each written function type has its own tree. A partial type also
             // retains the position in its written tree.

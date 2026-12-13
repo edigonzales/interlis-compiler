@@ -65,6 +65,7 @@ import guru.interlis.syntax.TypeSyntax;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -311,21 +312,25 @@ final class TypeBindings {
         }
         finals.addAll(syntax.finalSubtrees());
         // Preserve inherited sibling order and place new descendants under their parent.
-        List<EnumerationValue> ordered = new ArrayList<>();
-        appendEnumerationChildren("", values, ordered);
+        Map<String, List<EnumerationValue>> children = new HashMap<>();
+        for (var value : values.values()) {
+            work.checkpoint();
+            int dot = value.path().lastIndexOf('.');
+            String parent = dot < 0 ? "" : value.path().substring(0, dot);
+            children.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(value);
+        }
+        List<EnumerationValue> ordered = new ArrayList<>(values.size());
+        appendEnumerationChildren("", children, ordered);
         return new EnumerationType(id, new Origin.DeclaredOrigin(syntax.range()), ordered,
                 syntax.ordered() || syntax.circular() || base != null && base.ordered(), syntax.circular(), finals, Optional.ofNullable(base).map(EnumerationType::id), false);
     }
 
-    private void appendEnumerationChildren(String parent, Map<String, EnumerationValue> values, List<EnumerationValue> result) {
-        for (var value : values.values()) {
+    private void appendEnumerationChildren(String parent, Map<String, List<EnumerationValue>> children,
+                                           List<EnumerationValue> result) {
+        for (var value : children.getOrDefault(parent, List.of())) {
             work.checkpoint();
-            String path = value.path();
-            String candidate = path.contains(".") ? path.substring(0, path.lastIndexOf('.')) : "";
-            if (candidate.equals(parent)) {
-                result.add(new EnumerationValue(path, result.size(), value.range()));
-                appendEnumerationChildren(path, values, result);
-            }
+            result.add(new EnumerationValue(value.path(), result.size(), value.range()));
+            appendEnumerationChildren(value.path(), children, result);
         }
     }
 

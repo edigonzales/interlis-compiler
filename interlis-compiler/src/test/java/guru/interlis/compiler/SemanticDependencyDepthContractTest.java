@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -38,6 +39,35 @@ class SemanticDependencyDepthContractTest {
             var result = CompilerEngines.create().compile(request(chain(count, false, enumeration, false, 20, 1),
                     AnalysisBudget.defaults().withMaxSemanticWorkUnits(10_000_000)), TOKEN);
             assertChain(succeeded(result).schema().semanticGraph(), count, enumeration, 20);
+        }
+    }
+
+    @Test
+    void largeFlatEnumerationKeepsDeclarationOrderWithinTheDefaultBudget() {
+        int count = 3_200;
+        var names = new StringJoiner(",");
+        for (int i = 0; i < count; i++) names.add("code" + i);
+        var source = CompilerTestSupport.source("memory:/codes.ili", """
+                INTERLIS 2.4;
+                MODEL M AT "https://example.org" VERSION "1" =
+                  DOMAIN Codes = (%s);
+                END M.
+                """.formatted(names));
+        var engine = CompilerEngines.create();
+        var budget = AnalysisBudget.defaults();
+        var limited = engine.compile(request(source, budget.withMaxSemanticWorkUnits(100)), TOKEN);
+        assertEquals(CancellationReason.RESOURCE_LIMIT, assertInstanceOf(CompilationOutcome.Cancelled.class, limited).reason());
+
+        var graph = succeeded(engine.compile(request(source, budget), TOKEN)).schema().semanticGraph();
+        var id = graph.qualifiedNames().get(QualifiedName.of("M", "Codes")).getFirst();
+        var domain = assertInstanceOf(DomainSymbol.class, graph.symbol(id).orElseThrow());
+        var values = assertInstanceOf(EnumerationType.class, graph.type(domain.typeId()).orElseThrow()).values();
+        assertEquals(count, values.size());
+        for (int i = 0; i < count; i++) {
+            assertEquals("code" + i, values.get(i).path());
+            assertEquals(i, values.get(i).order());
+            var element = graph.qualifiedNames().get(QualifiedName.of("M", "Codes", "code" + i)).getFirst();
+            assertEquals(i, assertInstanceOf(EnumElementSymbol.class, graph.symbol(element).orElseThrow()).ordinal());
         }
     }
 

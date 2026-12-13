@@ -43,6 +43,10 @@ class ExistenceValueFamiliesContractTest {
             assertEquals(List.of("red", "red.dark", "red.light", "green", "blue", "blue.pale", "yellow"),
                     enumeration.values().stream().map(EnumerationValue::path).toList());
             assertEquals(List.of(0,1,2,3,4,5,6), enumeration.values().stream().map(EnumerationValue::order).toList());
+            var blue = graph.qualifiedNames().get(QualifiedName.of("M", "T", "Last", "blue")).getFirst();
+            var pale = graph.qualifiedNames().get(QualifiedName.of("M", "T", "Last", "blue.pale")).getFirst();
+            assertEquals(4, assertInstanceOf(EnumElementSymbol.class, graph.symbol(blue).orElseThrow()).ordinal());
+            assertEquals(5, assertInstanceOf(EnumElementSymbol.class, graph.symbol(pale).orElseThrow()).ordinal());
             assertTrue(enumeration.baseType().isPresent());
             var relations = new guru.interlis.model.query.TypeRelations(graph);
             assertEquals(RelationDecision.ALLOWED, relations.canAssign(new TypeRef(graph.snapshotId(),enumeration.id()),
