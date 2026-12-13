@@ -219,16 +219,23 @@ public final class AntlrSyntaxService implements SyntaxService {
         parser.setErrorHandler(new DefaultErrorStrategy() {
             @Override
             protected Token singleTokenDeletion(Parser recognizer) {
+                var context = recognizer.getContext();
+                var token = recognizer.getCurrentToken();
                 // The semicolon ends the damaged domain. The next declaration may
                 // start with a token that also introduces a domain type.
-                if (recognizer.getContext() instanceof InterlisParser.DomainDefContext
-                        && recognizer.getCurrentToken().getType() == InterlisParser.SEMI) {
+                if (context instanceof InterlisParser.DomainDefContext && token.getType() == InterlisParser.SEMI) {
                     return null;
                 }
                 // A class or structure ending here must keep its closing name.
-                if (recognizer.getContext() instanceof InterlisParser.AttributeDefContext
-                        && recognizer.getCurrentToken().getType() == InterlisParser.END) {
+                if (context instanceof InterlisParser.AttributeDefContext && token.getType() == InterlisParser.END) {
                     return null;
+                }
+                // Deleting the delimiter would turn the next attribute or closing name into the reference target.
+                if (token.getType() == InterlisParser.SEMI || token.getType() == InterlisParser.END) {
+                    if (context instanceof InterlisParser.ReferenceAttrContext) return null;
+                    if (context instanceof InterlisParser.RestrictedClassOrAssRefContext target
+                            && target.getParent() instanceof InterlisParser.ReferenceAttrContext
+                            && target.getStart() == token) return null;
                 }
                 return super.singleTokenDeletion(recognizer);
             }

@@ -6,6 +6,8 @@ import guru.interlis.source.*;
 import guru.interlis.syntax.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FragmentSyntaxContractTest {
@@ -79,6 +81,26 @@ class FragmentSyntaxContractTest {
             assertEquals("$",source.slice(lexical.primaryRange().orElseThrow()));assertEquals(source.revision(),lexical.primaryRange().orElseThrow().revision());
         }
     }
+    @ParameterizedTest
+    @ValueSource(strings = {"r : REFERENCE", "r : REFERENCE TO", "r : REFERENCE TO (EXTERNAL)"})
+    void missingReferenceTargetPointsToTheAttributeFragmentEnd(String declaration) {
+        String prefix = "!! 🧭\r\n";
+        var source = CompilerTestSupport.source("memory:/fragment.ili", prefix + declaration + " A;");
+        int end = prefix.length() + declaration.length();
+        for (var version : LanguageVersion.values()) {
+            var parsed = SyntaxServices.create().parseFragment(source, source.range(prefix.length(), end),
+                    FragmentKind.ATTRIBUTE_DECLARATION, version, CancellationToken.none());
+            var attribute = assertInstanceOf(AttributeDeclarationSyntax.class, parsed.root());
+            var error = assertInstanceOf(ErrorSyntax.class, attribute.type());
+            assertEquals(source.range(end, end), error.range());
+            assertEquals(1, parsed.diagnostics().size());
+            var diagnostic = parsed.diagnostics().getFirst();
+            assertEquals(diagnostic.id(), error.diagnosticId());
+            assertEquals("ILI-SYN-0003", diagnostic.code().value());
+            assertEquals(error.range(), diagnostic.primaryRange().orElseThrow());
+        }
+    }
+
     @Test void missingFragmentTokensPointToTheFragmentEnd() {
         var source=new SourceText(new SourceId("memory:/fragment-eof.ili"),new SourceRevision(3),"😀\r\n DEFINED(alpha remainder");
         int start=source.text().indexOf("DEFINED"),end=start+"DEFINED(alpha".length();

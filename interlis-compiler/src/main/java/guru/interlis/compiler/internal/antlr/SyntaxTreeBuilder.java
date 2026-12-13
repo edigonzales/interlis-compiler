@@ -1032,10 +1032,16 @@ final class SyntaxTreeBuilder {
         return new ErrorSyntax(nextId(), missing, expected, cause);
     }
 
-    private ReferenceTypeSyntax referenceType(InterlisParser.ReferenceAttrContext context) {
+    private TypeSyntax referenceType(InterlisParser.ReferenceAttrContext context) {
         var restricted = context.restrictedClassOrAssRef();
+        if (restricted == null) {
+            return missingSyntax(context, "reference target");
+        }
         var names = restricted.classOrAssociationRef();
         boolean any = restricted.ANYCLASS() != null;
+        if (!any && names.isEmpty()) {
+            return missingSyntax(restricted, "reference target");
+        }
         NameSyntax target = any ? syntheticName("ANYCLASS", tokenRange(restricted.ANYCLASS().getSymbol()))
                 : nameFromContext(names.getFirst());
         return new ReferenceTypeSyntax(nextId(), range(context), target,
