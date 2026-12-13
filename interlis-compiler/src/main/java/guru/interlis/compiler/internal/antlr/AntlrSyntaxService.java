@@ -42,6 +42,7 @@ import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.DefaultErrorStrategy;
 import org.antlr.v4.runtime.Parser;
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.atn.PredictionMode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -214,6 +215,7 @@ public final class AntlrSyntaxService implements SyntaxService {
         checkTokenProfile(tokens, language, offsets, collector, lexerListener);
 
         InterlisParser parser = new InterlisParser(tokens);
+        parser.getInterpreter().setPredictionMode(PredictionMode.SLL);
         parser.setErrorHandler(new DefaultErrorStrategy() {
             @Override
             protected Token singleTokenDeletion(Parser recognizer) {
