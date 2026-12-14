@@ -225,6 +225,18 @@ final class StoreCodec {
         };
     }
 
+    /** Follow a projection path through tagged structures and zero-based collection elements. */
+    TransferValue valueAt(JsonObject fields, String path) {
+        String[] steps = path.substring(1).split("/");
+        JsonElement encoded = fields.get(steps[0]);
+        for (int i = 1; i < steps.length; i++) {
+            JsonElement children = encoded.getAsJsonArray().get(2);
+            encoded = children.isJsonArray() ? children.getAsJsonArray().get(Integer.parseInt(steps[i]))
+                    : children.getAsJsonObject().get(steps[i]);
+        }
+        return value(encoded);
+    }
+
     TransferValue value(JsonElement json) {
         var data = json.getAsJsonArray();
         return switch (text(data, 0)) {

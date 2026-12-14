@@ -43,7 +43,7 @@ in beiden Modi wirksam. Die fachliche Prüfung erfolgt separat gemäss
 
 ## Persistenz und Kompatibilität
 
-Das interne Speicherformat verwendet Projektionsversion **2**. Ein neuer
+Das interne Speicherformat verwendet Projektionsversion **3**. Ein neuer
 Header enthält die ursprünglichen Transferangaben, die optionale XTF-Kodierung,
 einen SHA-256-Fingerabdruck und die deklarierten Slotnamen für Diagnosen.
 Der Fingerabdruck berücksichtigt Modell- und Transfernamen, Versionen,
@@ -64,16 +64,30 @@ Gültigkeit oder Authentizität einer fremden Datei.
 | object | Position des Vorkommens, Basket, konkreter Typ, TID/OID, Identität, Konsistenz und vollständige getaggte JSON-Felder |
 | reference | Originalverweis, Pfad, Schlüsselart und gegebenenfalls eindeutige Zielposition |
 | scalar | Text, Wahrheitswert, Datum, Zahl und normalisierte exakte Dezimalschreibweise |
+| value_state | Nur explizit undefinierte und fehlerhaft dargestellte Werte einschliesslich ungültiger Referenzpositionen |
+| collection_element | Ein Eintrag je LIST- oder BAG-Element mit Objektposition, Sammlungspfad, nullbasiertem Index und gegebenenfalls konkretem Strukturtyp |
 | geometry | Vorkommen, CRS, native Geometrie oder Projektionsdiagnose |
 | association, association_role | Linkvorkommen, Rollenenden, Schlüssel, Ordnungspositionen und Zielpositionen |
 
-Die Positionsnummer eines Objekts gilt innerhalb der Datei, auch ohne
+Neue Stores verwenden ZSTD für `object.fields`. Die Positionsnummer
+eines Objekts gilt innerhalb der Datei, auch ohne
 TID/OID. Der Wertpfad besteht aus qualifizierten Slots und nullbasierten
 Indizes. Die IQL-LIST-Position ist einsbasiert. Die vollständigen Objektwerte
-bleiben massgeblich für Rückexport und Inspektion. Projektionen können
-bei einem signierten Bestand mit fehlenden Projektionen beim schreibenden
-Öffnen neu aufgebaut werden. Ein schreibgeschützter Store verlangt fertige
-Projektionen. Die physischen Spalten und JSON-Indizes sind intern.
+bleiben massgeblich für Rückexport und Inspektion. Beim schreibenden Öffnen
+eines kompatiblen signierten Bestands mit älterer oder fehlender Projektionsversion
+ersetzt der Store die abgeleiteten Tabellen und Indizes in einer Transaktion.
+Die gespeicherten Objekte und deren bisherige Kompression bleiben erhalten.
+Ein schreibgeschützter Store verlangt fertige Projektionen in der aktuellen
+Version. Eine neuere Projektionsversion wird auch beim schreibenden Öffnen
+abgelehnt. Die physischen Spalten und JSON-Indizes sind intern.
+
+Für skalare Attribute, Geometrien und Referenzen ergibt sich MISSING aus
+dem Fehlen eines typisierten Vorkommens und eines Eintrags in `value_state`
+bei vorhandenem Besitzer. Ein unerreichbarer Besitzer ergibt UNKNOWN.
+Ein unmögliches Datum bleibt über die Kombination aus Text und fehlendem
+Datumswert als INVALID erkennbar. Gruppierung und DISTINCT berücksichtigen
+dieselben Zustände. EXPAND, EXISTS und ELEMENT_COUNT verwenden die gespeicherten
+Sammlungselemente und erhalten auch doppelte BAG-Einträge.
 
 Der Import verwendet eine eigene Transaktion bis einschliesslich
 Referenzauflösung, Geometrieprojektion und Indizes. Fehler und erkannter
@@ -91,7 +105,12 @@ Typen, Kardinalitäten, Literale, Gruppen, Sortierschlüssel und Projektionen.
 Die Vervollständigung verwendet dasselbe Modell. Die gebundene Abfrage ist
 unveränderlich. `IqlSql` erzeugt pro Gültigkeitsbereich die benötigten
 Joins, SQL-Parameter und räumlichen Vorprüfungen. DuckDB plant die
-Ausführung. `QueryCursor` trennt Werte, Zustände und Herkunft.
+Ausführung. Bei einfachen Klassenabfragen in Transferreihenfolge ohne
+Filter, EXPAND, Gruppierung, Aggregation oder DISTINCT begrenzt der
+Generator die Quellobjekte vor den Projektionsjoins. Das Hostlimit
+berücksichtigt eine zusätzliche Zeile für die Erkennung der Kürzung.
+Das IQL-Limit bleibt eine harte Obergrenze.
+`QueryCursor` trennt Werte, Zustände und Herkunft.
 `ExplorerQueries` begrenzt die Vorschau und bietet daneben natives
 schreibgeschütztes SQL an.
 
@@ -99,6 +118,7 @@ Die Cursor- und Navigationsmethoden erweitern die Java-API des lokalen
 Explorer-Moduls. Die bisherigen Einstiegspunkte und Preview-Records bleiben
 erhalten. Verhaltensänderungen betreffen die beschriebenen IQL-Korrekturen,
 die ausdrückliche Exportbindung und die Ablehnung alter Store-Dateien.
-Die interne Projektionsversion steigt von 1 auf 2. Das Modul ist kein
+Die interne Projektionsversion steigt von 2 auf 3. Die öffentliche Java-API
+und die IQL-Syntax bleiben kompatibel. Das Modul ist kein
 Bestandteil der veröffentlichten Compiler-API. Deren Vertragsversion sowie
 die Versionen von Diagnosekatalog und Bridge bleiben unverändert.

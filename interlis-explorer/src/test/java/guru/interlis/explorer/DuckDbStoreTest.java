@@ -498,6 +498,115 @@ class DuckDbStoreTest {
     }
 
     @Test
+    void rebuildsVersionTwoProjectionsWithoutDuplicatingRowsOrLosingExceptionalValues() throws Exception {
+        var file = temp.resolve("version-two.duckdb");
+        var plan = compile();
+        var xml = Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
+                <Item i:tid="missing"/>
+                <Item i:tid="invalid"><count>abc</count></Item>
+                <Item i:tid="undefined"><count>4</count></Item>
+                </Data>
+                """);
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+             var transfer = new TransferReader(plan) {
+                 @Override protected Optional<TransferEvent> readEvent(CancellationToken token) {
+                     return reader.readNext(token).map(event -> {
+                         if (!(event instanceof TransferEvent.ObjectEvent object)
+                                 || !object.object().type().equals(symbol(plan, ITEM))) return event;
+                         var item = object.object();
+                         var count = symbol(plan, ITEM.child("count"));
+                         if (!(item.data().values().get(count) instanceof NumberValue n)
+                                 || !n.lexeme().equals("4")) return event;
+                         var fields = new LinkedHashMap<>(item.data().values());
+                         fields.put(count, Undefined.INSTANCE);
+                         return new TransferEvent.ObjectEvent(
+                                 new TransferObject(item.identity(), new Structured(item.type(), fields)),
+                                 object.operation(), object.consistency());
+                     });
+                 }
+                 @Override protected void release() { }
+             }) {
+            store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        try (var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var statement = connection.createStatement()) {
+            statement.execute("DROP TABLE value_state");
+            statement.execute("DROP TABLE collection_element");
+            statement.execute("UPDATE projection_version SET version = 2");
+        }
+        assertThrows(SQLException.class, () -> DuckDbStore.openReadOnly(file, plan));
+        try (var store = DuckDbStore.open(file, plan)) {
+            assertTrue(store.hasTransfer());
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var options = QueryOptions.defaults();
+            try (var cursor = store.query("SELECT count, COUNT(*) AS n FROM Item GROUP BY count", options, RUN)) {
+                var states = new ArrayList<QueryCursor.State>();
+                while (cursor.next()) {
+                    states.add(cursor.state(0));
+                    assertTrue(cursor.sourceValue(0).isEmpty());
+                    assertEquals(BigDecimal.ONE, cursor.getDecimal(1));
+                }
+                assertEquals(List.of(QueryCursor.State.VALUE, QueryCursor.State.INVALID,
+                        QueryCursor.State.MISSING, QueryCursor.State.UNDEFINED), states);
+            }
+            try (var cursor = store.query("SELECT count FROM Item WHERE count IS UNDEFINED", options, RUN)) {
+                assertTrue(cursor.next());
+                assertEquals(Undefined.INSTANCE, cursor.sourceValue(0).orElseThrow());
+                assertFalse(cursor.next());
+            }
+            try (var cursor = store.query("SELECT parent.title FROM Item WHERE count = 5", options, RUN)) {
+                assertTrue(cursor.next());
+                assertEquals("Parent", cursor.getString(0));
+                assertFalse(cursor.next());
+            }
+            try (var cursor = store.query("SELECT d.label FROM Item i EXPAND i.details AS d", options, RUN)) {
+                assertTrue(cursor.next());
+                assertEquals("second", cursor.getString(0));
+                assertTrue(cursor.next());
+                assertEquals("first", cursor.getString(0));
+                assertFalse(cursor.next());
+            }
+        }
+    }
+
+    @Test
+    void preservesOldProjectionsWhenRebuildingFailsAndRejectsFutureVersions() throws Exception {
+        var file = temp.resolve("incompatible.duckdb");
+        var plan = compile();
+        try (var store = DuckDbStore.open(file, plan);
+             var input = Files.newInputStream(fixture("structures-and-link.xtf"));
+             var reader = new Xtf24Reader(plan, input)) {
+            store.importTransfer(reader, RUN);
+        }
+        String url = "jdbc:duckdb:" + file;
+        try (var connection = DriverManager.getConnection(url);
+             var statement = connection.createStatement()) {
+            statement.execute("UPDATE projection_version SET version = 99");
+        }
+        assertThrows(SQLException.class, () -> DuckDbStore.openReadOnly(file, plan));
+        assertThrows(SQLException.class, () -> DuckDbStore.open(file, plan));
+        try (var connection = DriverManager.getConnection(url);
+             var statement = connection.createStatement()) {
+            assertEquals(1, statement.executeUpdate("UPDATE projection_version SET version = 2 WHERE version = 99"));
+            statement.execute("UPDATE object SET type_name = 'Unknown.Model.Item' WHERE tid = 'i1'");
+        }
+        assertThrows(IllegalArgumentException.class, () -> DuckDbStore.open(file, plan));
+        try (var connection = DriverManager.getConnection(url);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT version, number_text FROM projection_version CROSS JOIN scalar
+                     WHERE value_path = '/Reference24.Data.Item.count'
+                     """)) {
+            assertTrue(rows.next());
+            assertEquals(2, rows.getInt(1));
+            assertEquals("5", rows.getString(2));
+            assertFalse(rows.next());
+        }
+    }
+
+    @Test
     void backfillsReferencePathsAndTypedValuesBeforeReadOnlyQueries() throws Exception {
         var file = temp.resolve("old-store.duckdb");
         var plan = compile();
@@ -644,7 +753,7 @@ class DuckDbStoreTest {
     private static void assertEmptyStore(DuckDbStore store, Statement statement) throws SQLException {
         assertFalse(store.hasTransfer());
         for (var table : List.of("transfer", "basket", "object", "reference", "geometry", "scalar",
-                "association", "association_role", "projection_version")) {
+                "association", "association_role", "value_state", "collection_element", "projection_version")) {
             try (var rows = statement.executeQuery("SELECT count(*) FROM " + table)) {
                 assertTrue(rows.next());
                 assertEquals(0L, rows.getLong(1), table);

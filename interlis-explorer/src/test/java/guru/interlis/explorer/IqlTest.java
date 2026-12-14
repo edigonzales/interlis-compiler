@@ -92,6 +92,7 @@ class IqlTest {
             try (var result = store.query(text, options, stop::get)) {
                 assertTrue(result.next());
                 stop.set(true);
+                assertThrows(OperationCancelledException.class, () -> result.sourceValue(0));
                 assertThrows(OperationCancelledException.class, result::next);
             }
             assertThrows(OperationCancelledException.class, () -> store.query(text, options, stop::get));
@@ -102,6 +103,72 @@ class IqlTest {
                 assertTrue(result.occurrence().isEmpty());
                 assertFalse(result.next());
             }
+        }
+    }
+
+    @Test
+    void limitsInTransferOrderOnlyWhenNoOtherOperationDeterminesThePage() throws Exception {
+        var plan = plan("Reference24");
+        var db = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</Data>", """
+                        <Item i:tid="i2"><count>8</count></Item>
+                        <Item i:tid="i3"><count>8</count></Item>
+                        </Data>
+                        """));
+        try (var store = DuckDbStore.openReadOnly(db, plan)) {
+            var page = new QueryOptions(1, 0, Map.of());
+            String query = "SELECT TID(i), i.count FROM Item i";
+            try (var result = store.query(query, page, RUN)) {
+                assertTrue(result.next());
+                assertEquals("i1", result.getString(0));
+                assertEquals(new BigDecimal("5"), result.getDecimal(1));
+                assertFalse(result.next());
+                assertTrue(result.truncated());
+            }
+            try (var result = store.query(query + " LIMIT 1", page, RUN)) {
+                assertTrue(result.next());
+                assertEquals("i1", result.getString(0));
+                assertFalse(result.next());
+                assertFalse(result.truncated());
+            }
+            try (var result = store.query(query + " LIMIT 0", page, RUN)) {
+                assertFalse(result.next());
+                assertFalse(result.truncated());
+            }
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("i2", "8")), execute(queries, query + " WHERE count > 5 LIMIT 1").rows());
+            assertEquals(List.of(List.of("i3", "8")), execute(queries, query + " ORDER BY TID(i) DESC LIMIT 1").rows());
+            assertEquals(List.of(List.of("8", "2")), execute(queries,
+                    "SELECT count, COUNT(*) AS n FROM Item GROUP BY count ORDER BY n DESC LIMIT 1").rows());
+            assertEquals(List.of(List.of("8")), execute(queries,
+                    "SELECT DISTINCT count FROM Item ORDER BY count DESC LIMIT 1").rows());
+        }
+    }
+
+    @Test
+    void readsOriginalFieldsFromTheCurrentObjectAndTheNavigatedTarget() throws Exception {
+        var plan = plan("RelationsDemo");
+        try (var store = DuckDbStore.openReadOnly(loadText(plan, Files.readString(fixture("relations-demo.xtf"))), plan);
+             var result = store.query("SELECT title, details.owner.title, details.owner, parent FROM Item LIMIT 2",
+                     QueryOptions.defaults(), RUN)) {
+            assertTrue(result.next());
+            assertEquals("Parent", assertInstanceOf(TransferValue.Text.class, result.sourceValue(1).orElseThrow()).value());
+            assertEquals("Item with relationships",
+                    assertInstanceOf(TransferValue.Text.class, result.sourceValue(0).orElseThrow()).value());
+            assertEquals(result.sourceValue(2), result.sourceValue(3));
+            assertEquals("p1", assertInstanceOf(TransferValue.Reference.class, result.sourceValue(2).orElseThrow())
+                    .target().value());
+            assertTrue(result.next());
+            assertEquals("Item with an unresolved reference",
+                    assertInstanceOf(TransferValue.Text.class, result.sourceValue(0).orElseThrow()).value());
+            assertEquals(QueryCursor.State.UNKNOWN, result.state(1));
+            assertTrue(result.occurrence(1).isEmpty());
+            assertTrue(result.sourceValue(1).isEmpty());
+            assertEquals("p404", assertInstanceOf(TransferValue.Reference.class, result.sourceValue(2).orElseThrow())
+                    .target().value());
+            assertTrue(result.sourceValue(3).isEmpty());
+            assertFalse(result.next());
+            assertThrows(IllegalStateException.class, () -> result.sourceValue(0));
         }
     }
 
@@ -413,6 +480,14 @@ class IqlTest {
             var details = execute(queries, "SELECT pos, mark, m.label " + expansion);
             assertEquals(List.of(List.of("1", "1", "a"), List.of("1", "2", "b"), List.of("2", "1", "b")), details.rows());
             assertTrue(details.occurrence(1).orElseThrow().valuePath().endsWith("/Reference24.Detail.marks/1"));
+            try (var result = store.query("SELECT m.label, d.label " + expansion, QueryOptions.defaults(), RUN)) {
+                for (var label : List.of("a", "b", "b")) {
+                    assertTrue(result.next());
+                    assertEquals(new TransferValue.Text(label), result.sourceValue(0).orElseThrow());
+                    assertEquals(new TransferValue.Text(result.getString(1)), result.sourceValue(1).orElseThrow());
+                }
+                assertFalse(result.next());
+            }
             var groups = execute(queries, "SELECT m.label, COUNT(*) AS n " + expansion + """
                     WHERE pos IN (1, 2) GROUP BY m.label ORDER BY n DESC
                     """);
@@ -422,6 +497,10 @@ class IqlTest {
                     + "GROUP BY m.label ORDER BY n DESC").rows());
             assertEquals(List.of(List.of("empty", "0"), List.of("i1", "2")), execute(queries, """
                     SELECT TID(i), ELEMENT_COUNT(i.details) FROM Item i ORDER BY TID(i)
+                    """).rows());
+            assertEquals(List.of(List.of("1", "1"), List.of("2", "1")), execute(queries, """
+                    SELECT ELEMENT_COUNT(d.marks) AS size, COUNT(*) FROM Item i EXPAND i.details AS d
+                    GROUP BY ELEMENT_COUNT(d.marks) ORDER BY size
                     """).rows());
             assertEquals(List.of(List.of("5", "1"), List.of("NULL", "1")), execute(queries, """
                     SELECT i.count, COUNT(*) AS n FROM Item i GROUP BY count ORDER BY i.count

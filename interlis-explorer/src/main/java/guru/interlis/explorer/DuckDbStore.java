@@ -121,15 +121,7 @@ public final class DuckDbStore implements AutoCloseable {
                     CREATE TABLE IF NOT EXISTS object (
                         position BIGINT PRIMARY KEY, basket_position BIGINT NOT NULL,
                         type_name VARCHAR NOT NULL, tid VARCHAR, oid VARCHAR, identity JSON NOT NULL,
-                        consistency VARCHAR NOT NULL, fields JSON NOT NULL
-                    )
-                    """);
-            statement.execute("""
-                    CREATE TABLE IF NOT EXISTS reference (
-                        source_position BIGINT NOT NULL, position INTEGER NOT NULL,
-                        slot VARCHAR NOT NULL, value JSON NOT NULL, target_key VARCHAR NOT NULL,
-                        stable BOOLEAN NOT NULL, target_basket VARCHAR, external BOOLEAN NOT NULL,
-                        target_position BIGINT, PRIMARY KEY (source_position, position)
+                        consistency VARCHAR NOT NULL, fields JSON USING COMPRESSION zstd NOT NULL
                     )
                     """);
             var store = new DuckDbStore(url, connection, plan, spatial);
@@ -160,7 +152,8 @@ public final class DuckDbStore implements AutoCloseable {
             var store = new DuckDbStore(url, connection, plan, spatial);
             store.codec.verify(header(connection).orElseThrow(() -> new SQLException("Missing transfer header")));
             if (!StoreProjection.prepared(connection)) {
-                throw new SQLException("The explorer store has no committed query projections");
+                throw new SQLException("The explorer store needs updated query projections. "
+                        + "Open it once with DuckDbStore.open(file, plan) before read-only use.");
             }
             statement.execute("SET autoinstall_known_extensions = false");
             statement.execute("SET autoload_known_extensions = false");
@@ -244,13 +237,13 @@ public final class DuckDbStore implements AutoCloseable {
     private void prepareProjections() throws SQLException {
         connection.setAutoCommit(false);
         try {
-            StoreProjection.createSchema(connection);
-            if (header(connection).isPresent()) {
-                if (!StoreProjection.prepared(connection)) {
-                    backfillProjections();
-                } else if (spatial.available()) {
-                    execute(connection, "CREATE INDEX IF NOT EXISTS geometry_rtree ON geometry USING RTREE (geom)");
-                }
+            execute(connection, "CREATE TABLE IF NOT EXISTS projection_version (version INTEGER NOT NULL)");
+            boolean populated = header(connection).isPresent();
+            if (!StoreProjection.prepared(connection)) {
+                StoreProjection.createSchema(connection, populated);
+                if (populated) backfillProjections();
+            } else if (spatial.available()) {
+                execute(connection, "CREATE INDEX IF NOT EXISTS geometry_rtree ON geometry USING RTREE (geom)");
             }
             connection.commit();
         } catch (SQLException | RuntimeException | Error failure) {
@@ -263,9 +256,6 @@ public final class DuckDbStore implements AutoCloseable {
 
     private void backfillProjections() throws SQLException {
         var cancellation = CancellationToken.none();
-        try (var statement = connection.createStatement()) {
-            statement.execute("DELETE FROM reference");
-        }
         try (var projection = new StoreProjection(connection, plan, codec, cancellation);
              var query = connection.prepareStatement("""
                      SELECT o.position, o.basket_position, o.type_name, o.fields, b.metadata

@@ -37,7 +37,7 @@ import java.util.Map;
 
 /** Derives query rows from the same occurrences the canonical store encodes. */
 final class StoreProjection implements AutoCloseable {
-    private static final int PROJECTION_VERSION = 2;
+    private static final int PROJECTION_VERSION = 3;
     private static final String RESOLVE_REFERENCES = """
             UPDATE reference SET target_position = resolved.target_position
             FROM (
@@ -62,6 +62,8 @@ final class StoreProjection implements AutoCloseable {
     private final StoreCodec codec;
     private final CancellationToken cancellation;
     private final DuckDBAppender references;
+    private final DuckDBAppender states;
+    private final DuckDBAppender elements;
     private final DuckDBAppender geometries;
     private final DuckDBAppender scalars;
     private final DuckDBAppender associations;
@@ -71,8 +73,16 @@ final class StoreProjection implements AutoCloseable {
     private long associationId;
     private int referencePosition;
 
-    static void createSchema(Connection connection) throws SQLException {
+    /** Replace derived rows and indexes together, inside the same transaction as the backfill. */
+    static void createSchema(Connection connection, boolean rebuild) throws SQLException {
         try (var statement = connection.createStatement()) {
+            if (rebuild) {
+                statement.execute("DELETE FROM projection_version");
+                for (String table : List.of("association_role", "association", "scalar", "geometry", "reference",
+                        "value_state", "collection_element")) {
+                    statement.execute("DROP TABLE IF EXISTS " + table);
+                }
+            }
             // Canonical plain decimals sort by integer width and digits. Reverse both for negative
             // numbers, including the prefix case (-2.01 < -2). No casts, rounding or exponent parsing.
             statement.execute("""
@@ -96,8 +106,26 @@ final class StoreProjection implements AutoCloseable {
                           '([0-9]{18})$', '.\\1') AS DECIMAL(38,18))
                       END
                     """);
-            statement.execute("ALTER TABLE reference ADD COLUMN IF NOT EXISTS value_path VARCHAR");
-            statement.execute("CREATE TABLE IF NOT EXISTS projection_version (version INTEGER NOT NULL)");
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS reference (
+                        source_position BIGINT NOT NULL, position INTEGER NOT NULL,
+                        slot VARCHAR NOT NULL, value JSON NOT NULL, target_key VARCHAR NOT NULL,
+                        stable BOOLEAN NOT NULL, target_basket VARCHAR, external BOOLEAN NOT NULL,
+                        target_position BIGINT, value_path VARCHAR NOT NULL, PRIMARY KEY (source_position, position)
+                    )
+                    """);
+            // Sparse exceptions also cover invalid values that have no typed projection at all.
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS value_state (
+                        source_position BIGINT NOT NULL, value_path VARCHAR NOT NULL, state VARCHAR NOT NULL
+                    )
+                    """);
+            statement.execute("""
+                    CREATE TABLE IF NOT EXISTS collection_element (
+                        source_position BIGINT NOT NULL, collection_path VARCHAR NOT NULL,
+                        element_index INTEGER NOT NULL, type_name VARCHAR
+                    )
+                    """);
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS geometry (
                         source_position BIGINT NOT NULL, value_path VARCHAR NOT NULL,
@@ -130,8 +158,11 @@ final class StoreProjection implements AutoCloseable {
 
     static boolean prepared(Connection connection) throws SQLException {
         try (var statement = connection.createStatement(); var result = statement.executeQuery(
-                "SELECT version FROM projection_version WHERE version = " + PROJECTION_VERSION)) {
-            return result.next();
+                "SELECT max(version) FROM projection_version")) {
+            result.next();
+            int version = result.getInt(1);
+            if (version > PROJECTION_VERSION) throw new SQLException("Unsupported projection version " + version);
+            return version == PROJECTION_VERSION;
         }
     }
 
@@ -156,6 +187,8 @@ final class StoreProjection implements AutoCloseable {
         }
         var duckdb = connection.unwrap(DuckDBConnection.class);
         references = duckdb.createAppender("reference");
+        states = duckdb.createAppender("value_state");
+        elements = duckdb.createAppender("collection_element");
         geometries = duckdb.createAppender("temp", "main", "geometry_stage");
         scalars = duckdb.createAppender("scalar");
         associations = duckdb.createAppender("association");
@@ -204,12 +237,20 @@ final class StoreProjection implements AutoCloseable {
 
     private void visit(long object, String path, String slot, TypeRef type, TransferValue value) throws SQLException {
         cancellation.throwIfCancellationRequested();
+        if (value instanceof Undefined || value instanceof Malformed
+                || value instanceof Reference ref && ref.invalidOrderPosition().isPresent()) {
+            states.beginRow().append(object).append(path)
+                    .append(value instanceof Undefined ? "UNDEFINED" : "INVALID").endRow();
+        }
         switch (value) {
             case Structured data -> structure(object, path, plan.object(data.type()).orElseThrow(), data);
             case Repeated list -> {
                 TypeRef element = elementType(type);
                 for (int index = 0; index < list.values().size(); index++) {
-                    visit(object, path + '/' + index, slot, element, list.values().get(index));
+                    var item = list.values().get(index);
+                    elements.beginRow().append(object).append(path).append(index)
+                            .append(item instanceof Structured data ? codec.objectName(data.type()) : null).endRow();
+                    visit(object, path + '/' + index, slot, element, item);
                 }
             }
             case Reference reference -> references.beginRow().append(object).append(++referencePosition)
@@ -443,6 +484,8 @@ final class StoreProjection implements AutoCloseable {
 
     void flush() throws SQLException {
         references.flush();
+        states.flush();
+        elements.flush();
         geometries.flush();
         scalars.flush();
         associations.flush();
@@ -451,7 +494,7 @@ final class StoreProjection implements AutoCloseable {
 
     @Override
     public void close() throws SQLException {
-        try (references; geometries; scalars; associations; roles) {
+        try (references; states; elements; geometries; scalars; associations; roles) {
             // Release in reverse creation order and retain a suppressed close failure.
         }
     }

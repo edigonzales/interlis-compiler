@@ -65,6 +65,12 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
   eigene WKB-Bytes oder einen TransferValue zurück. `getString` liefert den
   vollständigen Text einer skalaren Projektion. Für komplexe Werte gibt es
   eine Textzusammenfassung und `sourceValue` für das Original.
+  Für die reguläre Ausgabe skalarer Werte und nativer Geometrien genügt
+  deren Projektion. `sourceValue(i)` liest die Felder des zugehörigen
+  Objekts bei Bedarf über eine separate schreibgeschützte Verbindung.
+  Innerhalb einer Ergebniszeile werden diese Felder je Quellobjekt einmal
+  geladen. Bei komplexen Werten, die `getObject` als `TransferValue`
+  zurückgibt, löst auch dieser Zugriff das Nachladen aus.
 - `state(i)` trennt VALUE, NULL, MISSING, UNDEFINED, UNKNOWN, INVALID,
   UNRESOLVED, INCOMPATIBLE und PROJECTION_ERROR. SQL-NULL ergibt bei
   skalaren Gettern Java-null. Ein nicht aufgelöster Schlüssel kann weiterhin
@@ -74,6 +80,10 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
   `occurrence(i)` beschreibt das konkrete Feld, auch an einem anderen
   Objekt. Bei Gruppen, DISTINCT oder berechneten Werten kann die Herkunft
   fehlen. Der Store bleibt bis zum Schliessen des Cursors offen.
+  Zum Aktualisieren einer kompatiblen Datenbank mit Projektionsversion 2
+  einmal `DuckDbStore.open(file, plan)` aufrufen und den Store schliessen,
+  bevor `openReadOnly` verwendet wird. Der Neuaufbau kann bei grossen
+  Beständen Zeit und zusätzlichen Speicherplatz beanspruchen.
 - Der erste Optionswert begrenzt die Zeilenzahl, der zweite die Sekunden
   pro JDBC-Anweisung, einschliesslich separater Raumprüfungen. 0 Sekunden
   deaktiviert den JDBC-Timeout. Standard sind 2’147’483’647 Zeilen und

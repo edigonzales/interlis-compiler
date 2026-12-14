@@ -1,5 +1,6 @@
 package guru.interlis.explorer;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.explorer.ExplorerQueries.GeometryCell;
@@ -14,7 +15,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
@@ -32,12 +35,16 @@ public final class QueryCursor implements AutoCloseable {
     public record Column(String label, Kind kind, Optional<TypeDescriptor> modelType) {}
 
     private final StoreCodec codec;
+    private final DuckDbStore store;
+    private final QueryOptions options;
+    private final Map<Long, JsonObject> originals = new HashMap<>();
+    private Connection lookup;
+    private PreparedStatement fields;
     private final Connection connection;
     private final PreparedStatement statement;
     private final ResultSet rows;
     private final CancellationToken cancellation;
     private final List<Column> columns;
-    private final int maxRows;
     private final int[] geometries;
     private final int occurrence;
     private final int states;
@@ -47,14 +54,15 @@ public final class QueryCursor implements AutoCloseable {
     private boolean truncated;
     private boolean closed;
 
-    private QueryCursor(StoreCodec codec, Connection connection, PreparedStatement statement, ResultSet rows,
+    private QueryCursor(DuckDbStore store, StoreCodec codec, Connection connection, PreparedStatement statement, ResultSet rows,
                         IqlSql.Program program, QueryOptions options, CancellationToken cancellation) throws SQLException {
+        this.store = store;
         this.codec = codec;
         this.connection = connection;
         this.statement = statement;
         this.rows = rows;
         this.cancellation = cancellation;
-        this.maxRows = options.maxRows();
+        this.options = options;
         var metadata = rows.getMetaData();
         var result = new ArrayList<Column>();
         for (var projection : program.columns()) {
@@ -99,7 +107,7 @@ public final class QueryCursor implements AutoCloseable {
             var statement = connection.prepareStatement(program.cursorSql());
             try {
                 var rows = execute(statement, compiled.parameters(), options, cancellation);
-                return new QueryCursor(codec, connection, statement, rows, program, options, cancellation);
+                return new QueryCursor(store, codec, connection, statement, rows, program, options, cancellation);
             } catch (SQLException | RuntimeException | Error failure) {
                 try { statement.close(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
                 throw failure;
@@ -163,9 +171,10 @@ public final class QueryCursor implements AutoCloseable {
         if (closed) throw new IllegalStateException("Cursor closed");
         if (finished) return false;
         current = false;
+        originals.clear();
         cancellation.throwIfCancellationRequested();
         boolean more = rows.next();
-        if (!more || count == maxRows) {
+        if (!more || count == options.maxRows()) {
             truncated = more;
             finished = true;
             return false;
@@ -186,22 +195,37 @@ public final class QueryCursor implements AutoCloseable {
         return occurrence == 0 ? Optional.empty() : ExplorerQueries.readOccurrence(rows, occurrence);
     }
 
-    /** Original attribute or explicit role end, including lexemes, for a concrete projection. */
+    /**
+     * Original attribute or explicit role end, including lexemes, for a concrete projection.
+     * Loads each requested source object once per current row on a separate read-only connection.
+     */
     public Optional<TransferValue> sourceValue(int column) throws SQLException {
-        var json = rows.getString(sourceIndex(column));
-        return json == null ? Optional.empty() : Optional.of(codec.value(JsonParser.parseString(json)));
+        var source = occurrence(column);
+        if (source.isEmpty()) return Optional.empty();
+        var at = source.get();
+        var object = originals.get(at.sourcePosition());
+        if (object == null) {
+            if (lookup == null) lookup = store.duplicateForQuery();
+            if (fields == null) fields = lookup.prepareStatement("SELECT fields FROM object WHERE position = ?");
+            try (var result = execute(fields, List.of(at.sourcePosition()), options, cancellation)) {
+                if (!result.next()) throw new SQLException("Missing source object " + at.sourcePosition());
+                object = JsonParser.parseString(result.getString(1)).getAsJsonObject();
+                originals.put(at.sourcePosition(), object);
+            }
+        }
+        return Optional.of(codec.valueAt(object, at.valuePath()));
     }
 
     /** Actual object and nested path of a projected field, including navigated targets. */
     public Optional<Occurrence> occurrence(int column) throws SQLException {
-        int index = sourceIndex(column);
-        if (rows.getString(index) == null) return Optional.empty();
-        return ExplorerQueries.readOccurrence(rows, index + 1);
-    }
-
-    private int sourceIndex(int column) {
         requireRow();
-        return states + columns.size() + 3 * java.util.Objects.checkIndex(column, columns.size());
+        java.util.Objects.checkIndex(column, columns.size());
+        int index = states + columns.size() + 2 * column;
+        String path = rows.getString(index + 1);
+        if (path == null) return Optional.empty();
+        String state = rows.getString(states + column);
+        if ("MISSING".equals(state) || "UNKNOWN".equals(state)) return Optional.empty();
+        return ExplorerQueries.readOccurrence(rows, index);
     }
 
     public Optional<GeometryCell> geometry(int column) throws SQLException {
@@ -261,8 +285,11 @@ public final class QueryCursor implements AutoCloseable {
         if (closed) return;
         closed = true;
         current = false;
-        try (connection; statement; rows) {
-            // Close all three resources in reverse order, retaining suppressed failures.
+        originals.clear();
+        var source = lookup;
+        var query = fields;
+        try (connection; statement; rows; source; query) {
+            // Close the optional lookup and the main result, retaining suppressed failures.
         }
     }
 }

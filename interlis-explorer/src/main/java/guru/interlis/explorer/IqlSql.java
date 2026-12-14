@@ -39,7 +39,7 @@ final class IqlSql {
         Position(String sql) { this(sql, "NULL"); }
     }
     private record Computed(Kind kind, String sql) implements Binding {}
-    private record CollectionRows(String from, Binding element, Position position) {}
+    private record CollectionRows(String from, String restriction, Binding element, Position position) {}
     private record RoleRows(String from, String restriction, Row target, String endpoint) {}
     private record ExpandedScope(Scope scope, String order, Occurrence occurrence) {}
 
@@ -60,6 +60,8 @@ final class IqlSql {
         private final List<String> pathJoins = new ArrayList<>();
         private final Map<Occurrence, String> projectedScalars = new HashMap<>();
         private final Map<Occurrence, String> projectedGeometries = new HashMap<>();
+        private final Map<Occurrence, String> projectedStates = new HashMap<>();
+        private final Map<Occurrence, String> collectionCounts = new HashMap<>();
         private final Map<String, String> endpoints = new HashMap<>();
         private final Map<String, Row> navigations = new HashMap<>();
         private final Map<Occurrence, String> references = new HashMap<>();
@@ -110,8 +112,18 @@ final class IqlSql {
         String table = alias();
         var row = association ? associationRow(source, table) : objectRow(source, table);
         var rootAlias = bound.alias();
-        var scope = new Scope(null, (association ? "association " : "object ") + table,
-                table + ".type_name IN " + typeNames(query.only() ? List.of(source) : model.descendants(source)), rootAlias.text(), row);
+        long limit = Math.min(query.limit(), previewLimit + 1L);
+        String root = (association ? "association " : "object ") + table;
+        String types = table + ".type_name IN " + typeNames(query.only() ? List.of(source) : model.descendants(source));
+        // Only one row per source in transfer order. Keep the final ORDER BY after the joins
+        // and include the extra row used to detect truncation at the host limit.
+        if (limit < Integer.MAX_VALUE && source.kind() == SymbolKind.CLASS && query.filter() == null
+                && query.expansions().isEmpty() && bound.order().isEmpty() && !bound.aggregate() && !query.distinct()) {
+            root = "(SELECT * FROM " + root + " WHERE " + types + " ORDER BY " + row.position()
+                    + " LIMIT " + limit + ") " + table;
+            types = "TRUE";
+        }
+        var scope = new Scope(null, root, types, rootAlias.text(), row);
         var occurrence = association ? null : new Occurrence(row.position(), row.valuePath());
         var expansionOrder = new ArrayList<String>();
         for (var expansion : query.expansions()) {
@@ -132,7 +144,7 @@ final class IqlSql {
             var selection = column.selection();
             if (selection.count()) {
                 states.add("NULL");
-                sources.add("NULL, NULL, NULL");
+                sources.add("NULL, NULL");
                 columns.add("count(*) AS " + identifier(selection.alias() == null ? "count" : selection.alias().text()));
                 projected.add("count(*)");
                 continue;
@@ -156,14 +168,12 @@ final class IqlSql {
             }
             states.add(selection.aggregate() != null ? "NULL" : state(scope, binding));
             if (!aggregate && !query.distinct() && binding instanceof Value field && field.role() == null) {
-                sources.add(field.raw() + ", " + field.position() + ", " + field.path());
+                sources.add(field.position() + ", " + field.path());
             } else if (binding instanceof Value field && field.role() != null && !field.role().multiple()) {
                 String end = endpoint(scope, field);
-                String ref = reference(scope, new Occurrence(end + ".source_position", end + ".reference_path"));
-                sources.add("coalesce(" + ref + ".value, " + end + ".malformed), " + end + ".source_position, "
-                        + end + ".reference_path");
+                sources.add(end + ".source_position, " + end + ".reference_path");
             } else {
-                sources.add("NULL, NULL, NULL");
+                sources.add("NULL, NULL");
             }
             columns.add(projection + " AS " + identifier(label));
             projected.add(projection);
@@ -217,7 +227,7 @@ final class IqlSql {
         String queryBody = " FROM " + from
                 + " WHERE " + restriction + where + group
                 + (ordering.isEmpty() ? "" : " ORDER BY " + String.join(", ", ordering))
-                + " LIMIT " + Math.min(query.limit(), previewLimit + 1L);
+                + " LIMIT " + limit;
         boolean navigable = bound.navigable() && occurrence != null;
         if (navigable) {
             geometryMetadata.add(occurrence.position());
@@ -242,8 +252,13 @@ final class IqlSql {
         if (function.name().is("ELEMENT_COUNT")) {
             var path = function.path();
             var field = value(resolve(scope, path), path.last());
-            return new Computed(Kind.NUMBER, "(CASE WHEN " + field.raw() + " IS NULL THEN 0 WHEN "
-                    + tag(field.raw()) + " = 'repeated' THEN json_array_length(" + field.raw() + ", '$[2]') END)");
+            String counts = projectionTable(scope, field, scope.collectionCounts,
+                    "(SELECT source_position, collection_path AS value_path, count(*) AS n"
+                            + " FROM collection_element GROUP BY source_position, collection_path)");
+            // Empty and missing collections count as zero. An explicit undefined or malformed value has no count.
+            String state = projectionTable(scope, field, scope.projectedStates, "value_state");
+            return new Computed(Kind.NUMBER, "CASE WHEN " + state + ".state IS NULL THEN coalesce("
+                    + counts + ".n, 0) END");
         }
         var path = function.path();
         var row = (Row) resolve(scope, path);
@@ -315,7 +330,7 @@ final class IqlSql {
         }
         return switch (value.type()) {
             case StructureValueType structure -> new Row(requiredTarget(structure, value), extract(value.raw(), "'$[2]'"),
-                    text(value.raw(), "$[1]"), value.position(), value.path(), null, "NULL", null, inspectable(value));
+                    structureName(value), value.position(), value.path(), null, "NULL", null, inspectable(value));
             case ReferenceType reference -> referenceTarget(scope, value, reference);
             case CollectionType ignored -> throw value.token().error("Use EXISTS or EXPAND to navigate a LIST or BAG");
             default -> throw value.token().error("This value has no nested members");
@@ -327,14 +342,9 @@ final class IqlSql {
     }
 
     private String reference(Scope scope, Value value) {
-        return reference(scope, new Occurrence(value.position(), value.path()));
-    }
-
-    private String reference(Scope scope, Occurrence occurrence) {
-        return scope.references.computeIfAbsent(occurrence, ignored -> {
+        return scope.references.computeIfAbsent(new Occurrence(value.position(), value.path()), ignored -> {
             String reference = alias();
-            scope.pathJoin(" LEFT JOIN reference " + reference + " ON " + reference + ".source_position = " + occurrence.position()
-                    + " AND " + reference + ".value_path = " + occurrence.path());
+            scope.pathJoin(" LEFT JOIN reference " + reference + " ON " + projectionKey(reference, value));
             return reference;
         });
     }
@@ -361,8 +371,7 @@ final class IqlSql {
                     + " CASE WHEN count(*) = 1 THEN min(e.target_position) END AS target_position,"
                     + " CASE WHEN count(*) = 1 THEN min(COALESCE(e.supplied_key,t.tid,t.oid,t.position::VARCHAR)) END AS identity_key,"
                     + " min(t.type_name) AS actual_type, min(a.source_position) AS source_position,"
-                    + " CASE WHEN count(*) = 1 THEN min(e.reference_path) END AS reference_path,"
-                    + " CASE WHEN count(*) = 1 THEN first(e.malformed) END AS malformed"
+                    + " CASE WHEN count(*) = 1 THEN min(e.reference_path) END AS reference_path"
                     + " FROM (" + roles(value) + ") e JOIN association a ON a.id = e.association_id"
                     + " LEFT JOIN object t ON e.target_position = t.position) " + end + " ON TRUE");
             return end;
@@ -392,7 +401,7 @@ final class IqlSql {
         String end = alias();
         String endpoint = "SELECT " + end + ".target_position, " + end + ".order_position, " + end
                 + ".supplied_key, " + end + ".invalid, " + end + ".association_id, "
-                + end + ".reference_path, " + end + ".malformed";
+                + end + ".reference_path";
         if (role.source() == null) {
             return endpoint + " FROM association_role " + end
                     + " WHERE " + end + ".association_id = " + owner.associationId() + " AND " + end + ".slot = "
@@ -428,9 +437,9 @@ final class IqlSql {
         }
         return switch (value.type()) {
             case ReferenceType ignored -> reference(scope, value) + ".target_key";
-            case GeometryType ignored -> kindSummary(value.raw(), "Geometry");
-            case CoordinateType ignored -> kindSummary(value.raw(), "Geometry");
-            case StructureValueType ignored -> "CASE WHEN " + tag(value.raw()) + " = 'structure' THEN " + text(value.raw(), "$[1]") + " END";
+            case GeometryType ignored -> geometrySummary(scope, value);
+            case CoordinateType ignored -> geometrySummary(scope, value);
+            case StructureValueType ignored -> structureName(value);
             case CollectionType ignored -> "CASE WHEN " + tag(value.raw()) + " = 'repeated' THEN "
                     + text(value.raw(), "$[1]") + " || ' (' || json_array_length(" + value.raw() + ", '$[2]') || ')' END";
             default -> projection(scope, value);
@@ -458,16 +467,24 @@ final class IqlSql {
 
     private String geometryProjection(Scope scope, Binding binding, IqlSyntax.Token token, List<String> metadata) {
         Value field = value(binding, token);
-        String table = scope.projectedGeometries.computeIfAbsent(new Occurrence(field.position(), field.path()), ignored -> {
-            String joined = alias();
-            scope.joins.add(" LEFT JOIN geometry " + joined + " ON " + geometryKey(joined, field));
-            return joined;
-        });
+        String table = geometryTable(scope, field);
         metadata.add(table + ".source_position");
         metadata.add(table + ".value_path");
         metadata.add(table + ".crs");
         metadata.add(table + ".projection_error");
         return table + ".geom";
+    }
+
+    private String geometrySummary(Scope scope, Value field) {
+        return "CASE WHEN coalesce((" + state(scope, field) + "), 'VALUE') IN ('VALUE', 'INVALID') THEN 'Geometry' END";
+    }
+
+    private static String structureName(Value value) {
+        return "CASE WHEN " + tag(value.raw()) + " = 'structure' THEN " + text(value.raw(), "$[1]") + " END";
+    }
+
+    private String geometryTable(Scope scope, Value field) {
+        return projectionTable(scope, field, scope.projectedGeometries, "geometry");
     }
 
     private String predicate(Scope scope, IqlSyntax.Expression expression) {
@@ -526,7 +543,7 @@ final class IqlSql {
     private String state(Scope scope, Binding binding) {
         if (binding instanceof Position pos) return pos.state();
         if (!(binding instanceof Value value)) return "NULL";
-        String owner = value.owner() == null ? "" : " WHEN " + value.owner().fields() + " IS NULL THEN 'UNKNOWN'";
+        String owner = value.owner() == null ? "" : " WHEN " + ownerKey(value.owner()) + " IS NULL THEN 'UNKNOWN'";
         if (value.role() != null) {
             if (value.role().multiple()) {
                 return "CASE" + owner + " WHEN NOT EXISTS (" + roles(value) + ") THEN 'MISSING' END";
@@ -538,25 +555,38 @@ final class IqlSql {
                     + " WHEN " + end + ".target_position IS NULL THEN 'UNRESOLVED'"
                     + " WHEN " + end + ".actual_type NOT IN " + allowed + " THEN 'INCOMPATIBLE' END";
         }
-        String raw = value.raw();
-        String invalid = tag(raw) + " IN ('invalid','invalidReference','invalidGeometry')";
-        if (kind(value.type()) == Kind.DATE) {
-            var table = scalarTable(scope, value);
-            invalid += " OR (" + table + ".text_value IS NOT NULL AND " + table + ".date_value IS NULL)";
-        }
-        String referenceState = "";
+        String table;
+        String checks = "";
         if (value.type() instanceof ReferenceType type) {
-            var ref = reference(scope, value);
-            invalid += " OR json_extract_string(" + raw + ", '$[6][0]') = 'invalid'";
-            referenceState = " WHEN " + ref + ".target_position IS NULL THEN 'UNRESOLVED'";
+            table = reference(scope, value);
+            checks = " WHEN " + table + ".target_position IS NULL THEN 'UNRESOLVED'";
             if (!type.targetRoots().isEmpty()) {
                 var allowed = typeNames(model.allowedTargets(type.targetRoots()));
-                referenceState += " WHEN NOT EXISTS (SELECT 1 FROM object target WHERE target.position = "
-                        + ref + ".target_position AND target.type_name IN " + allowed + ") THEN 'INCOMPATIBLE'";
+                checks += " WHEN NOT EXISTS (SELECT 1 FROM object target WHERE target.position = "
+                        + table + ".target_position AND target.type_name IN " + allowed + ") THEN 'INCOMPATIBLE'";
             }
+        } else if (value.type() instanceof GeometryType || value.type() instanceof CoordinateType) {
+            table = geometryTable(scope, value);
+        } else if (kind(value.type()) != null) {
+            table = scalarTable(scope, value);
+            if (kind(value.type()) == Kind.DATE) {
+                checks = " WHEN " + table + ".text_value IS NOT NULL AND " + table + ".date_value IS NULL THEN 'INVALID'";
+            }
+        } else {
+            // Containers and opaque values have no typed projection.
+            String raw = value.raw();
+            return "CASE" + owner + " WHEN " + raw + " IS NULL THEN 'MISSING' WHEN " + tag(raw)
+                    + " = 'undefined' THEN 'UNDEFINED' WHEN " + tag(raw)
+                    + " IN ('invalid','invalidReference','invalidGeometry') THEN 'INVALID' END";
         }
-        return "CASE" + owner + " WHEN " + raw + " IS NULL THEN 'MISSING' WHEN " + tag(raw)
-                + " = 'undefined' THEN 'UNDEFINED' WHEN " + invalid + " THEN 'INVALID'" + referenceState + " END";
+        String exception = projectionTable(scope, value, scope.projectedStates, "value_state") + ".state";
+        return "CASE" + owner + " WHEN " + exception + " IS NOT NULL THEN " + exception
+                + " WHEN " + table + ".source_position IS NULL THEN 'MISSING'" + checks + " END";
+    }
+
+    private static String ownerKey(Row row) {
+        if (row.objectTable() != null) return row.position();
+        return row.associationId() != null ? row.associationId() : row.typeName();
     }
 
     private String test(Scope scope, IqlSyntax.Test test) {
@@ -565,7 +595,7 @@ final class IqlSql {
         String result = "COALESCE((" + state + ") = " + quote(test.state().name()) + ", FALSE)";
         if (test.negated()) result = "NOT (" + result + ")";
         return !(binding instanceof Value value) || value.owner() == null ? "(" + result + ")"
-                : "(CASE WHEN " + value.owner().fields() + " IS NOT NULL THEN " + result + " END)";
+                : "(CASE WHEN " + ownerKey(value.owner()) + " IS NOT NULL THEN " + result + " END)";
     }
 
     private String compare(Scope scope, IqlSyntax.Comparison comparison) {
@@ -623,11 +653,14 @@ final class IqlSql {
     }
 
     private String scalarTable(Scope scope, Value value) {
+        return projectionTable(scope, value, scope.projectedScalars, "scalar");
+    }
+
+    private String projectionTable(Scope scope, Value value, Map<Occurrence, String> tables, String name) {
         var occurrence = new Occurrence(value.position(), value.path());
-        return scope.projectedScalars.computeIfAbsent(occurrence, ignored -> {
+        return tables.computeIfAbsent(occurrence, ignored -> {
             String table = alias();
-            scope.joins.add(" LEFT JOIN scalar " + table + " ON " + table + ".source_position = " + occurrence.position()
-                    + " AND " + table + ".value_path = " + occurrence.path());
+            scope.joins.add(" LEFT JOIN " + name + " " + table + " ON " + projectionKey(table, value));
             return table;
         });
     }
@@ -673,7 +706,7 @@ final class IqlSql {
             return new ExpandedScope(scope, order, occurrence);
         }
         var rows = collectionRows(field, (CollectionType) field.type(), name);
-        var scope = new Scope(parent, rows.from(), "TRUE", name.text(), rows.element());
+        var scope = new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
         if (positionName != null) scope.bindings.put(positionName.text(), rows.position());
         var path = switch (rows.element()) {
             case Row row -> row.valuePath();
@@ -690,22 +723,26 @@ final class IqlSql {
 
     private Scope collectionScope(Scope parent, Value value, IqlSyntax.Token name) {
         var rows = collectionRows(value, (CollectionType) value.type(), name);
-        return new Scope(parent, rows.from(), "TRUE", name.text(), rows.element());
+        return new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
     }
 
     private CollectionRows collectionRows(Value value, CollectionType type, IqlSyntax.Token name) {
         String item = alias();
-        var element = new Value(model.type(type.elementType()), item + ".value", value.position(),
-                value.path() + " || '/' || " + item + ".key", name, null, null);
-        String from = "LATERAL json_each(" + value.raw() + ", '$[2]') " + item;
-        var position = new Position("(CAST(" + item + ".key AS BIGINT) + 1)");
+        String from = "collection_element " + item;
+        String restriction = item + ".source_position = " + value.position()
+                + " AND " + item + ".collection_path = " + value.path();
+        String index = item + ".element_index";
+        var position = new Position("(" + index + " + 1)");
+        String raw = extract(value.raw(), "'$[2][' || " + index + " || ']'");
+        var element = new Value(model.type(type.elementType()), raw, item + ".source_position",
+                item + ".collection_path || '/' || " + index, name, null, null);
         if (element.type() instanceof StructureValueType structure) {
-            String typeName = text(element.raw(), "$[1]");
+            String typeName = item + ".type_name";
             var row = new Row(requiredTarget(structure, element), extract(element.raw(), "'$[2]'"),
                     typeName, element.position(), element.path(), null, typeName, null, inspectable(value));
-            return new CollectionRows(from, row, position);
+            return new CollectionRows(from, restriction, row, position);
         }
-        return new CollectionRows(from, element, position);
+        return new CollectionRows(from, restriction, element, position);
     }
 
     private Scope roleScope(Scope parent, Value value, IqlSyntax.Token name) {
@@ -746,10 +783,10 @@ final class IqlSql {
         // Keep the indexed column and its constant search arguments visible to DuckDB's optimizer.
         String matches = "EXISTS (SELECT 1 FROM (SELECT source_position, value_path FROM geometry"
                 + " WHERE " + crsFilter + condition + ") " + match
-                + " WHERE " + geometryKey(match, value) + ")";
+                + " WHERE " + projectionKey(match, value) + ")";
         if (!distinguishUnknown) return matches;
         String present = alias();
-        return "(CASE WHEN EXISTS (SELECT 1 FROM geometry " + present + " WHERE " + geometryKey(present, value)
+        return "(CASE WHEN EXISTS (SELECT 1 FROM geometry " + present + " WHERE " + projectionKey(present, value)
                 + ") THEN " + matches + " END)";
     }
 
@@ -774,7 +811,7 @@ final class IqlSql {
                 + " WHEN count(*) FILTER (WHERE g.crs IS NULL) > 0 THEN 'The coordinate reference system is unknown on this path'"
                 + " WHEN count(DISTINCT g.crs) > 1 THEN 'This path has more than one coordinate reference system'"
                 + requiredCrs + " END"
-                + " FROM " + scope + " JOIN geometry g ON " + geometryKey("g", value) + " WHERE " + where + guards;
+                + " FROM " + scope + " JOIN geometry g ON " + projectionKey("g", value) + " WHERE " + where + guards;
         return new Iql.Check(sql, checkParameters, check.path().first().start(), check.path().last().end());
     }
 
@@ -806,7 +843,7 @@ final class IqlSql {
 
     private static String tag(String raw) { return text(raw, "$[0]"); }
 
-    private static String geometryKey(String table, Value value) {
+    private static String projectionKey(String table, Value value) {
         return table + ".source_position = " + value.position() + " AND " + table + ".value_path = " + value.path();
     }
     private static String text(String raw, String path) { return "json_extract_string(" + raw + ", " + quote(path) + ")"; }
