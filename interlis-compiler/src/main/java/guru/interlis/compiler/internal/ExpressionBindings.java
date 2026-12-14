@@ -1084,16 +1084,28 @@ final class ExpressionBindings {
         return new ExpressionResult(constant.id(), error, true);
     }
 
-    SymbolId enumMember(EnumerationType type,String path) {
-        Set<TypeId> seen=new HashSet<>();
-        for(var current=type;current!=null && seen.add(current.id());) {
-            for(var entry:state.declaredTypesInBuildOrder()) {
-                work.checkpoint();TypeDescriptor candidate=typeBindings.effectiveDescriptor(entry.getValue());
-                while(candidate instanceof CollectionType collection)candidate=typeBindings.effectiveDescriptor(collection.elementType());
-                if(candidate==null || !candidate.id().equals(current.id()))continue;
-                for(var child:index.children(entry.getKey()))if(child.kind()==SymbolKind.ENUM_ELEMENT && child.name().equals(path))return child.id();
+    SymbolId enumMember(EnumerationType type, String path) {
+        Set<TypeId> seen = new HashSet<>();
+        for (var current = type; current != null && seen.add(current.id());) {
+            for (var entry : state.declaredTypesInBuildOrder()) {
+                work.checkpoint();
+                var children = index.children(entry.getKey());
+                if (children.isEmpty()) continue;
+
+                TypeDescriptor candidate = typeBindings.effectiveDescriptor(entry.getValue());
+                while (candidate instanceof CollectionType collection) {
+                    candidate = typeBindings.effectiveDescriptor(collection.elementType());
+                }
+                if (candidate == null || !candidate.id().equals(current.id())) continue;
+
+                for (var child : children) {
+                    if (child.kind() == SymbolKind.ENUM_ELEMENT && child.name().equals(path)) {
+                        return child.id();
+                    }
+                }
             }
-            var base=current.baseType().map(typeBindings::effectiveDescriptor).orElse(null);current=base instanceof EnumerationType e?e:null;
+            var base = current.baseType().map(typeBindings::effectiveDescriptor).orElse(null);
+            current = base instanceof EnumerationType e ? e : null;
         }
         return null;
     }

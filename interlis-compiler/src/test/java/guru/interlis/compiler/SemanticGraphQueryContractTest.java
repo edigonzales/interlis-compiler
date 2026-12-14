@@ -192,6 +192,28 @@ class SemanticGraphQueryContractTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"LIST", "BAG"})
+    void qualifiedEnumExtensionResolvesToTheInheritedCollectionElement(String kind) {
+        var source = model("2.4", """
+                DOMAIN Other = (sun(pale, dark), moon);
+                TOPIC T =
+                  CLASS Base =
+                    values : %1$s OF (sun(pale, dark), moon);
+                  END Base;
+                  CLASS Derived EXTENDS Base =
+                    values (EXTENDED) : %1$s OF (sun.pale(gold));
+                  END Derived;
+                END T;
+                """.formatted(kind));
+        var analysis = success(source, "M").analysis();
+        int reference = source.text().indexOf("sun.pale") + 1;
+        int declaration = source.text().indexOf("sun(", source.text().indexOf("CLASS Base"));
+        var definition = LanguageQueries.create().definition(analysis, source.range(reference, reference), TOKEN)
+                .known().orElseThrow();
+        assertEquals(source.range(declaration, declaration + "sun".length()), definition.nameRange());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"2.3", "2.4"})
     void pathsAndRelationsExposeAddressableIntermediateTypes(String edition) {
         var source = model(edition, """
