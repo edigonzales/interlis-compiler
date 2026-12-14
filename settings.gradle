@@ -8,7 +8,7 @@ pluginManagement {
                 '(or sogeoMirrorUsername and sogeoMirrorPassword), or leave both unset.')
     }
 
-    settings.ext.addCentralRepository = { handler ->
+    settings.ext.addMavenRepository = { handler ->
         if (mirrorUser.isBlank()) {
             handler.mavenCentral()
         } else {
@@ -25,14 +25,16 @@ pluginManagement {
     }
 
     repositories {
-        gradlePluginPortal()
-        settings.ext.addCentralRepository(delegate)
+        if (mirrorUser.isBlank()) {
+            gradlePluginPortal()
+        }
+        settings.ext.addMavenRepository(delegate)
     }
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { settings.ext.addCentralRepository(delegate) }
+    repositories { settings.ext.addMavenRepository(delegate) }
 }
 
 rootProject.name = 'interlis-java'

@@ -19,10 +19,10 @@ die Buildausgaben.
 
 ## Optionaler Maven-Mirror
 
-Ohne Zugangsdaten verwendet Gradle Maven Central. Mit Zugangsdaten ersetzt
-[der SOGEO-Mirror](https://jars.sogeo.services/maven-all/) Maven Central
-für alle Teilprojekte und die Plugin-Auflösung. Für Plugins fragt Gradle
-weiterhin zuerst das Gradle Plugin Portal ab.
+Mit Zugangsdaten bezieht Gradle Plugins und Abhängigkeiten aller Teilprojekte
+ausschliesslich über den [SOGEO-Mirror](https://jars.sogeo.services/maven-all/).
+Ohne Zugangsdaten verwendet Gradle Maven Central und fragt für Plugins
+zuerst das Gradle Plugin Portal ab.
 
 Verwende ein Konto mit Leserechten und setze beide Umgebungsvariablen
 beispielsweise über einen Secret Manager. Für eine lokale zsh-Sitzung
@@ -45,15 +45,15 @@ sogeoMirrorPassword=dein-passwort-oder-token
 
 Jede gesetzte Umgebungsvariable hat Vorrang vor der zugehörigen Property.
 Zwei leere Werte deaktivieren den Mirror. Fehlt nur ein Wert, bricht Gradle
-bei der Konfiguration ab. Bei einem Anmeldefehler wechselt Gradle nicht zu
-Maven Central. Prüfe den Zugriff mit
+bei der Konfiguration ab. Bei einem Anmeldefehler wechselt Gradle weder zu
+Maven Central noch zum Gradle Plugin Portal. Prüfe den Zugriff mit
 `./gradlew :interlis-compiler:compileJava --refresh-dependencies`.
 
 Lege in GitHub unter **Settings → Secrets and variables → Actions → Repository secrets**
 die beiden Secrets `SOGEO_MAVEN_MIRROR_USERNAME` und
 `SOGEO_MAVEN_MIRROR_PASSWORD` an. Der Workflow verwendet sie in den
-Gradle-Schritten. Ohne verfügbare Secrets, etwa bei Fork-PRs, bleibt Maven
-Central aktiv. Die [Zugangsdaten für Snapshot-Veröffentlichungen](release.md#veröffentlichung)
+Gradle-Schritten. Ohne verfügbare Secrets, etwa bei Fork-PRs, bleiben Maven
+Central und das Gradle Plugin Portal aktiv. Die [Zugangsdaten für Snapshot-Veröffentlichungen](release.md#veröffentlichung)
 bleiben separat.
 
 ## JVM und Auslieferung
