@@ -250,10 +250,11 @@ final class TopicBindings {
                         if (type instanceof ReferenceType reference) {
                             roots = reference.targetRoots();
                             external = reference.external();
-                            needsConcreteTarget = !attribute.header().has(Modifier.ABSTRACT) && !roots.isEmpty();
+                            needsConcreteTarget = !attribute.header().has(Modifier.ABSTRACT);
                         }
                     }
-                    DeclInfo site = declaration != null && declaration.header().owner().filter(owner.id()::equals).isPresent()
+                    if (roots.isEmpty()) continue;
+                    DeclInfo site = declaration.header().owner().filter(owner.id()::equals).isPresent()
                             ? index.byId(declaration.id()).orElse(owner) : owner;
                     List<SymbolId> contextualRoots = roots.stream().map(root -> paths.get().contextualObject(root, topic)).toList();
                     if (needsConcreteTarget && !hasConcreteTarget(contextualRoots, owner, topic, external, extensions)) {
