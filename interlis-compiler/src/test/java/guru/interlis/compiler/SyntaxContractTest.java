@@ -14,6 +14,7 @@ import guru.interlis.syntax.ParseOptions;
 import guru.interlis.syntax.SyntaxService;
 import guru.interlis.syntax.SyntaxServices;
 import guru.interlis.syntax.SyntaxSnapshot;
+import guru.interlis.syntax.TokenKind;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -82,8 +83,7 @@ class SyntaxContractTest {
                 .noneMatch(d -> d.code().value().startsWith("ILI-SYN")));
         assertTrue(snapshot.trivia().stream().anyMatch(t -> t.kind()
                 == guru.interlis.syntax.TriviaKind.DOCUMENTATION_COMMENT));
-        assertTrue(snapshot.tokens().stream().anyMatch(t -> t.kind()
-                == guru.interlis.syntax.TokenKind.EOF));
+        assertTrue(snapshot.tokens().stream().anyMatch(t -> t.kind() == TokenKind.EOF));
     }
 
     @Test
@@ -104,6 +104,14 @@ class SyntaxContractTest {
                         snapshot.language().headerRange());
                 assertEquals(language, snapshot.root().models().getFirst().languageVersion());
                 assertEquals(snapshot.root().models(), snapshot.root().children());
+                var tokens = snapshot.tokens();
+                for (var token : tokens.subList(0, tokens.size() - 1)) {
+                    assertEquals(input.slice(token.range()), token.text());
+                }
+                var eof = tokens.getLast();
+                assertEquals(TokenKind.EOF, eof.kind());
+                assertEquals("<EOF>", eof.text());
+                assertEquals(input.range(input.length(), input.length()), eof.range());
                 var headerOnly = parse(prefix + header, mode);
                 assertEquals(snapshot.language(), headerOnly.language());
                 assertTrue(headerOnly.root().children().isEmpty());

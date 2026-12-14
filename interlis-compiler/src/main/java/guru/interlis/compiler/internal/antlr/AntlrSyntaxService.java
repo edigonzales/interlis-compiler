@@ -37,11 +37,11 @@ import guru.interlis.syntax.TokenOrigin;
 import guru.interlis.syntax.TriviaKind;
 import guru.interlis.syntax.TriviaSpan;
 import org.antlr.v4.runtime.CharStreams;
-import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.DefaultErrorStrategy;
 import org.antlr.v4.runtime.Parser;
 import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.WritableToken;
 import org.antlr.v4.runtime.atn.PredictionMode;
 
 import java.util.ArrayList;
@@ -334,7 +334,11 @@ public final class AntlrSyntaxService implements SyntaxService {
             @Override
             public Token nextToken() {
                 work.token();
-                return super.nextToken();
+                var token = super.nextToken();
+                if (token instanceof WritableToken writable && token.getType() != Token.EOF) {
+                    writable.setText(token.getText());
+                }
+                return token;
             }
         };
     }
