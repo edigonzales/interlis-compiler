@@ -44,6 +44,7 @@ import guru.interlis.syntax.AttributeDeclarationSyntax;
 import guru.interlis.syntax.ClassDeclarationSyntax;
 import guru.interlis.syntax.FunctionDeclarationSyntax;
 import guru.interlis.syntax.RoleDeclarationSyntax;
+import guru.interlis.syntax.SourceMetadata;
 import guru.interlis.syntax.StructureDeclarationSyntax;
 import guru.interlis.syntax.TopicSyntax;
 
@@ -57,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /** Builds indexed declarations on demand and completes model metadata. */
 final class DeclarationBindings {
@@ -825,8 +827,12 @@ final class DeclarationBindings {
             var combined=new ArrayList<MetaAttributeSet.Entry>(configured);combined.addAll(entries);entries=combined;values.clear();
             for(var entry:entries)values.putIfAbsent(entry.key(),entry.value());
         }
-        var documentation=new Documentation(decl.metadata().documentation().stream().map(guru.interlis.syntax.SourceMetadata.Text::text).collect(java.util.stream.Collectors.joining("\n\n")),
-                decl.metadata().documentation().stream().map(guru.interlis.syntax.SourceMetadata.Text::range).toList());
+        var docs = decl.metadata().documentation();
+        var documentation = docs.isEmpty()
+                ? Documentation.empty()
+                : new Documentation(
+                        docs.stream().map(SourceMetadata.Text::text).collect(Collectors.joining("\n\n")),
+                        docs.stream().map(SourceMetadata.Text::range).toList());
         DeclaredName declaredName = decl.kind() != SymbolKind.ENUM_ELEMENT && isSyntheticName(decl.name())
                 ? DeclaredName.synthetic(decl.name()) : DeclaredName.declared(decl.name());
         Set<guru.interlis.model.Modifier> modifiers = new LinkedHashSet<>(decl.modifiers());

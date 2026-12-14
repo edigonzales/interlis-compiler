@@ -77,6 +77,7 @@ class SourceMetadataContractTest {
         for(String v:List.of("2.3","2.4")) {
             var r=ok(v,model("/**/\n!! ordinary @CRS=EPSG:1\n/* !!@ wrong=value\n */\nCLASS C=END C;\nFUNCTION f(value:TEXT):BOOLEAN // text @CRS=EPSG:2 //;TOPIC T=CLASS D=MANDATORY CONSTRAINT F.f(\"!!@ label=value\");END D;END T;"));var g=r.schema().semanticGraph();
             assertTrue(named(g,"C").header().metaAttributes().values().isEmpty());assertTrue(named(g,"C").header().documentation().isEmpty());assertEquals(1,named(g,"C").header().documentation().ranges().size());
+            assertEquals(Documentation.empty(), named(g, "D").header().documentation());
             assertTrue(g.symbols().stream().allMatch(s->s.header().metaAttributes().values().isEmpty()));
         }
     }
