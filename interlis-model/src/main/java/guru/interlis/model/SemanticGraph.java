@@ -69,7 +69,16 @@ public final class SemanticGraph {
                           SemanticGraph sourceGraph) {
         this.sourceGraph = sourceGraph;
         this.snapshotId = Objects.requireNonNull(snapshotId, "snapshotId");
-        this.symbols = index(symbols, Symbol::id, "symbol");
+        // subsetForModels selects distinct symbols in their original order.
+        if (sourceGraph != null && symbols.size() == sourceGraph.symbols.size()) {
+            this.symbols = sourceGraph.symbols;
+            this.qualifiedNames = sourceGraph.qualifiedNames;
+        } else {
+            this.symbols = index(symbols, Symbol::id, "symbol");
+            this.qualifiedNames = sourceGraph == null
+                    ? buildQualifiedNames(this.symbols)
+                    : sourceGraph.selectQualifiedNames(this.symbols);
+        }
         this.types = index(types, TypeDescriptor::id, "type");
         this.expressions = index(expressions, TypedExpression::id, "expression");
         this.references = index(references, NameReference::id, "reference");
@@ -84,7 +93,6 @@ public final class SemanticGraph {
                 .forEach((key, value) -> members.put(key, List.copyOf(value)));
         this.effectiveMembers = Collections.unmodifiableMap(members);
         this.incompleteMembers = Set.copyOf(incompleteMembers);
-        this.qualifiedNames = buildQualifiedNames(this.symbols);
         validate();
     }
 
@@ -114,6 +122,21 @@ public final class SemanticGraph {
             }
         }
         result.replaceAll((key, value) -> List.copyOf(value));
+        return Collections.unmodifiableMap(result);
+    }
+
+    private Map<QualifiedName, List<SymbolId>> selectQualifiedNames(Map<SymbolId, Symbol> selected) {
+        var result = new LinkedHashMap<QualifiedName, List<SymbolId>>();
+        for (var entry : qualifiedNames.entrySet()) {
+            var ids = entry.getValue();
+            if (ids.size() != 1) {
+                // Excluding the first occurrence of a name can change its position.
+                return buildQualifiedNames(selected);
+            }
+            if (selected.containsKey(ids.getFirst())) {
+                result.put(entry.getKey(), ids);
+            }
+        }
         return Collections.unmodifiableMap(result);
     }
 

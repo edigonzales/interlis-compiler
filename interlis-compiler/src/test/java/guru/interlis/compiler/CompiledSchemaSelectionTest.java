@@ -3,6 +3,7 @@ package guru.interlis.compiler;
 import guru.interlis.diagnostics.DiagnosticArgument;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.Origin;
+import guru.interlis.model.QualifiedName;
 import guru.interlis.model.ScopeId;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.source.SourceId;
@@ -21,6 +22,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Only the requested closure may appear in a successful CompiledSchema. */
@@ -204,6 +206,11 @@ class CompiledSchemaSelectionTest {
         var originalGraph = all.schema().semanticGraph();
         assertEquals(List.of("Neighbour", "Good"), originalGraph.rootModels().stream()
                 .map(id -> originalGraph.symbol(id).orElseThrow().name().value()).toList());
+        var originalNames = originalGraph.qualifiedNames();
+        assertEquals(List.copyOf(all.analysis().semanticGraph().qualifiedNames().entrySet()),
+                List.copyOf(originalNames.entrySet()));
+        assertThrows(UnsupportedOperationException.class, originalNames::clear);
+        assertThrows(UnsupportedOperationException.class, () -> originalNames.get(QualifiedName.of("Good")).clear());
 
         var edited = new SourceText(original.id(), new SourceRevision(2), original.text().replace("TEXT", "Missing"));
         var selector = new ModelSelector.ByName("Good", Optional.empty(), Optional.empty());
@@ -218,6 +225,12 @@ class CompiledSchemaSelectionTest {
             assertEquals(1, graph.models().size());
             var model = graph.symbol(graph.models().getFirst()).orElseThrow();
             assertEquals("Good", model.name().value());
+            var names = graph.qualifiedNames();
+            assertEquals(success.analysis().semanticGraph().qualifiedNames().entrySet().stream()
+                    .filter(entry -> !entry.getKey().segments().getFirst().equals("Neighbour")).toList(),
+                    List.copyOf(names.entrySet()));
+            assertThrows(UnsupportedOperationException.class, names::clear);
+            assertThrows(UnsupportedOperationException.class, () -> names.get(QualifiedName.of("Good")).clear());
             var range = assertInstanceOf(Origin.DeclaredOrigin.class, model.origin()).range();
             assertEquals(edited.id(), range.source());
             assertEquals(edited.revision(), range.revision());
@@ -238,6 +251,28 @@ class CompiledSchemaSelectionTest {
         }
         var oldModel = originalGraph.symbol(originalGraph.rootModels().getLast()).orElseThrow();
         assertEquals(original.revision(), assertInstanceOf(Origin.DeclaredOrigin.class, oldModel.origin()).range().revision());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2.3", "2.4"})
+    void qualifiedNamesFollowTheFirstSelectedOccurrence(String version) {
+        var source = source("duplicates.ili", """
+                INTERLIS %s;
+                MODEL Same AT "x" VERSION "1" = END Same.
+                MODEL Middle AT "x" VERSION "1" = END Middle.
+                MODEL Same AT "x" VERSION "2" = END Same.
+                """.formatted(version));
+        var request = new CompilationRequest(List.of(new ModelSelector.BySource(source.id())),
+                SourceSet.of(Map.of(source.id(), source)), CompilerOptions.defaults());
+        var graph = CompilerEngines.create().analyze(request, CancellationToken.none()).semanticGraph();
+        var same = QualifiedName.of("Same");
+        var middle = QualifiedName.of("Middle");
+        var duplicates = graph.qualifiedNames().get(same);
+        assertEquals(2, duplicates.size());
+        var roots = List.of(graph.qualifiedNames().get(middle).getFirst(), duplicates.getLast());
+        var names = graph.subsetForModels(Set.copyOf(roots), roots).qualifiedNames();
+        assertEquals(List.of(middle, same, QualifiedName.of("INTERLIS")), List.copyOf(names.keySet()));
+        assertEquals(List.of(duplicates.getLast()), names.get(same));
     }
 
     @Test
