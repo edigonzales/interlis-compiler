@@ -10,8 +10,12 @@ import guru.interlis.transfer.TransferIdentity.ObjectKey;
 import guru.interlis.transfer.TransferIdentity.TransferId;
 import guru.interlis.transfer.TransferObject;
 import guru.interlis.transfer.TransferPlan;
+import guru.interlis.transfer.TransferReader.XtfEncoding;
 import guru.interlis.transfer.TransferReader;
 import guru.interlis.transfer.TransferValue.Reference;
+import guru.interlis.transfer.TransferValue;
+import guru.interlis.transfer.TransferWriter;
+import guru.interlis.xtf23.Xtf23Writer;
 import guru.interlis.xtf24.Xtf24Writer;
 import org.duckdb.DuckDBAppender;
 import org.duckdb.DuckDBConnection;
@@ -34,28 +38,12 @@ import java.util.Properties;
 import java.util.Set;
 
 /**
- * A single XTF 2.4 FULL transfer in a local DuckDB file. Use one caller at a time.
+ * A single XTF 2.3 or 2.4 FULL transfer in a local DuckDB file. Use one caller at a time.
  * Returned objects and lists are immutable and bound to the supplied transfer plan.
- * The caller supplies a compatible plan each time the file is opened. Reading a
- * declaration that the plan cannot bind uniquely fails with IllegalArgumentException.
+ * Opening a populated file with an incompatible transfer layout or no stored signature
+ * fails with IllegalArgumentException. New compiler revisions with the same layout are accepted.
  */
 public final class DuckDbStore implements AutoCloseable {
-    private static final String RESOLVE_REFERENCES = """
-            UPDATE reference SET target_position = resolved.target_position
-            FROM (
-                SELECT r.source_position, r.position, min(t.position) AS target_position
-                FROM reference r
-                JOIN object s ON s.position = r.source_position
-                JOIN object t ON r.target_key = CASE WHEN r.stable THEN t.oid ELSE t.tid END
-                JOIN basket b ON b.position = t.basket_position
-                WHERE (r.external OR t.basket_position = s.basket_position)
-                  AND (r.target_basket IS NULL OR r.target_basket = b.bid)
-                GROUP BY r.source_position, r.position
-                HAVING count(*) = 1
-            ) resolved
-            WHERE reference.source_position = resolved.source_position AND reference.position = resolved.position
-            """;
-
     private final String url;
     private final Connection connection;
     private final TransferPlan plan;
@@ -145,6 +133,7 @@ public final class DuckDbStore implements AutoCloseable {
                     )
                     """);
             var store = new DuckDbStore(url, connection, plan, spatial);
+            header(connection).ifPresent(store.codec::verify);
             store.prepareProjections();
             return store;
         } catch (SQLException | RuntimeException | Error failure) {
@@ -154,8 +143,8 @@ public final class DuckDbStore implements AutoCloseable {
     }
 
     /**
-     * Opens a previously prepared local store for inspection and bounded
-     * query previews. Close all writable connections to the file before calling this.
+     * Opens a previously prepared local store for inspection and read-only queries.
+     * Close all writable connections to the file before calling this.
      * External access and extension installation are disabled for this session.
      */
     public static DuckDbStore openReadOnly(Path file, TransferPlan plan) throws SQLException {
@@ -168,6 +157,8 @@ public final class DuckDbStore implements AutoCloseable {
         var connection = DriverManager.getConnection(url, properties);
         try (var statement = connection.createStatement()) {
             Spatial spatial = loadSpatial(connection, false);
+            var store = new DuckDbStore(url, connection, plan, spatial);
+            store.codec.verify(header(connection).orElseThrow(() -> new SQLException("Missing transfer header")));
             if (!StoreProjection.prepared(connection)) {
                 throw new SQLException("The explorer store has no committed query projections");
             }
@@ -175,7 +166,7 @@ public final class DuckDbStore implements AutoCloseable {
             statement.execute("SET autoload_known_extensions = false");
             statement.execute("SET enable_external_access = false");
             statement.execute("SET lock_configuration = true");
-            return new DuckDbStore(url, connection, plan, spatial);
+            return store;
         } catch (SQLException | RuntimeException | Error failure) {
             closeFailedOpen(connection, failure);
             throw failure;
@@ -225,6 +216,17 @@ public final class DuckDbStore implements AutoCloseable {
     /** Returns the engine diagnostic when DuckDB Spatial is unavailable. */
     public Optional<String> spatialDiagnostic() {
         return Optional.ofNullable(spatial.diagnostic());
+    }
+
+    /** Reads the selected occurrence from this store and its links up to the nonnegative association limit.
+     * The supplied object must come from this store. Identity matches include incompatible targets. */
+    public ObjectRelationships relationships(StoredObject selected, int limit) throws SQLException {
+        return ObjectRelationships.read(plan, this, selected, limit);
+    }
+
+    /** Opens a forward-only IQL cursor on a read-only store. Close the cursor before the store. */
+    public QueryCursor query(String text, QueryOptions options, CancellationToken cancellation) throws SQLException {
+        return QueryCursor.open(this, codec, text, options, cancellation);
     }
 
     Connection duplicateForQuery() throws SQLException {
@@ -291,7 +293,7 @@ public final class DuckDbStore implements AutoCloseable {
                 finished = position == pageStart;
             }
         }
-        resolveProjections(connection, cancellation);
+        StoreProjection.finish(connection, spatial.available(), cancellation);
     }
 
     /**
@@ -302,6 +304,16 @@ public final class DuckDbStore implements AutoCloseable {
      * @throws IllegalArgumentException if a supplied value or reference order position is malformed
      */
     public void importTransfer(TransferReader reader, CancellationToken cancellation) throws SQLException {
+        importTransfer(reader, cancellation, ImportMode.STRICT);
+    }
+
+    /** STRICT retains the original refusal of malformed fields. INSPECT preserves them for diagnostics. */
+    public enum ImportMode { STRICT, INSPECT }
+
+    /** Imports one FULL transfer atomically. The reader remains caller-owned. Neutral readers without
+     * an encoding support queries only. OIDSPACE aliases and LINEATTR payloads are unsupported. */
+    public void importTransfer(TransferReader reader, CancellationToken cancellation, ImportMode mode) throws SQLException {
+        Objects.requireNonNull(mode);
         if (reader.transferPlan() != plan) {
             throw new IllegalArgumentException("The transfer reader must use the store's transfer plan");
         }
@@ -317,8 +329,8 @@ public final class DuckDbStore implements AutoCloseable {
                 if (header(transaction).isPresent()) {
                     throw new IllegalStateException("The store already contains a transfer");
                 }
-                ingest(transaction, reader, cancellation);
-                resolveProjections(transaction, cancellation);
+                ingest(transaction, reader, cancellation, mode);
+                StoreProjection.finish(transaction, spatial.available(), cancellation);
                 cancellation.throwIfCancellationRequested();
                 transaction.commit();
             } catch (SQLException | RuntimeException | Error failure) {
@@ -336,14 +348,7 @@ public final class DuckDbStore implements AutoCloseable {
         }
     }
 
-    private void resolveProjections(Connection transaction, CancellationToken cancellation) throws SQLException {
-        try (var statement = transaction.createStatement()) {
-            statement.executeUpdate(RESOLVE_REFERENCES);
-        }
-        StoreProjection.finish(transaction, spatial.available(), cancellation);
-    }
-
-    private void ingest(Connection transaction, TransferReader reader, CancellationToken cancellation) throws SQLException {
+    private void ingest(Connection transaction, TransferReader reader, CancellationToken cancellation, ImportMode mode) throws SQLException {
         var duckdb = transaction.unwrap(DuckDBConnection.class);
         try (var transfer = transaction.prepareStatement("INSERT INTO transfer VALUES (true, ?)");
              var basket = transaction.prepareStatement("INSERT INTO basket VALUES (?, ?, ?)");
@@ -363,7 +368,7 @@ public final class DuckDbStore implements AutoCloseable {
                         if (!reader.stableIdentityNamespaces().isEmpty()) {
                             throw new IllegalArgumentException("The store profile does not support stable identity aliases");
                         }
-                        transfer.setString(1, codec.header(start).toString());
+                        transfer.setString(1, codec.header(start, reader.xtfEncoding()).toString());
                         transfer.executeUpdate();
                         started = true;
                     }
@@ -378,6 +383,7 @@ public final class DuckDbStore implements AutoCloseable {
                         projection.startBasket(start);
                     }
                     case ObjectEvent occurrence -> {
+                        if (mode == ImportMode.STRICT) requireUsable(occurrence.object().data());
                         insertObject(object, ++objectPosition, basketPosition, occurrence);
                         projection.project(objectPosition, occurrence.object().data());
                         if (objectPosition % 256 == 0) {
@@ -396,6 +402,23 @@ public final class DuckDbStore implements AutoCloseable {
             object.flush();
             projection.flush();
         }
+    }
+
+    private static void requireUsable(TransferValue value) {
+        switch (value) {
+            case TransferValue.Malformed ignored ->
+                    throw new IllegalArgumentException("The explorer cannot import malformed transfer values in strict mode");
+            case Reference ref when ref.invalidOrderPosition().isPresent() ->
+                    throw new IllegalArgumentException("The explorer cannot import a malformed reference order position in strict mode");
+            case TransferValue.Structured record -> record.values().values().forEach(DuckDbStore::requireUsable);
+            case TransferValue.Repeated entries -> entries.values().forEach(DuckDbStore::requireUsable);
+            default -> { }
+        }
+    }
+
+    /** The committed FULL profile, or empty before import or for a neutral reader. Export always uses this same encoding. */
+    public Optional<XtfEncoding> encoding() throws SQLException {
+        return header(connection).flatMap(codec::verify);
     }
 
     private void insertObject(DuckDBAppender object, long position, long basketPosition, ObjectEvent occurrence)
@@ -669,20 +692,24 @@ public final class DuckDbStore implements AutoCloseable {
     }
 
     /**
-     * Exports a committed transfer through Xtf24Writer. The caller owns the output
+     * Exports in the original XTF profile. The corresponding writer rejects malformed values. The caller owns the output
      * stream. A writer or cancellation failure can leave partial output.
-     * @throws IllegalStateException if the store is empty
+     * @throws IllegalStateException if the store is empty or has no recorded encoding
      */
     public void exportTransfer(OutputStream output, CancellationToken cancellation) throws SQLException {
         cancellation.throwIfCancellationRequested();
-        var start = codec.header(header(connection).orElseThrow(() -> new IllegalStateException("The store is empty")));
+        var metadata = header(connection).orElseThrow(() -> new IllegalStateException("The store is empty"));
+        var encoding = codec.verify(metadata).orElseThrow(() ->
+                new IllegalStateException("Cannot export without a recorded XTF encoding"));
+        var start = codec.header(metadata);
         try (var statement = connection.createStatement();
              var rows = statement.executeQuery("""
                      SELECT b.position AS basket_order, b.metadata, o.*
                      FROM basket b LEFT JOIN object o ON b.position = o.basket_position
                      ORDER BY b.position, o.position
                      """);
-             var writer = new Xtf24Writer(plan, output)) {
+             TransferWriter writer = encoding == XtfEncoding.XTF23
+                     ? new Xtf23Writer(plan, output) : new Xtf24Writer(plan, output)) {
             writer.write(start, cancellation);
             long basketPosition = 0;
             BasketId active = null;

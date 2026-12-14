@@ -26,11 +26,36 @@ import java.util.List;
 import java.util.Optional;
 
 final class IqlModel {
-    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target) {
+    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target) implements Member {
         boolean multiple() {
+            if (source == null) return false;
+            return many();
+        }
+
+        boolean many() {
             return !(target.role().cardinality().upper() instanceof CardinalityUpper.Finite finite)
                     || finite.value().compareTo(BigInteger.ONE) > 0;
         }
+    }
+
+    sealed interface Member permits Attribute, Role {}
+    record Attribute(AttributeSlot slot, TypeDescriptor type) implements Member {}
+
+    Optional<Member> member(ObjectDescriptor owner, String name) {
+        var attribute = attribute(owner, name);
+        var roles = roles(owner).stream().filter(role -> shortName(role.target()).equals(name)).toList();
+        if (attribute.isPresent() && roles.isEmpty()) {
+            var slot = attribute.orElseThrow();
+            return Optional.of(new Attribute(slot, type(slot)));
+        }
+        return roles.size() == 1 && attribute.isEmpty() ? Optional.of(roles.getFirst()) : Optional.empty();
+    }
+
+    Optional<ObjectDescriptor> target(Member member) {
+        return switch (member) {
+            case Attribute a -> target(a.type());
+            case Role r -> r.multiple() ? Optional.empty() : commonTarget(r.target().role().targetRoots());
+        };
     }
 
     private final TransferPlan plan;
@@ -77,7 +102,13 @@ final class IqlModel {
                 .filter(slot -> !slot.attribute().transientAttribute() && shortName(slot).equals(name)).findFirst();
     }
 
+    private final java.util.Map<SymbolRef, List<Role>> byOwner = new java.util.HashMap<>();
+
     List<Role> roles(ObjectDescriptor owner) {
+        return byOwner.computeIfAbsent(owner.symbol(), ignored -> computeRoles(owner));
+    }
+
+    private List<Role> computeRoles(ObjectDescriptor owner) {
         if (owner.kind() == SymbolKind.ASSOCIATION) {
             return roleSlots(owner).stream().map(slot -> new Role(owner, null, slot)).toList();
         }

@@ -1,0 +1,126 @@
+# INTERLIS Object Explorer in Java verwenden
+
+Im Gradle-Build dieses Projekts verwendet eine Anwendung Java 25 und
+direkte Abhängigkeiten auf die eingesetzten Module. Für das Beispiel
+genügen `interlis-explorer`, `interlis-transfer`, `interlis-model` und
+`interlis-xtf`. Auf dem Modulpfad heisst der Explorer
+`guru.interlis.explorer`. Für DuckDB JDBC ist die JVM-Option
+`--enable-native-access=duckdb.jdbc` vorgesehen. Das Modul lässt sich
+mit `./gradlew :interlis-explorer:jar` lokal bauen. Die Anwendung stellt
+die Laufzeitabhängigkeiten bereit.
+
+## Import
+
+Aus einem [kompilierten Schema](sdk.md#compiler) erhältst du den Plan mit
+`TransferPlanner.plan(schema, TransferPlanner.Names.DECLARED)`. Verwende bei
+`TransferPlanningResult.Ready` dessen `plan()`. Behandle bei
+`Unsupported` die gemeldeten Features vor dem Öffnen. Ein vorhandener
+Transferplan genügt dem Explorer. Die Beispiele setzen `TransferPlan plan`,
+`Path file`, `Path xtf` und `CancellationToken cancellation` voraus.
+
+```java
+try (var store = DuckDbStore.open(file, plan);
+     var input = Files.newInputStream(xtf);
+     var reader = new Xtf24Reader(plan, input)) {
+    store.importTransfer(reader, cancellation, DuckDbStore.ImportMode.INSPECT);
+}
+```
+
+Verwende für XTF 2.3 den Xtf23Reader. Der Aufruf ohne ImportMode ist
+streng. INSPECT bewahrt auch dekodierbare Darstellungsfehler.
+Der Aufrufer schliesst Reader und Streams. Ein schreibender Store muss vor
+dem schreibgeschützten Öffnen geschlossen sein. `openWithSpatial` kann
+die signierte DuckDB-Erweiterung installieren. `open` versucht nur,
+eine vorhandene Erweiterung zu laden.
+
+## Typisierte Abfragen
+
+Das folgende Beispiel verwendet [Reference24](../../testdata/reference/iox/ili24/Reference24.ili).
+Die benannten Parameter werden als Literale gebunden. Für eine Abfrage
+ohne eigene Grenzen verwende `QueryOptions.defaults()`.
+
+```java
+var options = new QueryOptions(50_000, 30, Map.of("minimum", new BigDecimal("5")));
+try (var store = DuckDbStore.openReadOnly(file, plan);
+     var result = store.query("""
+             SELECT TID(i) AS id, i.count
+             FROM Item i WHERE i.count > :minimum
+             ORDER BY i.count
+             """, options, cancellation)) {
+    var columns = result.columns();
+    while (result.next()) {
+        String id = result.getString(0);
+        BigDecimal count = result.getDecimal(1);
+        var original = result.sourceValue(1);
+        var location = result.occurrence(1);
+        System.out.println(id + " " + count + " " + location);
+    }
+    if (result.truncated()) throw new IllegalStateException("Row limit exceeded");
+}
+```
+
+- Spaltenindizes beginnen bei 0. `columns()` liefert Label, Art und
+  gegebenenfalls den Modelltyp mit seiner Einheit. Die Liste ist unveränderlich.
+  `getObject` gibt je nach Projektion String, BigDecimal, Boolean, LocalDate,
+  eigene WKB-Bytes oder einen TransferValue zurück. `getString` liefert den
+  vollständigen Text einer skalaren Projektion. Für komplexe Werte gibt es
+  eine Textzusammenfassung und `sourceValue` für das Original.
+- `state(i)` trennt VALUE, NULL, MISSING, UNDEFINED, UNKNOWN, INVALID,
+  UNRESOLVED, INCOMPATIBLE und PROJECTION_ERROR. SQL-NULL ergibt bei
+  skalaren Gettern Java-null. Ein nicht aufgelöster Schlüssel kann weiterhin
+  lesbar sein. `geometry(i)` liefert bei einer nativen Geometrieprojektion
+  den Pfad, CRS und gegebenenfalls die Projektionsdiagnose.
+- `occurrence()` beschreibt das eindeutige Inspektionsziel einer Zeile.
+  `occurrence(i)` beschreibt das konkrete Feld, auch an einem anderen
+  Objekt. Bei Gruppen, DISTINCT oder berechneten Werten kann die Herkunft
+  fehlen. Der Store bleibt bis zum Schliessen des Cursors offen.
+- Der erste Optionswert begrenzt die Zeilenzahl, der zweite die Sekunden
+  pro JDBC-Anweisung, einschliesslich separater Raumprüfungen. 0 Sekunden
+  deaktiviert den JDBC-Timeout. Standard sind 2’147’483’647 Zeilen und
+  60 Sekunden. `truncated()` meldet nach dem letzten next ein zusätzliches
+  Ergebnis jenseits der Hostgrenze. Ein IQL-LIMIT gehört zur Abfrage.
+  DuckDB kann das Ergebnis vor der ersten Zeile materialisieren. Begrenze
+  grosse Resultate insbesondere bei umfangreichen Geometrien.
+- Parameterwerte sind String, Boolean, LocalDate, BigDecimal, BigInteger,
+  Byte, Short, Integer, Long oder `new Iql.EnumValue("active.today")`.
+  Schlüssel tragen keinen Doppelpunkt. Fehlende, unbenutzte und nicht
+  unterstützte Parameter führen zu Diagnosen.
+- `Iql.QueryException` hat einen Code (SYNTAX, BINDING, PARAMETER, PRECISION,
+  SPATIAL oder LIMIT) und die halboffenen UTF-16-Offsets start und end.
+  Der Token wird auch während der JDBC-Ausführung abgefragt und muss
+  threadsicher lesbar sein. Abbruch führt zu `OperationCancelledException`.
+  Technische JDBC-Fehler bleiben `SQLException`. Verwende einen Store und
+  einen Cursor jeweils von einem Aufrufer aus.
+
+## Navigation, Prüfung und Export
+
+```java
+try (var store = DuckDbStore.openReadOnly(file, plan)) {
+    var selected = store.objectAt(position).orElseThrow();
+    var links = store.relationships(selected, 100);
+    var context = store.objectContext(position).orElseThrow();
+    var event = new TransferEvent.ObjectEvent(selected.object(),
+            Optional.empty(), context.consistency());
+    var report = LocalValidator.validateObject(validationPlan, context.basket(),
+            event, ValidationOptions.defaults(), cancellation);
+}
+```
+
+Hier stammt `long position` aus `occurrence().sourcePosition()` nach
+Auflösen des Optional. `links.associations()` enthält die Links in
+Transferreihenfolge, `links.limited()` meldet eine Begrenzung.
+`links.targets()` enthält eindeutige Identitätstreffer.
+Für die optionale [Validierung](sdk.md#validator) kommt der lokale
+`validationPlan` aus demselben Transferplan. Der Host kann Basket und
+Ereignis vor dem Schliessen erfassen und anschliessend unabhängig prüfen.
+
+`store.encoding()` zeigt das XTF-Profil. `store.exportTransfer(output, cancellation)`
+schreibt in dieser Kodierung in einen vom Aufrufer verwalteten Stream.
+Für eine begrenzte Vorschau steht `new ExplorerQueries(store).execute(mode,
+text, new ExplorerQueries.Cancellation())` zur Verfügung. Sie zeigt bis zu
+1’000 Zeilen und kürzt Zellen nach bis zu 2’048 UTF-16-Codeeinheiten.
+Ihr truncated-Flag betrifft allein die Zeilenzahl. Sie unterstützt IQL und
+eine einzelne lesende native SQL-Abfrage.
+
+Weitere Einzelheiten stehen im [Architekturvertrag](../contracts/explorer.md)
+und der [IQL-Referenz](iql.md).

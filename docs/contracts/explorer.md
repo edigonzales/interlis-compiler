@@ -1,0 +1,104 @@
+# INTERLIS Object Explorer
+
+Der Explorer bindet eine lokale DuckDB-Datei an einen unveränderlichen
+`TransferPlan`. Die Anwendung liefert den Plan und den Reader. Die
+[Java-Anleitung](../usage/explorer-sdk.md) beschreibt den Lebenszyklus,
+die [Sprachreferenz](../usage/iql.md) die Abfragesemantik.
+
+## Modulgrenzen
+
+`interlis-explorer` verwendet Modell, Transferkern, XTF-Codecs, DuckDB JDBC
+und Gson. Compiler, Repository, Workspace und Validator sind Dienste des
+jeweiligen Hosts. Im Desktop-Host bündelt `ExplorerModels` Modellquellen,
+Repository-Zugriff und Beschaffungsrichtlinie. `ExplorerDataset` besitzt
+Pläne, temporäres Verzeichnis und Store. Der Host legt Beschriftungen und
+Anzeigelimits fest. `ObjectRelationships` im Kern liefert eigenständige und
+eingebettete Assoziationen mit ihren effektiven Rollen. Der Host erfasst
+den ursprünglichen Basket und die Objektkonsistenz vor einer Einzelprüfung.
+Die unabhängige Prüfung kann nach Schliessen des Stores laufen.
+
+## Profile
+
+| Eingang | Import und Abfrage | Export |
+|---|---|---|
+| Xtf23Reader mit FULL-Baskets | ja | Xtf23Writer |
+| Xtf24Reader mit FULL-Baskets | ja | Xtf24Writer |
+| Neutraler TransferReader ohne deklarierte XTF-Kodierung | ja | gesperrt |
+
+Ein Store nimmt genau eine vollständige Lieferung mit einem frischen,
+an denselben Plan gebundenen Reader auf. Inkrementelle Zustände,
+OIDSPACE-Aliase und LINEATTR-Nutzdaten liegen ausserhalb des Profils.
+Die Quellkodierung gemäss `TransferReader.xtfEncoding()` bleibt erhalten.
+Ein Export ist eine erneute Kodierung der Ereignisse. Der Writer darf
+darstellungsfehlerhafte Werte ablehnen. Ein abgebrochener Export kann einen
+Teil des Zielstroms beschrieben haben. Der Desktop-Host öffnet weiterhin
+XTF 2.4 mit dem Leseprofil DMAV 1.1.
+
+Die Standardmethode verwendet `ImportMode.STRICT` und verwirft den ganzen
+Import bei Darstellungsfehlern oder ungültigen Ordnungspositionen.
+`INSPECT` bewahrt diese Werte samt Fehlerdaten auf. Der Desktop verwendet
+INSPECT. Syntax-, Protokoll- und Ressourcenfehler des Readers bleiben
+in beiden Modi wirksam. Die fachliche Prüfung erfolgt separat gemäss
+[Transfer- und Validierungsvertrag](transfer-and-validation.md).
+
+## Persistenz und Kompatibilität
+
+Das interne Speicherformat verwendet Projektionsversion **2**. Ein neuer
+Header enthält die ursprünglichen Transferangaben, die optionale XTF-Kodierung,
+einen SHA-256-Fingerabdruck und die deklarierten Slotnamen für Diagnosen.
+Der Fingerabdruck berücksichtigt Modell- und Transfernamen, Versionen,
+Topics, generische Bindungen, OID-Regeln, Vererbung, die geordneten
+effektiven Slots, deklarierte und effektive Typen, Rollen, Kardinalitäten,
+Einheiten, Bezugsrahmen, Aufzählungen und Geometriebeschreibungen.
+Quellpositionen, Kommentare, lokale Symbolnummern und Snapshot-IDs gehen
+nicht ein. Eine Neukompilierung derselben Deklarationen bleibt verwendbar.
+Eine Abweichung oder ein alter Header ohne Signatur führt beim Öffnen zu
+`IllegalArgumentException`. In diesem Fall die Originaldatei mit dem
+passenden Modell in einen neuen Store importieren. Der Fingerabdruck
+prüft die Transferkompatibilität und trifft keine Aussage über fachliche
+Gültigkeit oder Authentizität einer fremden Datei.
+
+| Tabelle | Inhalt |
+|---|---|
+| transfer, basket | Kopf, Topics, Reihenfolge, Konsistenz, generische Bindungen und Basketidentität |
+| object | Position des Vorkommens, Basket, konkreter Typ, TID/OID, Identität, Konsistenz und vollständige getaggte JSON-Felder |
+| reference | Originalverweis, Pfad, Schlüsselart und gegebenenfalls eindeutige Zielposition |
+| scalar | Text, Wahrheitswert, Datum, Zahl und normalisierte exakte Dezimalschreibweise |
+| geometry | Vorkommen, CRS, native Geometrie oder Projektionsdiagnose |
+| association, association_role | Linkvorkommen, Rollenenden, Schlüssel, Ordnungspositionen und Zielpositionen |
+
+Die Positionsnummer eines Objekts gilt innerhalb der Datei, auch ohne
+TID/OID. Der Wertpfad besteht aus qualifizierten Slots und nullbasierten
+Indizes. Die IQL-LIST-Position ist einsbasiert. Die vollständigen Objektwerte
+bleiben massgeblich für Rückexport und Inspektion. Projektionen können
+bei einem signierten Bestand mit fehlenden Projektionen beim schreibenden
+Öffnen neu aufgebaut werden. Ein schreibgeschützter Store verlangt fertige
+Projektionen. Die physischen Spalten und JSON-Indizes sind intern.
+
+Der Import verwendet eine eigene Transaktion bis einschliesslich
+Referenzauflösung, Geometrieprojektion und Indizes. Fehler und erkannter
+Abbruch führen zum Rollback. TID- und OID-Kandidaten bilden getrennte
+Schlüsselmengen. Der Abgleich verwendet Gleichheit von Schlüsselart und
+Wert, prüft lokale bzw. externe Sichtbarkeit und einen expliziten Zielbasket.
+Nur ein eindeutiger Treffer erhält eine Zielposition. IQL prüft zusätzlich
+die Zielklasse. Geometrieprojektionen können Kreisbögen approximieren.
+Die ursprüngliche Kurve bleibt im Transferwert.
+
+## Abfrage und Versionen
+
+`IqlSyntax` liest die Syntax. `IqlBinder` bindet über `IqlModel` die Pfade,
+Typen, Kardinalitäten, Literale, Gruppen, Sortierschlüssel und Projektionen.
+Die Vervollständigung verwendet dasselbe Modell. Die gebundene Abfrage ist
+unveränderlich. `IqlSql` erzeugt pro Gültigkeitsbereich die benötigten
+Joins, SQL-Parameter und räumlichen Vorprüfungen. DuckDB plant die
+Ausführung. `QueryCursor` trennt Werte, Zustände und Herkunft.
+`ExplorerQueries` begrenzt die Vorschau und bietet daneben natives
+schreibgeschütztes SQL an.
+
+Die Cursor- und Navigationsmethoden erweitern die Java-API des lokalen
+Explorer-Moduls. Die bisherigen Einstiegspunkte und Preview-Records bleiben
+erhalten. Verhaltensänderungen betreffen die beschriebenen IQL-Korrekturen,
+die ausdrückliche Exportbindung und die Ablehnung alter Store-Dateien.
+Die interne Projektionsversion steigt von 1 auf 2. Das Modul ist kein
+Bestandteil der veröffentlichten Compiler-API. Deren Vertragsversion sowie
+die Versionen von Diagnosekatalog und Bridge bleiben unverändert.

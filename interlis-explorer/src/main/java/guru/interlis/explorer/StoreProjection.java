@@ -20,8 +20,8 @@ import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferIdentity.BasketId;
 import guru.interlis.transfer.TransferIdentity.TransferId;
 import guru.interlis.transfer.TransferPlan;
-import guru.interlis.transfer.TransferValue;
 import guru.interlis.transfer.TransferValue.*;
+import guru.interlis.transfer.TransferValue;
 import org.duckdb.DuckDBAppender;
 import org.duckdb.DuckDBConnection;
 
@@ -37,6 +37,27 @@ import java.util.Map;
 
 /** Derives query rows from the same occurrences the canonical store encodes. */
 final class StoreProjection implements AutoCloseable {
+    private static final int PROJECTION_VERSION = 2;
+    private static final String RESOLVE_REFERENCES = """
+            UPDATE reference SET target_position = resolved.target_position
+            FROM (
+                SELECT r.source_position, r.position, min(t.position) AS target_position
+                FROM reference r
+                JOIN object s ON s.position = r.source_position
+                JOIN (
+                    SELECT position, basket_position, true AS stable, oid AS object_key FROM object WHERE oid IS NOT NULL
+                    UNION ALL
+                    SELECT position, basket_position, false AS stable, tid AS object_key FROM object WHERE tid IS NOT NULL
+                ) t ON r.stable = t.stable AND r.target_key = t.object_key
+                JOIN basket b ON b.position = t.basket_position
+                WHERE (r.external OR t.basket_position = s.basket_position)
+                  AND (r.target_basket IS NULL OR r.target_basket = b.bid)
+                GROUP BY r.source_position, r.position
+                HAVING count(*) = 1
+            ) resolved
+            WHERE reference.source_position = resolved.source_position AND reference.position = resolved.position
+            """;
+
     private final TransferPlan plan;
     private final StoreCodec codec;
     private final CancellationToken cancellation;
@@ -52,6 +73,29 @@ final class StoreProjection implements AutoCloseable {
 
     static void createSchema(Connection connection) throws SQLException {
         try (var statement = connection.createStatement()) {
+            // Canonical plain decimals sort by integer width and digits. Reverse both for negative
+            // numbers, including the prefix case (-2.01 < -2). No casts, rounding or exponent parsing.
+            statement.execute("""
+                    CREATE MACRO IF NOT EXISTS iql_order_key(x) AS
+                        CASE WHEN x IS NULL THEN NULL
+                            WHEN starts_with(x::VARCHAR, '-') THEN
+                                '0' || lpad((99999-length(split_part(x::VARCHAR, '.', 1)))::VARCHAR, 5, '0')
+                                || translate(x::VARCHAR, '0123456789', '9876543210') || ':'
+                            ELSE '1' || lpad(length(split_part(x::VARCHAR, '.', 1))::VARCHAR, 5, '0') || x::VARCHAR
+                        END
+                    """);
+            // Averages use integer division at scale 18, rounded half away from zero.
+            statement.execute("""
+                    CREATE MACRO IF NOT EXISTS iql_mean(total, n) AS
+                      CASE WHEN n > 0 THEN
+                        (CASE WHEN total < 0 THEN -1 ELSE 1 END) *
+                        CAST(regexp_replace(lpad(CAST(
+                          (abs(replace(total::VARCHAR, '.', '')::HUGEINT) + n // 2) // n AS VARCHAR),
+                          greatest(19, length(CAST(
+                          (abs(replace(total::VARCHAR, '.', '')::HUGEINT) + n // 2) // n AS VARCHAR)))::INTEGER, '0'),
+                          '([0-9]{18})$', '.\\1') AS DECIMAL(38,18))
+                      END
+                    """);
             statement.execute("ALTER TABLE reference ADD COLUMN IF NOT EXISTS value_path VARCHAR");
             statement.execute("CREATE TABLE IF NOT EXISTS projection_version (version INTEGER NOT NULL)");
             statement.execute("""
@@ -65,7 +109,7 @@ final class StoreProjection implements AutoCloseable {
                     CREATE TABLE IF NOT EXISTS scalar (
                         source_position BIGINT NOT NULL, value_path VARCHAR NOT NULL, text_value VARCHAR,
                         integer_value BIGINT, number_text VARCHAR, boolean_value BOOLEAN, date_value DATE,
-                        decimal_value DECIMAL(38, 18)
+                        decimal_value DECIMAL(38, 18), number_plain VARCHAR
                     )
                     """);
             statement.execute("""
@@ -77,7 +121,8 @@ final class StoreProjection implements AutoCloseable {
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS association_role (
                         association_id BIGINT NOT NULL, slot VARCHAR NOT NULL, target_position BIGINT,
-                        reference_path VARCHAR
+                        reference_path VARCHAR, order_position VARCHAR, supplied_key VARCHAR, invalid BOOLEAN NOT NULL,
+                        malformed JSON
                     )
                     """);
         }
@@ -85,7 +130,7 @@ final class StoreProjection implements AutoCloseable {
 
     static boolean prepared(Connection connection) throws SQLException {
         try (var statement = connection.createStatement(); var result = statement.executeQuery(
-                "SELECT version FROM projection_version WHERE version = 1")) {
+                "SELECT version FROM projection_version WHERE version = " + PROJECTION_VERSION)) {
             return result.next();
         }
     }
@@ -172,6 +217,8 @@ final class StoreProjection implements AutoCloseable {
                     .append(!(reference.target() instanceof TransferId))
                     .append(reference.targetBasket().map(BasketId::value).orElse(null)).append(reference.external())
                     .appendNull().append(path).endRow();
+            case InvalidGeometry ignored -> geometries.beginRow().append(object).append(path)
+                    .appendNull().appendNull().append("Malformed geometry").endRow();
             case TransferGeometry geometry -> geometry(object, path, type, geometry);
             case Text text -> scalar(object, path, text.value(), null, null, null, date(type, text.value()), null);
             case Enumeration enumeration -> scalar(object, path, String.join(".", enumeration.path()),
@@ -187,14 +234,13 @@ final class StoreProjection implements AutoCloseable {
     private void embeddedAssociation(long object, String path, SymbolRef slot, TransferValue value) throws SQLException {
         var declaration = plan.symbol(slot).known().orElseThrow();
         var declared = plan.object(new SymbolRef(plan.snapshotId(), declaration.owner().orElseThrow())).orElseThrow();
-        var wireRole = roles(declared).stream().filter(role -> role.symbol().equals(slot)).findFirst().orElseThrow();
         if (value instanceof Structured data) {
             var actual = plan.object(data.type()).orElseThrow();
             if (actual.kind() == SymbolKind.ASSOCIATION) {
-                association(object, path, actual, data, wireRole, null);
+                association(object, path, actual, data, plan.embeddedAssociation(actual.symbol()).orElseThrow().owner(), null);
             }
-        } else if (value instanceof Reference reference) {
-            association(object, path, declared, null, wireRole, reference);
+        } else if (value instanceof Reference || value instanceof InvalidReference) {
+            association(object, path, declared, null, plan.embeddedAssociation(declared.symbol()).orElseThrow().owner(), value);
         } else if (value instanceof Repeated repeated) {
             for (int index = 0; index < repeated.values().size(); index++) {
                 embeddedAssociation(object, path + '/' + index, slot, repeated.values().get(index));
@@ -203,7 +249,7 @@ final class StoreProjection implements AutoCloseable {
     }
 
     private void association(long object, String path, ObjectDescriptor type, Structured data,
-                             RoleSlot embeddedWireRole, Reference bareReference) throws SQLException {
+                             RoleSlot embeddedOwner, TransferValue bareReference) throws SQLException {
         long id = ++associationId;
         String fields = data == null ? "{}" : codec.fields(data).toString();
         associations.beginRow().append(id).append(type.name().declared().toString()).append(object)
@@ -211,11 +257,10 @@ final class StoreProjection implements AutoCloseable {
         var ends = roles(type);
         for (var end : ends) {
             String slot = codec.slotName(end.symbol());
-            if (embeddedWireRole != null && ends.size() == 2
-                    && end.member().position() != embeddedWireRole.member().position()) {
-                role(id, slot, object, null);
+            if (end.equals(embeddedOwner)) {
+                role(id, slot, object, null, null);
             } else if (bareReference != null) {
-                role(id, slot, null, path);
+                role(id, slot, null, path, bareReference);
             } else if (data != null) {
                 String fieldPath = path + '/' + slot;
                 addExplicitRoles(id, slot, fieldPath, data.value(end.symbol()).orElse(null));
@@ -224,8 +269,8 @@ final class StoreProjection implements AutoCloseable {
     }
 
     private void addExplicitRoles(long association, String slot, String path, TransferValue value) throws SQLException {
-        if (value instanceof Reference) {
-            role(association, slot, null, path);
+        if (value instanceof Reference || value instanceof InvalidReference) {
+            role(association, slot, null, path, value);
         } else if (value instanceof Repeated repeated) {
             for (int index = 0; index < repeated.values().size(); index++) {
                 addExplicitRoles(association, slot, path + '/' + index, repeated.values().get(index));
@@ -237,14 +282,21 @@ final class StoreProjection implements AutoCloseable {
         return association.slots().stream().filter(RoleSlot.class::isInstance).map(RoleSlot.class::cast).toList();
     }
 
-    private void role(long id, String slot, Long implicitTarget, String referencePath) throws SQLException {
-        roles.beginRow().append(id).append(slot).append(implicitTarget).append(referencePath).endRow();
+    private void role(long id, String slot, Long implicitTarget, String referencePath, TransferValue value)
+            throws SQLException {
+        Reference ref = value instanceof Reference r ? r : null;
+        roles.beginRow().append(id).append(slot).append(implicitTarget).append(referencePath)
+                .append(ref == null ? null : ref.orderPosition().map(Object::toString).orElse(null))
+                .append(ref == null ? null : ref.target().value())
+                .append(value instanceof Malformed || ref != null && ref.invalidOrderPosition().isPresent())
+                .append(value instanceof InvalidReference ? codec.value(value).toString() : null).endRow();
     }
 
     private void scalar(long object, String path, String text, Long integer, String number, Boolean bool,
                         LocalDate date, BigDecimal decimal) throws SQLException {
         scalars.beginRow().append(object).append(path).append(text).append(integer).append(number)
-                .append(bool).append(date).append(decimal).endRow();
+                .append(bool).append(date).append(decimal)
+                .append(number == null ? null : IqlNumbers.plain(new BigDecimal(number))).endRow();
     }
 
     private static BigDecimal decimal(BigDecimal exact) {
@@ -357,7 +409,15 @@ final class StoreProjection implements AutoCloseable {
         return new TypeRef(plan.snapshotId(), id);
     }
 
+    static void resolveReferences(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.executeUpdate(RESOLVE_REFERENCES);
+        }
+    }
+
     static void finish(Connection connection, boolean spatial, CancellationToken cancellation) throws SQLException {
+        cancellation.throwIfCancellationRequested();
+        resolveReferences(connection);
         cancellation.throwIfCancellationRequested();
         try (var statement = connection.createStatement()) {
             statement.execute("""
@@ -376,7 +436,7 @@ final class StoreProjection implements AutoCloseable {
             if (spatial) {
                 statement.execute("CREATE INDEX IF NOT EXISTS geometry_rtree ON geometry USING RTREE (geom)");
             }
-            statement.execute("INSERT INTO projection_version VALUES (1)");
+            statement.execute("INSERT INTO projection_version VALUES (" + PROJECTION_VERSION + ")");
         }
         cancellation.throwIfCancellationRequested();
     }

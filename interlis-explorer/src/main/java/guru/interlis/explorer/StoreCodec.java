@@ -13,13 +13,14 @@ import guru.interlis.model.QualifiedName;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.source.SourceId;
 import guru.interlis.transfer.TransferEvent;
-import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferGeometry.*;
-import guru.interlis.transfer.TransferIdentity;
+import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferIdentity.*;
+import guru.interlis.transfer.TransferIdentity;
 import guru.interlis.transfer.TransferPlan;
-import guru.interlis.transfer.TransferValue;
+import guru.interlis.transfer.TransferReader.XtfEncoding;
 import guru.interlis.transfer.TransferValue.*;
+import guru.interlis.transfer.TransferValue;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -47,11 +48,27 @@ final class StoreCodec {
         }
     }
 
-    JsonArray header(TransferEvent.StartTransfer event) {
+    JsonArray header(TransferEvent.StartTransfer event, Optional<XtfEncoding> encoding) {
         return array(event.source().map(SourceId::value).orElse(null), event.sender().orElse(null),
                 event.comment().orElse(null), array(event.models(), model -> array(
                         plan.model(model.model()).orElseThrow().name().declared().toString(),
-                        model.languageVersion().name(), model.modelVersion().orElse(null), model.issuer().orElse(null))));
+                        model.languageVersion().name(), model.modelVersion().orElse(null), model.issuer().orElse(null))),
+                encoding.map(Enum::name).orElse(null), StoreSignature.of(plan),
+                array(slotNames.values().stream().distinct().sorted().toList(), JsonPrimitive::new));
+    }
+
+    Optional<XtfEncoding> verify(String json) {
+        var data = parseArray(json);
+        if (data.size() != 7) {
+            throw new IllegalArgumentException("Store has no transfer plan signature. Reimport the original transfer.");
+        }
+        if (!text(data, 5).equals(StoreSignature.of(plan))) {
+            var known = new java.util.HashSet<>(slotNames.values());
+            String missing = list(data.get(6), JsonElement::getAsString).stream().filter(name -> !known.contains(name))
+                    .findFirst().map(name -> " Missing slot " + name + ".").orElse("");
+            throw new IllegalArgumentException("Incompatible transfer plan." + missing + " Reimport the transfer with this model.");
+        }
+        return optional(data, 4).map(XtfEncoding::valueOf);
     }
 
     TransferEvent.StartTransfer header(String json) {
@@ -175,7 +192,7 @@ final class StoreCodec {
         return candidates.getFirst();
     }
 
-    private JsonArray value(TransferValue value) {
+    JsonArray value(TransferValue value) {
         return switch (value) {
             case Text text -> array("text", text.value());
             case BooleanValue bool -> array("boolean", bool.value());
@@ -195,12 +212,20 @@ final class StoreCodec {
             case ClassName name -> array("class", name.name().toString());
             case AttributePath name -> array("path", name.name().toString());
             case Undefined ignored -> array("undefined");
-            case Malformed ignored -> throw new IllegalArgumentException("The explorer cannot import malformed transfer values");
+            case Invalid invalid -> invalid(invalid);
+            case InvalidReference reference -> {
+                var fields = new JsonObject();
+                reference.components().forEach((name, component) -> fields.add(name, invalid(component)));
+                yield array("invalidReference", fields);
+            }
+            case InvalidGeometry geometry -> array("invalidGeometry", array(geometry.parts(), part ->
+                    array(array(part.path(), step -> array(step.kind().name(), Integer.toString(step.position()))),
+                            value(part.value()))));
             case TransferGeometry geometry -> geometry(geometry);
         };
     }
 
-    private TransferValue value(JsonElement json) {
+    TransferValue value(JsonElement json) {
         var data = json.getAsJsonArray();
         return switch (text(data, 0)) {
             case "text" -> new Text(text(data, 1));
@@ -221,6 +246,19 @@ final class StoreCodec {
             case "class" -> new ClassName(qualifiedName(text(data, 1)));
             case "path" -> new AttributePath(qualifiedName(text(data, 1)));
             case "undefined" -> Undefined.INSTANCE;
+            case "invalid" -> invalid(data);
+            case "invalidReference" -> {
+                var components = new LinkedHashMap<String, Invalid>();
+                data.get(1).getAsJsonObject().entrySet().forEach(entry ->
+                        components.put(entry.getKey(), invalid(entry.getValue().getAsJsonArray())));
+                yield new InvalidReference(components);
+            }
+            case "invalidGeometry" -> new InvalidGeometry(list(data.get(1), part -> {
+                var pair = part.getAsJsonArray();
+                return new InvalidGeometry.Part(list(pair.get(0), step -> new InvalidGeometry.Step(
+                        InvalidGeometry.Kind.valueOf(text(step.getAsJsonArray(), 0)),
+                        step.getAsJsonArray().get(1).getAsInt())), value(pair.get(1)));
+            }));
             case "coordinate" -> coordinate(data.get(1));
             case "multicoordinate" -> new MultiCoordinate(list(data.get(1), StoreCodec::coordinate));
             case "polyline" -> polyline(data.get(1));
@@ -231,14 +269,20 @@ final class StoreCodec {
         };
     }
 
+    private static JsonArray invalid(Invalid value) {
+        return array("invalid", value.lexeme(), value.reason(), Integer.toString(value.line()), Integer.toString(value.column()));
+    }
+
+    private static Invalid invalid(JsonArray data) {
+        return new Invalid(text(data, 1), text(data, 2), data.get(3).getAsInt(), data.get(4).getAsInt());
+    }
+
     static JsonArray reference(Reference reference) {
-        if (reference.invalidOrderPosition().isPresent()) {
-            throw new IllegalArgumentException("The explorer cannot import a malformed reference order position");
-        }
         String origin = reference.target() instanceof TransferId tid ? tid.origin().name() : null;
         return array("reference", reference.target().value(), origin,
                 reference.targetBasket().map(StoreCodec::basketId).orElse(null), reference.external(),
-                reference.orderPosition().map(BigInteger::toString).orElse(null));
+                reference.orderPosition().map(BigInteger::toString).orElse(null),
+                reference.invalidOrderPosition().map(StoreCodec::invalid).orElse(null));
     }
 
     static Reference reference(String json) {
@@ -250,7 +294,8 @@ final class StoreCodec {
         ObjectKey target = optional(data, 2).<ObjectKey>map(origin -> new TransferId(value, IdOrigin.valueOf(origin)))
                 .orElseGet(() -> new ObjectOid(value));
         return new Reference(target, nonNull(data.get(3)).map(StoreCodec::basketId),
-                data.get(4).getAsBoolean(), optional(data, 5).map(BigInteger::new));
+                data.get(4).getAsBoolean(), optional(data, 5).map(BigInteger::new),
+                nonNull(data.get(6)).map(field -> invalid(field.getAsJsonArray())));
     }
 
     private static JsonArray geometry(TransferGeometry geometry) {
@@ -282,7 +327,7 @@ final class StoreCodec {
 
     private static JsonArray polyline(Polyline line) {
         if (line.lineAttributes().isPresent()) {
-            throw new IllegalArgumentException("The XTF 2.4 store profile does not support LINEATTR payloads");
+            throw new IllegalArgumentException("The explorer store does not support LINEATTR payloads");
         }
         return array(line.parts(), part -> array(coordinate(part.start()), array(part.segments(), StoreCodec::segment)));
     }

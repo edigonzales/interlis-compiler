@@ -13,6 +13,7 @@ javaModuleTesting.whitebox(testing.suites.test) {
 }
 
 tasks.named('test') {
+    inputs.dir(rootProject.file('testdata/reference/iox/ili23')).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(rootProject.file('testdata/reference/iox/ili24')).withPathSensitivity(PathSensitivity.RELATIVE)
     jvmArgs '--enable-native-access=duckdb.jdbc'
 }

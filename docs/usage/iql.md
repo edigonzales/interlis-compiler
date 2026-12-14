@@ -1,0 +1,182 @@
+# IQL im INTERLIS Object Explorer
+
+IQL fragt eine einzelne importierte Lieferung anhand ihres Transferplans ab.
+Die folgenden Beispiele verwenden die Modelle
+[RelationsDemo](../../testdata/reference/iox/ili24/RelationsDemo.ili)
+und [Reference24](../../testdata/reference/iox/ili24/Reference24.ili).
+Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
+
+## Einstieg
+
+```sql
+SELECT TID(i), i.title, i.details.owner
+FROM Item i
+WHERE i.details.owner IS UNRESOLVED
+```
+
+Die letzte Spalte enthält den gelieferten Schlüssel. Ein weiterer Schritt
+wie `i.details.owner.title` braucht ein eindeutiges, typkompatibles Ziel.
+
+```sql
+SELECT TID(i), d.label, pos
+FROM Item i EXPAND i.details AS d AT pos
+WHERE d.label = 'first'
+```
+
+`EXPAND` erzeugt eine Zeile je Element. `EXISTS` prüft alle Bedingungen
+innerhalb der Klammern am selben Element und erhält die Zeilenzahl der
+äusseren Abfrage.
+
+```sql
+SELECT p.title
+FROM Parent p
+WHERE EXISTS(p.items AS i WHERE i.title = 'Item with relationships')
+```
+
+## Grammatik
+
+Eckige Klammern markieren optionale Teile, geschweifte Klammern Wiederholungen.
+Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
+Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
+
+```text
+query       = SELECT [DISTINCT] ("*" | column {"," column})
+              FROM [ONLY] path [[AS] name]
+              {EXPAND path AS name [AT name]}
+              [WHERE predicate]
+              [GROUP BY value {"," value}]
+              [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
+column      = (value | GEOMETRY "(" path ")" | COUNT "(" "*" ")"
+              | (MIN | MAX | SUM | AVG) "(" value ")") [AS name]
+sort        = value [ASC | DESC]
+value       = path | (TID | OID | BID | CLASSNAME | ELEMENT_COUNT) "(" path ")"
+path        = name {"." name}
+predicate   = conjunction {OR conjunction}
+conjunction = condition {AND condition}
+condition   = NOT condition | "(" predicate ")" | operand
+              | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+              | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
+              | value [NOT] IN "(" literal {"," literal} ")"
+              | value [NOT] BETWEEN literal AND literal
+              | (CONTAINS | STARTS_WITH) "(" path "," text ")"
+              | EXISTS "(" path AS name WHERE predicate ")"
+              | (INTERSECTS | WITHIN | DISJOINT) "(" path "," BOX "(" x1 "," y1 "," x2 "," y2 ")" ")"
+              | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
+operand     = value | literal
+literal     = text | number | TRUE | FALSE | "#" path | ":" name
+```
+
+Ein allein stehender Operand muss boolesch sein. Einfache Hochkommas
+begrenzen Text, zwei Hochkommas ergeben eines. Zahlen verwenden den
+Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
+`--` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
+von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
+LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
+32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
+Verschachtelungsebenen im Prädikat.
+
+## Quellen, Identität und Reihenfolge
+
+- Die Quelle ist eine Klasse oder Assoziation. Bei mehrdeutigen Kurznamen
+  verwende den deklarierten Pfad wie `RelationsDemo.Data.Item`.
+  `FROM Item` schliesst Unterklassen ein. `FROM ONLY Item` beschränkt die
+  Quelle auf genau diese Deklaration.
+- `CLASSNAME(i)` liefert den qualifizierten konkreten Typ. `TID(i)`,
+  `OID(i)` und `BID(i)` lesen Objekt- und Basketidentitäten. Eingebettete
+  Links erhalten keine erfundene TID oder OID.
+- Ohne Alias gilt der letzte Teil des Quellnamens. `SELECT *` folgt der
+  effektiven Reihenfolge der übertragbaren Slots. Einzelne Strukturen und
+  Referenzen lassen sich direkt über Punkte verfolgen.
+- `ELEMENT_COUNT(i.details)` zählt LIST- und BAG-Einträge, ein fehlendes
+  Feld ergibt 0. LIST-Positionen beginnen bei 1. Ein BAG erhält Duplikate
+  und erlaubt kein AT. Jedes weitere EXPAND beginnt beim vorherigen Alias.
+- Eine Rollenprojektion auf einem **Link** liefert den Schlüssel des
+  Teilnehmers, auch bei einer n:m-Beziehung. Beim impliziten Ende verwendet
+  sie die Objektidentität des Trägers. `SELECT subject, reviewer FROM Review`
+  fragt so beide Enden ab. Eine mehrwertige Rolle auf einem **Teilnehmer**
+  zählt die navigierbaren Linkvorkommen. EXPAND und EXISTS verwenden dieselben
+  eindeutigen, typkompatiblen Ziele. Mehrere Links zum selben Ziel bleiben
+  mehrere Vorkommen. Unerreichbare Enden untersucht man an der Assoziation.
+- AT an einer geordneten Rolle liefert die übertragene Position.
+  Tests wie `WHERE pos IS INVALID` erkennen fehlerhafte Positionsangaben. Die
+  Standardsortierung innerhalb des Besitzers berücksichtigt diese vor
+  Zielposition und Link-ID. Für ungeordnete Rollen gilt die Zielposition
+  mit Link-ID als weiterem Schlüssel. Für Objekte gilt die Transferreihenfolge.
+  ORDER BY hat Vorrang, Nullwerte kommen in beiden Richtungen zuletzt.
+  Ein SELECT-Alias darf als Sortierschlüssel dienen.
+
+## Wertzustände
+
+| Prädikat | Bedeutung am letzten Pfadschritt |
+|---|---|
+| `IS MISSING` | Der Besitzer existiert und der Slot fehlt. Bei Rollen fehlt ein entsprechender Link. |
+| `IS UNDEFINED` | Das Transferfeld ist explizit undefiniert. |
+| `IS INVALID` | Darstellungsfehler, ungültige Ordnungsposition, unmögliches Kalenderdatum oder mehrere Enden an einer einwertigen Rolle |
+| `IS UNRESOLVED` | Für den Einzelverweis fehlt ein eindeutiger Identitätstreffer im zulässigen Basketkontext. Das funktioniert auch für ANYCLASS. |
+| `IS INCOMPATIBLE` | Die Identität ist eindeutig, die Zielklasse passt nicht zum Verweis. |
+
+Ist bereits der Besitzer unerreichbar, ist das Ergebnis des Tests unbekannt,
+auch bei IS NOT. Vergleiche mit SQL-NULL sind ebenfalls unbekannt. WHERE
+übernimmt nur TRUE. NOT, AND und OR folgen der dreiwertigen SQL-Logik.
+Nur Einzelverweise und einzelne Rollenenden erlauben die beiden Zieltests.
+Ein fehlender Fremdschlüssel, ein nicht projizierbarer Kreisbogen und ein
+Wert ausserhalb eines Modellbereichs haben unterschiedliche Ursachen.
+Der Validator entscheidet über fachliche Modellverletzungen.
+
+## Typen, Gruppen und Genauigkeit
+
+Textsuche ist literal und berücksichtigt die Schreibweise. Für INTERLIS-Daten
+des Typs XMLDate gilt das ISO-Kalenderformat wie `'2026-02-28'`.
+BETWEEN schliesst beide Grenzen ein und unterstützt Zahlen und Daten.
+Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
+Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
+Zwei Aufzählungstypen müssen vergleichbar sein.
+
+Zahlen werden dezimal und unabhängig vom Modellbereich verglichen,
+sortiert und gruppiert. `5.10` und `5.1` sind numerisch gleich. Das
+Originallexem bleibt im Store. Die normalisierte Darstellung ist auf
+65’536 für die Summe aus Präzision und absoluter Skala begrenzt.
+Zwei Zahlenattribute brauchen dieselbe Einheit, denselben Bezugsrahmen
+einschliesslich Achse, dieselbe Richtung und Zirkularität. Es gibt keine
+automatische Einheitenumrechnung. Literale stehen in der Einheit des Feldes.
+
+```sql
+SELECT CLASSNAME(i) AS className, MIN(i.count), MAX(i.count),
+       SUM(i.count), AVG(i.count), COUNT(*) AS n
+FROM Item i
+GROUP BY CLASSNAME(i)
+ORDER BY n DESC
+```
+
+- GROUP BY fasst die Zeilen nach EXPAND und WHERE zusammen. Jeder
+  ausgewählte Ausdruck ausserhalb eines Aggregats muss Gruppenschlüssel
+  sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
+  dedupliziert skalare Projektionen. Gruppierung und DISTINCT unterscheiden
+  die Zustände fehlender, undefinierter und ungültiger Werte.
+- COUNT(*) zählt alle Zeilen, auch solche mit NULL. Es darf einmal pro
+  Abfrage vorkommen. MIN, MAX, SUM und AVG arbeiten auf Zahlen, ignorieren
+  fehlende Zahlenprojektionen und ergeben bei leerer Eingabe NULL.
+  MIN und MAX behalten die exakte Dezimaldarstellung. SUM und AVG verlangen
+  DECIMAL(38,18) für die Operanden und die Summe. Zu hohe Genauigkeit
+  oder Überlauf führen zur Diagnose PRECISION. AVG rundet auf 18
+  Nachkommastellen, bei halbem Abstand von null weg. Die Einheit bleibt erhalten.
+  Für eine einzelne Aggregatzeile entfällt ORDER BY.
+
+## Räumliche Abfragen
+
+Eine explizite Geometriespalte oder GEOMETRY(path) liefert die native
+Projektion. Der Cursor liefert WKB, CRS, Quellpfad und gegebenenfalls
+einen Projektionsfehler. Der ursprüngliche Transferwert bleibt verfügbar.
+In SELECT * steht eine Zusammenfassung.
+
+INTERSECTS, WITHIN und DISJOINT testen die projizierte Geometrie gegen ein
+Rechteck im selben Koordinatensystem. Minima müssen kleiner als Maxima sein.
+WITHIN_DISTANCE verwendet einen Punkt und einen nichtnegativen Abstand in
+Metern in LV95 (EPSG:2056). Die Zahlen müssen endlich sein. Es gibt keine
+Transformation. Diese Filter benötigen DuckDB Spatial.
+
+Vor dem Filter prüft der Explorer den betroffenen Datenbereich auf
+Projektionsfehler und einen einheitlichen bekannten CRS. Räumlich unabhängige
+Bedingungen begrenzen diesen Bereich. Gleichartige AND- oder OR-Ketten
+werden gemeinsam betrachtet. Zusätzliche Klammern innerhalb einer solchen
+Kette ändern das Ergebnis der Vorprüfung nicht.

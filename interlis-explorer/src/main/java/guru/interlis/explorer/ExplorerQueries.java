@@ -1,6 +1,7 @@
 package guru.interlis.explorer;
 
 import com.google.gson.JsonParser;
+import guru.interlis.execution.OperationCancelledException;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -176,57 +177,26 @@ public final class ExplorerQueries {
         Objects.requireNonNull(mode);
         Objects.requireNonNull(text);
         cancellation.check();
-        try (var connection = store.duplicateForQuery()) {
-            if (mode == Mode.SQL) {
-                var select = singleSelect(connection, text, cancellation);
-                List<String> labels;
-                // The wrapper disambiguates duplicate labels. Take labels from the original SELECT.
-                try (var original = connection.prepareStatement(text)) {
-                    labels = columnLabels(original.getMetaData());
-                }
-                cancellation.check();
-                var boundedSql = "SELECT * FROM (" + select + ") LIMIT " + (ROW_LIMIT + 1);
-                try (var query = connection.prepareStatement(boundedSql)) {
-                    return preview(query, cancellation, labels, List.of(), false);
-                }
-            }
-            var compiled = Iql.compile(store.queryPlan(), text, ROW_LIMIT);
-            if (!compiled.checks().isEmpty() && !store.spatialAvailable()) {
-                var check = compiled.checks().getFirst();
-                throw new Iql.QueryException("DuckDB Spatial is unavailable. "
-                        + store.spatialDiagnostic().orElse("Reopen the dataset to retry loading the extension."),
-                        check.start(), check.end());
-            }
-            for (var check : compiled.checks()) {
-                cancellation.check();
-                try (var validation = connection.prepareStatement(check.sql())) {
-                    bind(validation, check.parameters());
-                    var message = runStatement(validation, cancellation, () -> {
-                        try (var rows = validation.executeQuery()) {
-                            return rows.next() ? rows.getString(1) : null;
-                        }
-                    });
-                    if (message != null) {
-                        throw new Iql.QueryException(message, check.start(), check.end());
-                    }
-                }
-            }
-            cancellation.check();
-            try (var query = connection.prepareStatement(compiled.previewSql())) {
-                bind(query, compiled.parameters());
-                var metadata = query.getMetaData();
-                int visibleColumns = metadata.getColumnCount()
-                        - Iql.GEOMETRY_METADATA_COLUMNS * compiled.geometryColumns().size()
-                        - (compiled.occurrenceColumns() ? Iql.OCCURRENCE_METADATA_COLUMNS : 0);
-                return preview(query, cancellation, columnLabels(metadata, visibleColumns), compiled.geometryColumns(),
-                        compiled.occurrenceColumns());
+        if (mode == Mode.IQL) {
+            var options = new QueryOptions(ROW_LIMIT, TIMEOUT_SECONDS, Map.of());
+            try (var cursor = store.query(text, options, cancellation::requested)) {
+                return preview(cursor);
+            } catch (OperationCancelledException cancelled) {
+                throw new CancellationException();
             }
         }
-    }
-
-    private static void bind(PreparedStatement statement, List<Object> parameters) throws SQLException {
-        for (int index = 0; index < parameters.size(); index++) {
-            statement.setObject(index + 1, parameters.get(index));
+        try (var connection = store.duplicateForQuery()) {
+            var select = singleSelect(connection, text, cancellation);
+            List<String> labels;
+            // The wrapper disambiguates duplicate labels. Take labels from the original SELECT.
+            try (var original = connection.prepareStatement(text)) {
+                labels = columnLabels(original.getMetaData());
+            }
+            cancellation.check();
+            var boundedSql = "SELECT * FROM (" + select + ") LIMIT " + (ROW_LIMIT + 1);
+            try (var query = connection.prepareStatement(boundedSql)) {
+                return preview(query, cancellation, labels);
+            }
         }
     }
 
@@ -258,11 +228,8 @@ public final class ExplorerQueries {
     }
 
     private static List<String> columnLabels(ResultSetMetaData metadata) throws SQLException {
-        return columnLabels(metadata, metadata.getColumnCount());
-    }
-
-    private static List<String> columnLabels(ResultSetMetaData metadata, int count) throws SQLException {
-        var columns = new ArrayList<String>();
+        int count = metadata.getColumnCount();
+        var columns = new ArrayList<String>(count);
         for (int index = 1; index <= count; index++) {
             columns.add(metadata.getColumnLabel(index));
         }
@@ -291,65 +258,70 @@ public final class ExplorerQueries {
         }
     }
 
-    private static Result preview(PreparedStatement query, Cancellation cancellation, List<String> columns,
-                                  List<Integer> geometryColumns, boolean includeOccurrence) throws SQLException {
-        var companionColumns = new int[columns.size()];
-        for (int index = 0; index < geometryColumns.size(); index++) {
-            companionColumns[geometryColumns.get(index)] = columns.size() + 1 + index * Iql.GEOMETRY_METADATA_COLUMNS;
+    private static Result preview(QueryCursor cursor) throws SQLException {
+        var labels = cursor.columns().stream().map(QueryCursor.Column::label).toList();
+        var data = new ArrayList<List<String>>();
+        var nulls = new ArrayList<Set<Integer>>();
+        var geometries = new ArrayList<Map<Integer, GeometryCell>>();
+        var occurrences = new ArrayList<Optional<Occurrence>>();
+        while (cursor.next()) {
+            var row = new ArrayList<String>();
+            var missing = new HashSet<Integer>();
+            var spatial = new HashMap<Integer, GeometryCell>();
+            for (int column = 0; column < labels.size(); column++) {
+                var geometry = cursor.geometry(column);
+                String text;
+                if (geometry.isPresent()) {
+                    spatial.put(column, geometry.get());
+                    text = geometry.get().preview();
+                } else {
+                    text = cursor.getString(column);
+                    if (text == null && cursor.state(column) == QueryCursor.State.INVALID) text = "Invalid value";
+                }
+                if (text == null) missing.add(column);
+                row.add(text == null ? "NULL" : abbreviated(text));
+            }
+            data.add(row);
+            nulls.add(missing);
+            geometries.add(spatial);
+            occurrences.add(cursor.occurrence());
         }
-        int occurrenceColumn = columns.size() + 1 + geometryColumns.size() * Iql.GEOMETRY_METADATA_COLUMNS;
+        return new Result(labels, data, cursor.truncated(), nulls, geometries, occurrences);
+    }
+
+    private static Result preview(PreparedStatement query, Cancellation cancellation, List<String> columns)
+            throws SQLException {
         return runStatement(query, cancellation, () -> {
             try (var rows = query.executeQuery()) {
                 var metadata = rows.getMetaData();
                 var data = new ArrayList<List<String>>();
-                var nullColumnsByRow = new ArrayList<Set<Integer>>();
-                var geometriesByRow = new ArrayList<Map<Integer, GeometryCell>>();
-                var occurrencesByRow = new ArrayList<Optional<Occurrence>>();
-                while (data.size() < ROW_LIMIT) {
+                var nulls = new ArrayList<Set<Integer>>();
+                while (data.size() < ROW_LIMIT && rows.next()) {
                     cancellation.check();
-                    if (!rows.next()) {
-                        return new Result(columns, data, false, nullColumnsByRow, geometriesByRow, occurrencesByRow);
-                    }
                     var line = new ArrayList<String>();
-                    var nullColumns = new HashSet<Integer>();
-                    Map<Integer, GeometryCell> geometries = geometryColumns.isEmpty() ? Map.of() : new HashMap<>();
+                    var missing = new HashSet<Integer>();
                     for (int index = 1; index <= columns.size(); index++) {
-                        cancellation.check();
-                        int column = index - 1;
-                        String value;
-                        if (companionColumns[column] != 0) {
-                            var geometry = readGeometry(rows, index, companionColumns[column]);
-                            if (geometry != null) {
-                                geometries.put(column, geometry);
-                            }
-                            value = geometry == null ? null : geometry.preview();
-                        } else {
-                            var type = metadata.getColumnTypeName(index);
-                            value = "GEOMETRY".equalsIgnoreCase(type) || metadata.getColumnType(index) == Types.BLOB
-                                    ? (rows.getObject(index) == null ? null : type) : rows.getString(index);
-                        }
-                        if (value == null) {
-                            nullColumns.add(column);
-                        }
+                        var type = metadata.getColumnTypeName(index);
+                        String value = "GEOMETRY".equalsIgnoreCase(type) || metadata.getColumnType(index) == Types.BLOB
+                                ? (rows.getObject(index) == null ? null : type) : rows.getString(index);
+                        if (value == null) missing.add(index - 1);
                         line.add(value == null ? "NULL" : abbreviated(value));
                     }
                     data.add(line);
-                    nullColumnsByRow.add(nullColumns);
-                    geometriesByRow.add(geometries);
-                    occurrencesByRow.add(includeOccurrence ? readOccurrence(rows, occurrenceColumn) : Optional.empty());
+                    nulls.add(missing);
                 }
                 cancellation.check();
-                return new Result(columns, data, rows.next(), nullColumnsByRow, geometriesByRow, occurrencesByRow);
+                return new Result(columns, data, data.size() == ROW_LIMIT && rows.next(), nulls);
             }
         });
     }
 
-    private static Optional<Occurrence> readOccurrence(ResultSet rows, int column) throws SQLException {
+    static Optional<Occurrence> readOccurrence(ResultSet rows, int column) throws SQLException {
         long source = rows.getLong(column);
         return rows.wasNull() ? Optional.empty() : Optional.of(new Occurrence(source, rows.getString(column + 1)));
     }
 
-    private static GeometryCell readGeometry(ResultSet rows, int column, int companion) throws SQLException {
+    static GeometryCell readGeometry(ResultSet rows, int column, int companion) throws SQLException {
         long source = rows.getLong(companion);
         if (rows.wasNull()) {
             return null;

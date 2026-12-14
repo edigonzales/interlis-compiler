@@ -24,7 +24,7 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-validation-jts` | validation, JTS | Optionales JVM-Modul für analytische Geometrieoperationen |
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |
-| `interlis-explorer` | model, transfer, xtf | Lokaler DuckDB-Host für einen XTF-2.4-FULL-Transfer, IQL und schreibgeschützte SQL-Abfragen |
+| `interlis-explorer` | model, transfer, xtf | [Lokaler DuckDB-Store](contracts/explorer.md) für XTF 2.3 und 2.4 FULL, typisierte IQL und schreibgeschützte SQL-Abfragen |
 | `interlis-explorer-gui` | model, compiler, workspace, repository, transfer, xtf, explorer, validation, validation-jts | Lokaler Swing-Host für Modellauflösung, Import, Objektinspektion, Abfragen und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |

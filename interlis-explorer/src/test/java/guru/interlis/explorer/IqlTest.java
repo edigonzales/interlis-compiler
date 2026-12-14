@@ -7,26 +7,35 @@ import guru.interlis.compiler.CompilerOptions;
 import guru.interlis.compiler.ModelSelector;
 import guru.interlis.compiler.SourceSet;
 import guru.interlis.execution.CancellationToken;
+import guru.interlis.execution.OperationCancelledException;
 import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.transfer.TransferPlanner;
 import guru.interlis.transfer.TransferPlanningResult;
+import guru.interlis.transfer.TransferReader;
+import guru.interlis.transfer.TransferValue;
+import guru.interlis.xtf23.Xtf23Reader;
 import guru.interlis.xtf24.Xtf24Reader;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -41,6 +50,173 @@ class IqlTest {
     private static final CancellationToken RUN = CancellationToken.none();
 
     @TempDir Path directory;
+
+    @Test
+    void keepsFullValuesBeyondPreviewLimitsAndSupportsEarlyCloseAndCancellation() throws Exception {
+        var plan = plan("RelationsDemo");
+        String longText = "ä".repeat(2048);
+        var more = IntStream.rangeClosed(1, 1001).mapToObj(i -> "<Item i:tid=\"extra" + i + "\"/>")
+                .collect(Collectors.joining());
+        var db = loadText(plan, Files.readString(fixture("relations-demo.xtf"))
+                .replace("Item with relationships", longText + "1")
+                .replace("Item with an unresolved reference", longText + "2").replace("</Data>", more + "</Data>"));
+        String text = "SELECT i.title, i.details.owner.title AS parent FROM Item i";
+        try (var store = DuckDbStore.openReadOnly(db, plan)) {
+            var options = QueryOptions.defaults();
+            var preview = execute(new ExplorerQueries(store), text);
+            assertEquals(1000, preview.rows().size());
+            assertTrue(preview.truncated());
+            assertEquals(preview.rows().get(0).getFirst(), preview.rows().get(1).getFirst());
+            try (var result = store.query(text, options, RUN)) {
+                assertEquals("parent", result.columns().get(1).label());
+                assertEquals(QueryCursor.Kind.TEXT, result.columns().getFirst().kind());
+                assertTrue(result.next());
+                assertEquals(longText + "1", result.getString(0));
+                assertEquals(1, result.occurrence(1).orElseThrow().sourcePosition());
+                assertEquals(2, result.occurrence().orElseThrow().sourcePosition());
+                assertTrue(result.next());
+                assertEquals(longText + "2", result.getObject(0));
+                assertEquals(QueryCursor.State.UNKNOWN, result.state(1));
+                int count = 2;
+                while (result.next()) count++;
+                assertEquals(1003, count);
+                assertFalse(result.truncated());
+                assertThrows(IllegalStateException.class, () -> result.getString(0));
+            }
+            try (var result = store.query(text, new QueryOptions(1, 0, Map.of()), RUN)) {
+                assertTrue(result.next());
+                assertFalse(result.next());
+                assertTrue(result.truncated());
+            }
+            var stop = new AtomicBoolean();
+            try (var result = store.query(text, options, stop::get)) {
+                assertTrue(result.next());
+                stop.set(true);
+                assertThrows(OperationCancelledException.class, result::next);
+            }
+            assertThrows(OperationCancelledException.class, () -> store.query(text, options, stop::get));
+            try (var result = store.query("SELECT DISTINCT title FROM Item WHERE title = :value",
+                    options.withParameters(Map.of("value", longText + "2")), RUN)) {
+                assertTrue(result.next());
+                assertEquals(longText + "2", result.getString(0));
+                assertTrue(result.occurrence().isEmpty());
+                assertFalse(result.next());
+            }
+        }
+    }
+
+    @Test
+    void preservesMalformedLexemesAndSeparatesImpossibleDatesFromMissingDates() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("count : 0..10;", "count : 0..10;\n      day : INTERLIS.XMLDate;\n      active : BOOLEAN;"));
+        var data = Files.readString(fixture("structures-and-link.xtf"))
+                .replace("<count>5</count>", "<count>abc</count><day>2026-02-30</day>")
+                .replace("</Data>", """
+                        <Item i:tid="empty"/>
+                        <Item i:tid="ok"><count>5.10</count><day>2026-02-28</day><active>true</active></Item>
+                        </Data>
+                        """);
+        var file = directory.resolve("inspect.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        assertEquals(List.of("1", "1", "1"), values(file, plan,
+                "SELECT DISTINCT COUNT(*) AS n, day FROM Item GROUP BY day"));
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            try (var result = store.query("SELECT day, count FROM Item WHERE day IS INVALID AND count IS INVALID",
+                    QueryOptions.defaults(), RUN)) {
+                assertTrue(result.next());
+                assertEquals(QueryCursor.State.INVALID, result.state(0));
+                assertNull(result.getDate(0));
+                assertEquals("2026-02-30", assertInstanceOf(TransferValue.Text.class, result.sourceValue(0).orElseThrow()).value());
+                assertEquals("abc", assertInstanceOf(TransferValue.Invalid.class, result.sourceValue(1).orElseThrow()).lexeme());
+                assertFalse(result.next());
+            }
+            var day = LocalDate.of(2026, 2, 28);
+            try (var result = store.query("SELECT day, count, active FROM Item WHERE day = :d AND count > :min AND active = :yes",
+                    QueryOptions.defaults().withParameters(Map.of("d", day, "min", new BigDecimal("5.01"), "yes", true)), RUN)) {
+                assertTrue(result.next());
+                assertEquals(day, result.getDate(0));
+                assertEquals(new BigDecimal("5.1"), result.getDecimal(1));
+                assertTrue(result.columns().get(1).modelType().isPresent());
+                assertEquals("5.10", assertInstanceOf(TransferValue.NumberValue.class, result.sourceValue(1).orElseThrow()).lexeme());
+                assertEquals(true, result.getBoolean(2));
+                assertFalse(result.next());
+            }
+            try (var result = store.query("SELECT day, COUNT(*) FROM Item GROUP BY day", QueryOptions.defaults(), RUN)) {
+                var states = new ArrayList<QueryCursor.State>();
+                while (result.next()) {
+                    states.add(result.state(0));
+                    assertEquals(BigDecimal.ONE, result.getDecimal(1));
+                }
+                assertEquals(3, states.size());
+                assertTrue(states.containsAll(List.of(QueryCursor.State.MISSING, QueryCursor.State.INVALID, QueryCursor.State.VALUE)));
+            }
+        }
+    }
+
+    @Test
+    void bindsPolymorphicSourcesAndReportsDecimalLimitsWithoutRoundingInputs() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    ASSOCIATION Link =", "    CLASS Special EXTENDS Item = END Special;\n    ASSOCIATION Link ="));
+        var db = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</Data>", """
+                        <Special i:tid="sub"><count>10.1</count></Special>
+                        <Item i:tid="negative"><count>-2</count></Item>
+                        <Item i:tid="tiny"><count>1e-25</count></Item>
+                        </Data>
+                        """));
+        assertEquals(List.of("3"), values(db, plan, "SELECT COUNT(*) FROM ONLY Item"));
+        assertEquals(List.of("Reference24.Data.Item", "Reference24.Data.Special"), values(db, plan,
+                "SELECT DISTINCT CLASSNAME(i) AS type FROM Item i ORDER BY type"));
+        var options = QueryOptions.defaults();
+        try (var store = DuckDbStore.openReadOnly(db, plan)) {
+            try (var result = store.query("""
+                    SELECT MIN(count), MAX(count), SUM(count), AVG(count), COUNT(*)
+                    FROM Item i WHERE TID(i) <> :except
+                    """, options.withParameters(Map.of("except", "tiny")), RUN)) {
+                assertTrue(result.next());
+                assertEquals(new BigDecimal("-2"), result.getDecimal(0));
+                assertEquals(new BigDecimal("10.1"), result.getDecimal(1));
+                assertEquals(new BigDecimal("13.100000000000000000"), result.getDecimal(2));
+                assertEquals(new BigDecimal("4.366666666666666667"), result.getDecimal(3));
+                assertEquals(new BigDecimal("3"), result.getDecimal(4));
+                assertFalse(result.next());
+            }
+            var error = assertThrows(Iql.QueryException.class, () -> store.query("SELECT SUM(count) FROM Item", options, RUN));
+            assertEquals(Iql.Code.PRECISION, error.code());
+            assertEquals(11, error.start());
+            assertEquals(Iql.Code.PARAMETER, assertThrows(Iql.QueryException.class, () ->
+                    store.query("SELECT count FROM Item WHERE count = :missing", options, RUN)).code());
+        }
+    }
+
+    @Test
+    void reopensAndExportsTheOriginalXtf23Profile() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili")));
+        var file = directory.resolve("reference23.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var input = Files.newInputStream(dir.resolve("identity.xtf"));
+             var reader = new Xtf23Reader(plan, input)) {
+            store.importTransfer(reader, RUN);
+        }
+        var output = new ByteArrayOutputStream();
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertEquals(TransferReader.XtfEncoding.XTF23, store.encoding().orElseThrow());
+            assertEquals(List.of(List.of("same"), List.of("other")),
+                    execute(new ExplorerQueries(store), "SELECT code FROM Item").rows());
+            store.exportTransfer(output, RUN);
+        }
+        try (var reader = new Xtf23Reader(plan, new ByteArrayInputStream(output.toByteArray()))) {
+            int objects = 0;
+            for (var event = reader.readNext(RUN); event.isPresent(); event = reader.readNext(RUN)) {
+                if (event.orElseThrow() instanceof guru.interlis.transfer.TransferEvent.ObjectEvent) objects++;
+            }
+            assertEquals(3, objects);
+        }
+    }
 
     @Test
     void resolvesDirectEmbeddedAndStandaloneRelationships() throws Exception {
@@ -254,6 +430,197 @@ class IqlTest {
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, """
                 SELECT pos FROM Item i EXPAND i.details AS d AT pos EXPAND i.details AS another
                 """, 100));
+    }
+
+    @Test
+    void keepsDeliveredDecimalPrecisionAcrossProjectionComparisonAndOrdering() throws Exception {
+        var plan = plan("Reference24");
+        var data = Files.readString(fixture("structures-and-link.xtf")).replace("<count>5</count>", """
+                <count>5.1</count>
+                """).replace("</Data>", """
+                <Item i:tid="other"><count>10</count></Item>
+                <Item i:tid="small"><count>-2.001</count></Item>
+                <Item i:tid="tiny"><count>1e-25</count></Item>
+                <Item i:tid="less"><count>-2.01</count></Item>
+                </Data>
+                """);
+        var db = loadText(plan, data);
+        assertEquals(List.of("5.1"), values(db, plan, "SELECT count FROM Item WHERE count = 5.1"));
+        assertEquals(List.of("5.1", "10"), values(db, plan, "SELECT count FROM Item WHERE count > 5 ORDER BY count"));
+        assertEquals(List.of("less", "small", "tiny", "i1", "other"), values(db, plan,
+                "SELECT TID(i) FROM Item i ORDER BY i.count"));
+        assertEquals(List.of("tiny"), values(db, plan, "SELECT TID(i) FROM Item i WHERE count BETWEEN 1e-26 AND 1e-24"));
+    }
+
+    @Test
+    void groupsRepeatedNavigationsOnlyOnce() throws Exception {
+        var plan = plan("RelationsDemo");
+        try (var store = DuckDbStore.openReadOnly(load(plan, "relations-demo.xtf"), plan)) {
+            var result = execute(new ExplorerQueries(store), """
+                    SELECT i.details.owner.title AS first, details.owner.title AS second, COUNT(*)
+                    FROM Item i GROUP BY i.details.owner.title
+                    """);
+            assertEquals(List.of(List.of("Parent", "Parent", "1"), List.of("NULL", "NULL", "1")), result.rows());
+        }
+    }
+
+    @Test
+    void resolvesWildcardTargetsWithoutACommonPathType() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("REFERENCE TO Parent", "REFERENCE TO ANYCLASS"));
+        assertEquals(List.of("i2"), values(load(plan, "relations-demo.xtf"), plan,
+                "SELECT TID(i) FROM Item i WHERE i.details.owner IS UNRESOLVED"));
+    }
+
+    @Test
+    void distinguishesKeyMatchesFromIncompatibleTargets() throws Exception {
+        var plan = plan("RelationsDemo");
+        var file = loadText(plan, Files.readString(fixture("relations-demo.xtf"))
+                .replace("<owner i:ref=\"p1\"/>", "<owner i:ref=\"i2\"/>"));
+        assertEquals(List.of("i2"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details.owner IS UNRESOLVED"));
+        assertEquals(List.of("i1"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details.owner IS INCOMPATIBLE"));
+    }
+
+    @Test
+    void navigatesLinkEndsAndExpandsInDeclaredRoleOrder() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("subject --", "subject (ORDERED) --"));
+        var data = Files.readString(fixture("relations-demo.xtf"))
+                .replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"2\"/>")
+                .replace("</Data>", """
+                        <Review i:tid="r2"><subject i:ref="i2" i:order_pos="1"/><reviewer i:ref="p1"/></Review>
+                        <Review i:tid="r3"><subject i:ref="lost" i:order_pos="3"/><reviewer i:ref="p1"/></Review>
+                        </Data>
+                        """);
+        try (var store = DuckDbStore.openReadOnly(loadText(plan, data), plan)) {
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("i1", "p1", "Parent")), execute(queries,
+                    "SELECT subject, reviewer, reviewer.title FROM Review r WHERE TID(r) = 'r1'").rows());
+            assertEquals(List.of(List.of("i2", "1"), List.of("i1", "2")), execute(queries,
+                    "SELECT TID(s), pos FROM Parent p EXPAND p.subject AS s AT pos").rows());
+            assertEquals(List.of(List.of("2")), execute(queries, "SELECT p.subject FROM Parent p").rows());
+            assertEquals(List.of(List.of("r3", "lost")), execute(queries,
+                    "SELECT TID(r), subject FROM Review r WHERE subject IS UNRESOLVED").rows());
+        }
+    }
+
+    @Test
+    void retainsInvalidGeometryComponentsAlongsideValidCoordinates() throws Exception {
+        var plan = plan("Reference24");
+        var data = Files.readString(fixture("geometry.xtf"))
+                .replaceFirst("<g:c1>1[.]00</g:c1>", "<g:c1>bad</g:c1>");
+        var file = directory.resolve("bad-coordinate.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var cursor = store.query("SELECT points FROM Item WHERE points IS INVALID", QueryOptions.defaults(), RUN)) {
+            assertTrue(cursor.next());
+            assertEquals(QueryCursor.State.INVALID, cursor.state(0));
+            var parts = assertInstanceOf(TransferValue.InvalidGeometry.class, cursor.sourceValue(0).orElseThrow()).parts();
+            assertEquals("bad", assertInstanceOf(TransferValue.Invalid.class, parts.getFirst().value()).lexeme());
+            assertEquals("2.00", assertInstanceOf(TransferValue.NumberValue.class, parts.get(1).value()).lexeme());
+            assertTrue(cursor.geometry(0).orElseThrow().projectionError().isPresent());
+            assertFalse(cursor.next());
+        }
+    }
+
+    @Test
+    void spatialFiltersDistinguishDisjointAndContainedSurfacesOrReportUnavailableSpatial() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = ", "    !!@CRS=EPSG:2056\n    P = "));
+        try (var store = DuckDbStore.openReadOnly(load(plan, "geometry.xtf"), plan)) {
+            var queries = new ExplorerQueries(store);
+            String inside = "SELECT TID(i) FROM Item i WHERE WITHIN(shape, BOX(-1,-1,20,20))";
+            if (store.spatialAvailable()) {
+                assertEquals(List.of(List.of("i1")), execute(queries, inside).rows());
+                assertEquals(List.of(), execute(queries, inside.replace("WITHIN", "DISJOINT")).rows());
+                assertEquals(List.of(List.of("i1")), execute(queries,
+                        "SELECT TID(i) FROM Item i WHERE DISJOINT(shape, BOX(50,50,60,60))").rows());
+            } else {
+                assertEquals(Iql.Code.SPATIAL, assertThrows(Iql.QueryException.class, () -> execute(queries, inside)).code());
+            }
+        }
+    }
+
+    @Test
+    void retainsMalformedOrderedLinkPositionsWithoutLosingTheTarget() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("subject --", "subject (ORDERED) --"));
+        var data = Files.readString(fixture("relations-demo.xtf"))
+                .replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"bad\"/>")
+                .replace("</Data>", """
+                        <Review i:tid="badref"><subject i:ref="bad id"/><reviewer i:ref="p1"/></Review>
+                        </Data>
+                        """);
+        var file = directory.resolve("bad-order.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            try (var cursor = store.query("SELECT subject, subject.title FROM Review WHERE subject IS INVALID",
+                    QueryOptions.defaults(), RUN)) {
+                assertTrue(cursor.next());
+                assertEquals("i1", cursor.getObject(0));
+                assertEquals(QueryCursor.State.INVALID, cursor.state(0));
+                assertEquals("Item with relationships", cursor.getString(1));
+                var ref = assertInstanceOf(TransferValue.Reference.class, cursor.sourceValue(0).orElseThrow());
+                assertEquals("bad", ref.invalidOrderPosition().orElseThrow().lexeme());
+                assertTrue(cursor.occurrence(0).orElseThrow().valuePath().endsWith("/RelationsDemo.Data.Review.subject"));
+                assertTrue(cursor.next());
+                assertEquals(QueryCursor.State.INVALID, cursor.state(0));
+                var invalid = assertInstanceOf(TransferValue.InvalidReference.class, cursor.sourceValue(0).orElseThrow());
+                assertEquals("bad id", invalid.components().get("ref").lexeme());
+                assertFalse(cursor.next());
+            }
+            try (var cursor = store.query("SELECT TID(s), pos FROM Parent p EXPAND p.subject AS s AT pos WHERE pos IS INVALID",
+                    QueryOptions.defaults(), RUN)) {
+                assertTrue(cursor.next());
+                assertEquals("i1", cursor.getString(0));
+                assertNull(cursor.getDecimal(1));
+                assertEquals(QueryCursor.State.INVALID, cursor.state(1));
+                assertFalse(cursor.next());
+            }
+        }
+    }
+
+    @Test
+    void bindsParametersAndClassifiesSyntaxModelAndPrecisionFailures() throws Exception {
+        var plan = plan("Reference24");
+        assertEquals(Iql.Code.SYNTAX, assertThrows(Iql.QueryException.class,
+                () -> Iql.compile(plan, "SELECT count FROM", 1)).code());
+        assertEquals(Iql.Code.BINDING, assertThrows(Iql.QueryException.class,
+                () -> Iql.compile(plan, "SELECT i.unknown FROM Item i", 1)).code());
+        assertEquals(Iql.Code.LIMIT, assertThrows(Iql.QueryException.class,
+                () -> Iql.compile(plan, " ".repeat(32769), 1)).code());
+        assertEquals(Iql.Code.PARAMETER, assertThrows(Iql.QueryException.class, () ->
+                Iql.compile(plan, "SELECT count FROM Item", 1, Map.of("unused", 1))).code());
+        assertEquals(Iql.Code.PRECISION, assertThrows(Iql.QueryException.class, () ->
+                Iql.compile(plan, "SELECT count FROM Item WHERE count = :n", 1, Map.of("n", new BigDecimal("1E+70000")))).code());
+        for (var predicate : List.of("WITHIN", "DISJOINT")) {
+            var compiled = Iql.compile(plan, "SELECT count FROM Item WHERE " + predicate
+                    + "(shape, BOX(:x, 0, 1, 1))", 1, Map.of("x", 0));
+            assertEquals(List.of(0.0, 0.0, 1.0, 1.0), compiled.parameters());
+            assertEquals(1, compiled.checks().size());
+        }
+    }
+
+    @Test
+    void spatialGuardsAreIndependentOfParentheses() throws Exception {
+        var plan = plan("Reference24");
+        var first = "INTERSECTS(i.shape, BOX(0,0,1,1))";
+        var last = "INTERSECTS(i.trace, BOX(0,0,1,1))";
+        try (var db = DriverManager.getConnection("jdbc:duckdb:" + load(plan, "geometry.xtf"))) {
+            for (var expression : List.of("(%s OR TRUE) OR %s", "%s OR (TRUE OR %s)",
+                    "(%s AND FALSE) AND %s", "%s AND (FALSE AND %s)")) {
+                var query = Iql.compile(plan, "SELECT TID(i) FROM Item i WHERE " + expression.formatted(first, last), 100);
+                for (var check : query.checks()) {
+                    assertNull(runCheck(db, new Iql.Compiled(query.sql(), query.parameters(), List.of(check))));
+                }
+            }
+        }
     }
 
     private static ExplorerQueries.Result execute(ExplorerQueries queries, String text) throws Exception {

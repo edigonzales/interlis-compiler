@@ -24,12 +24,13 @@ import guru.interlis.transfer.TransferIdentity.ObjectOid;
 import guru.interlis.transfer.TransferIdentity.TransferId;
 import guru.interlis.transfer.TransferObject;
 import guru.interlis.transfer.TransferPlan;
-import guru.interlis.transfer.TransferReader;
 import guru.interlis.transfer.TransferPlanner;
 import guru.interlis.transfer.TransferPlanningResult;
+import guru.interlis.transfer.TransferReader;
 import guru.interlis.transfer.TransferValue.*;
 import guru.interlis.xtf24.Xtf24Exception;
 import guru.interlis.xtf24.Xtf24Reader;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -63,6 +64,40 @@ class DuckDbStoreTest {
     private static final SourceId SOURCE = new SourceId("fixture:/Reference24.xtf");
 
     @TempDir Path temp;
+
+    @Test
+    void resolvesOnlyUniqueKeysInTheRequestedNamespaceAndBasket() throws Exception {
+        // Two stable candidates share an OID. A local TID has the same spelling.
+        try (var db = DriverManager.getConnection("jdbc:duckdb:");
+             var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE basket AS SELECT * FROM (VALUES (1,'local'),(2,'other')) b(position,bid)");
+            sql.execute("""
+                    CREATE TABLE object AS SELECT * FROM (VALUES
+                        (1,1,'source',NULL), (2,1,'key',NULL), (3,1,'a','key'), (4,2,'b','key'), (5,2,'foreign',NULL)
+                    ) o(position,basket_position,tid,oid)
+                    """);
+            sql.execute("""
+                    CREATE TABLE reference AS SELECT * FROM (VALUES
+                        (1,1,false,'key',    false,NULL,   NULL::INTEGER),
+                        (1,2,true, 'key',    false,NULL,   NULL),
+                        (1,3,true, 'key',    true, NULL,   NULL),
+                        (1,4,true, 'key',    true, 'other',NULL),
+                        (1,5,true, 'key',    false,'other',NULL),
+                        (1,6,false,'foreign',false,NULL,   NULL),
+                        (1,7,false,'foreign',true, NULL,   NULL),
+                        (1,8,false,'key',    true, 'other',NULL)
+                    ) r(source_position,position,stable,target_key,external,target_basket,target_position)
+                    """);
+            StoreProjection.resolveReferences(db);
+            try (var targets = sql.executeQuery("SELECT target_position FROM reference ORDER BY position")) {
+                for (Integer expected : new Integer[]{2, 3, null, 4, null, null, 5, null}) {
+                    assertTrue(targets.next());
+                    assertEquals(expected, targets.getObject(1));
+                }
+                assertFalse(targets.next());
+            }
+        }
+    }
 
     @Test
     void storesTheOidOfAnInheritedObjectOnlyInTheStableTopic() throws Exception {
@@ -153,6 +188,16 @@ class DuckDbStoreTest {
                     store.resolvedReferences(Set.of(item.position(), parent.position()), Set.of(PARENT_ROLE)));
             assertTrue(store.resolvedReferences(Set.of(item.position()), Set.of(ITEM.child("required"))).isEmpty());
             assertEquals(List.of(item), store.incoming(parent.position()));
+            var related = store.relationships(parent, 1);
+            assertFalse(related.limited());
+            assertEquals(1, related.associations().size());
+            var association = related.associations().getFirst();
+            assertEquals(item, association.source());
+            assertEquals("items", association.embeddedOwner().name().declared().last());
+            assertEquals(parent.position(), association.targets().get(link.reference()));
+            assertEquals(related.associations(), store.relationships(item, 1).associations());
+            assertTrue(store.relationships(parent, 0).limited());
+            assertThrows(UnsupportedOperationException.class, related.associations()::clear);
 
             var output = new ByteArrayOutputStream();
             store.exportTransfer(output, RUN);
@@ -173,9 +218,71 @@ class DuckDbStoreTest {
             assertFalse(rows.next());
         }
         var incompatible = compile(model().replace("count : ", "quantity : "));
-        try (var store = DuckDbStore.open(file, incompatible)) {
-            var failure = assertThrows(IllegalArgumentException.class, () -> store.objects(ITEM));
-            assertTrue(failure.getMessage().contains("Reference24.Data.Item.count"));
+        var failure = assertThrows(IllegalArgumentException.class, () -> DuckDbStore.open(file, incompatible));
+        assertTrue(failure.getMessage().contains("Incompatible transfer plan"));
+        assertTrue(failure.getMessage().contains("Reference24.Data.Item.count"));
+    }
+
+    @Test
+    void refusesToGuessAnExportEncodingForNeutralEvents() throws Exception {
+        var plan = compile();
+        var file = temp.resolve("neutral.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var input = Files.newInputStream(fixture("structures-and-link.xtf"));
+             var reader = new Xtf24Reader(plan, input);
+             var neutral = new TransferReader(plan) {
+                 @Override protected Optional<TransferEvent> readEvent(CancellationToken token) {
+                     return reader.readNext(token);
+                 }
+
+                 @Override protected void release() {}
+             }) {
+            store.importTransfer(neutral, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertTrue(store.hasTransfer());
+            assertTrue(store.encoding().isEmpty());
+            assertEquals(1, store.objects(ITEM).size());
+            var output = new ByteArrayOutputStream();
+            assertThrows(IllegalStateException.class, () -> store.exportTransfer(output, RUN));
+            assertEquals(0, output.size());
+        }
+    }
+
+    @Test
+    void requiresReimportBeforeUsingAnUnsignedStore() throws Exception {
+        var plan = compile();
+        var file = temp.resolve("unsigned.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var input = Files.newInputStream(fixture("structures-and-link.xtf"));
+             var reader = new Xtf24Reader(plan, input)) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var statement = connection.createStatement()) {
+            statement.execute("UPDATE transfer SET metadata = json_array(metadata->0, metadata->1, metadata->2, metadata->3)");
+        }
+        var failure = assertThrows(IllegalArgumentException.class, () -> DuckDbStore.openReadOnly(file, plan));
+        assertTrue(failure.getMessage().contains("Reimport"));
+        assertThrows(IllegalArgumentException.class, () -> DuckDbStore.open(file, plan));
+    }
+
+    @Test
+    void rejectsSameNamedButIncompatibleProjectionsOnOpen() throws Exception {
+        var file = temp.resolve("schema.duckdb");
+        var plan = compile();
+        try (var store = DuckDbStore.open(file, plan);
+             var input = Files.newInputStream(fixture("structures-and-link.xtf"));
+             var reader = new Xtf24Reader(plan, input)) {
+            store.importTransfer(reader, RUN);
+        }
+        for (String changed : List.of(model().replace("count : 0..10", "count : TEXT"),
+                model().replace("parent -- {0..1}", "parent (EXTERNAL) -- {0..1}"),
+                model().replace("    P = ", "    !!@CRS=EPSG:2056\n    P = "),
+                model().replace("count : 0..10", "count : 0..10 [INTERLIS.m]"))) {
+            var other = compile(changed);
+            assertThrows(IllegalArgumentException.class, () -> DuckDbStore.openReadOnly(file, other));
+            assertThrows(IllegalArgumentException.class, () -> DuckDbStore.open(file, other));
         }
     }
 
@@ -300,6 +407,19 @@ class DuckDbStoreTest {
             assertTrue(rows.next());
             assertTrue(rows.getString(2).startsWith("MULTILINESTRING"));
             assertFalse(rows.next());
+        }
+        try (var store = DuckDbStore.openReadOnly(file, rebound);
+             var cursor = store.query("SELECT points, trace FROM Item", QueryOptions.defaults(), RUN)) {
+            assertTrue(cursor.next());
+            assertEquals(QueryCursor.State.VALUE, cursor.state(0));
+            var wkb = assertInstanceOf(byte[].class, cursor.getObject(0));
+            assertEquals("MULTIPOINT", cursor.geometry(0).orElseThrow().geometryType().orElseThrow());
+            assertEquals(51, wkb.length);
+            assertEquals(QueryCursor.State.PROJECTION_ERROR, cursor.state(1));
+            assertNull(cursor.getObject(1));
+            assertInstanceOf(Polyline.class, cursor.sourceValue(1).orElseThrow());
+            assertTrue(cursor.geometry(1).orElseThrow().projectionError().orElseThrow().contains("explicit radius"));
+            assertFalse(cursor.next());
         }
     }
 

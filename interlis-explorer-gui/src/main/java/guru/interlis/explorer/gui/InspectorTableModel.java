@@ -9,7 +9,7 @@ import guru.interlis.model.SymbolRef;
 import guru.interlis.model.TypeDescriptor;
 import guru.interlis.model.TypeRef;
 import guru.interlis.model.query.TypeRelations;
-import guru.interlis.explorer.gui.InspectorRelationships.Association;
+import guru.interlis.explorer.ObjectRelationships.Association;
 import guru.interlis.transfer.AttributeSlot;
 import guru.interlis.transfer.RoleSlot;
 import guru.interlis.transfer.TransferGeometry;

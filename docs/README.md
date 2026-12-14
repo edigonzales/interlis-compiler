@@ -12,6 +12,12 @@
 - [XTF-Lieferungen mit der CLI prüfen](usage/validator.md)
 - [Validator im Java SDK einbetten](usage/sdk.md#validator)
 
+## INTERLIS Object Explorer
+
+- [IQL-Sprachreferenz](usage/iql.md)
+- [Explorer in Java verwenden](usage/explorer-sdk.md)
+- [Architektur, Speicherformat und Transferprofile](contracts/explorer.md)
+
 ## Fachliche Verträge
 
 - [Quellen und Syntax](contracts/sources-and-syntax.md), [Compiler und Modell](contracts/compiler-and-model.md),

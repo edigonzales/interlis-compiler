@@ -5,6 +5,8 @@ die Compiler-Bibliothek sowie die Compiler- und LSP-Distributions-ZIPs.
 Das SDK-ZIP und die Bibliotheken für die Validator-Einbettung kannst du lokal
 mit Gradle bauen.
 
+Für lokale Abfragen gibt es eine eigene [Anleitung zum Object Explorer](explorer-sdk.md).
+
 ## Compiler
 
 Für eine Gradle-Anwendung füge die Compiler-Abhängigkeit und das Snapshot-Repository

@@ -33,8 +33,8 @@ final class IqlCompletion {
     private enum FieldKind { ANY, COLLECTION, ATTRIBUTE_COLLECTION, GEOMETRY, OBJECT_ALIAS, TEXT }
 
     private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS",
-            "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
-            "WITHIN_DISTANCE", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "ORDER", "BY", "ASC", "DESC", "LIMIT");
+            "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
+            "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 
     private final IqlModel model;
     private final List<IqlSyntax.Token> tokens;
@@ -73,7 +73,7 @@ final class IqlCompletion {
     List<Iql.Completion> suggestions() {
         if (inString) return List.of();
         Prefix prefix = prefix();
-        if (at(prefix.left() - 1, "FROM")) {
+        if (at(prefix.left() - 1, "FROM") || at(prefix.left() - 1, "ONLY")) {
             sourceSuggestions(prefix);
             return List.copyOf(matches.values());
         }
@@ -145,13 +145,13 @@ final class IqlCompletion {
     private FieldKind fieldKind(Prefix prefix) {
         if (at(prefix.left() - 1, "(")) {
             int function = prefix.left() - 2;
-            if (at(function, "GEOMETRY") || at(function, "INTERSECTS") || at(function, "WITHIN_DISTANCE")) {
+            if (at(function, "WITHIN") || at(function, "DISJOINT") || at(function, "GEOMETRY") || at(function, "INTERSECTS") || at(function, "WITHIN_DISTANCE")) {
                 return FieldKind.GEOMETRY;
             }
             if (at(function, "EXISTS")) return FieldKind.COLLECTION;
             if (at(function, "ELEMENT_COUNT")) return FieldKind.ATTRIBUTE_COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return FieldKind.TEXT;
-            if (at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
+            if (at(function, "CLASSNAME") || at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
         }
         return FieldKind.ANY;
     }
@@ -270,7 +270,7 @@ final class IqlCompletion {
             if (token.is(")")) depth--;
             if (depth != 0 || !token.is("FROM")) continue;
             var path = new ArrayList<String>();
-            int stop = path(i + 1, path);
+            int stop = path(at(i + 1, "ONLY") ? i + 2 : i + 1, path);
             if (path.isEmpty()) return null;
             var name = String.join(".", path);
             var sources = model.matchingSources(name);
@@ -336,16 +336,15 @@ final class IqlCompletion {
         var owner = names.size() == 1 ? visible.getLast().type() : follow(visible, names.subList(0, names.size() - 1));
         if (owner == null) return null;
         String name = names.getLast();
-        var roles = model.roles(owner).stream().filter(role -> shortName(role.target()).equals(name)).toList();
-        TypeDescriptor type = model.attribute(owner, name).map(model::type).orElse(null);
-        if (type instanceof CollectionType collection && roles.isEmpty()) {
+        var member = model.member(owner, name).orElse(null);
+        if (member instanceof IqlModel.Attribute attribute && attribute.type() instanceof CollectionType collection) {
             TypeDescriptor element = model.type(collection.elementType());
             return new CollectionTarget(model.target(element).orElse(null), element,
                     collection.collectionKind().name() + " element", collection.collectionKind() == CollectionKind.LIST);
         }
-        if (type == null && roles.size() == 1 && roles.getFirst().multiple()) {
-            return model.commonTarget(roles.getFirst().target().role().targetRoots())
-                    .map(target -> new CollectionTarget(target, null, "Role target", false)).orElse(null);
+        if (member instanceof IqlModel.Role role && role.multiple()) {
+            return model.commonTarget(role.target().role().targetRoots())
+                    .map(target -> new CollectionTarget(target, null, "Role target", role.target().role().ordered())).orElse(null);
         }
         return null;
     }
@@ -408,13 +407,7 @@ final class IqlCompletion {
         var type = (binding == null ? visible.getLast() : binding).type();
         for (int i = binding == null ? 0 : 1; i < path.size() && type != null; i++) {
             String field = path.get(i);
-            var attribute = model.attribute(type, field);
-            var roles = model.roles(type).stream().filter(role -> shortName(role.target()).equals(field)).toList();
-            if (attribute.isPresent() && roles.isEmpty()) {
-                type = model.target(model.type(attribute.orElseThrow())).orElse(null);
-            } else if (roles.size() == 1 && attribute.isEmpty() && !roles.getFirst().multiple()) {
-                type = model.commonTarget(roles.getFirst().target().role().targetRoots()).orElse(null);
-            } else return null;
+            type = model.member(type, field).flatMap(model::target).orElse(null);
         }
         return type;
     }
@@ -425,7 +418,7 @@ final class IqlCompletion {
         while (at(argument - 1, ".") && wordAt(argument - 2)) argument -= 2;
         if (!wordAt(argument) || !at(argument - 1, "(")) return false;
         if (at(argument - 2, "WITHIN_DISTANCE")) suggest("POINT", "IQL spatial anchor");
-        else if (at(argument - 2, "INTERSECTS")) suggest("BOX", "IQL spatial anchor");
+        else if (at(argument - 2, "INTERSECTS") || at(argument - 2, "WITHIN") || at(argument - 2, "DISJOINT")) suggest("BOX", "IQL spatial anchor");
         else return false;
         return true;
     }

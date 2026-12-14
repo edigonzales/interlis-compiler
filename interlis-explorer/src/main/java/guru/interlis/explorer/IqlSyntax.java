@@ -2,13 +2,20 @@ package guru.interlis.explorer;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 final class IqlSyntax {
     enum Kind { WORD, STRING, NUMBER, SYMBOL, END }
 
     record Token(Kind kind, String text, int start, int end) {
+        Iql.QueryException limit(String message) {
+            return new Iql.QueryException(Iql.Code.LIMIT, message, start, end);
+        }
+
         boolean is(String value) {
             return kind != Kind.STRING && text.equalsIgnoreCase(value);
         }
@@ -22,7 +29,7 @@ final class IqlSyntax {
             TextSearch, Junction, Exists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION }
-    enum State { MISSING, UNDEFINED, UNRESOLVED }
+    enum State { MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
     record Path(List<Token> segments) implements Expression {
         Path { segments = List.copyOf(segments); }
@@ -41,15 +48,18 @@ final class IqlSyntax {
     record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
     record Junction(Expression left, String operator, Expression right) implements Expression {}
     record Exists(Path path, Token alias, Expression condition) implements Expression {}
-    record Intersects(Path path, List<Double> box) implements Expression {}
+    record Intersects(Path path, List<Double> box, String operation) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
-    record Selection(Expression expression, Token alias, boolean count, boolean geometry) {}
+    enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
+    record Selection(Expression expression, Token alias, Aggregate aggregate, boolean geometry) {
+        boolean count() { return aggregate == Aggregate.COUNT; }
+    }
     record Expansion(Path path, Token alias, Token position) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 List<Expression> group, List<Order> order, int limit) {}
+                 List<Expression> group, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT");
+    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME");
 
     private static final Pattern NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     private static final int MAX_TOKENS = 1024;
@@ -58,12 +68,20 @@ final class IqlSyntax {
     private int index;
     private int depth;
 
-    private IqlSyntax(String input) {
+    private final Map<String, ?> parameters;
+    private final Set<String> used = new HashSet<>();
+
+    private IqlSyntax(String input, Map<String, ?> parameters) {
+        this.parameters = Map.copyOf(parameters);
         tokens = scan(input, true);
     }
 
     static Query parse(String input) {
-        return new IqlSyntax(input).query();
+        return parse(input, Map.of());
+    }
+
+    static Query parse(String input, Map<String, ?> parameters) {
+        return new IqlSyntax(input, parameters).query();
     }
 
     static List<Token> scan(String input, boolean strict) {
@@ -89,7 +107,7 @@ final class IqlSyntax {
                 continue;
             }
             if (tokens.size() == MAX_TOKENS) {
-                if (strict) throw new Iql.QueryException("Query contains too many tokens", start, input.length());
+                if (strict) throw new Iql.QueryException(Iql.Code.LIMIT, "Query contains too many tokens", start, input.length());
                 break;
             }
             if (c == '\'') {
@@ -130,24 +148,33 @@ final class IqlSyntax {
 
     private Query query() {
         require("SELECT");
+        boolean distinct = take("DISTINCT");
         var selections = new ArrayList<Selection>();
         boolean hasCount = false;
         if (!take("*")) {
             do {
                 Token selection = peek();
-                boolean count = takeCall("COUNT");
-                boolean geometry = !count && takeCall("GEOMETRY");
+                Aggregate aggregate = null;
+                for (var fn : Aggregate.values()) {
+                    if (takeCall(fn.name())) {
+                        aggregate = fn;
+                        break;
+                    }
+                }
+                boolean count = aggregate == Aggregate.COUNT;
+                boolean geometry = aggregate == null && takeCall("GEOMETRY");
                 if (count) {
                     if (hasCount) throw selection.error("Only one COUNT(*) is allowed");
                     hasCount = true;
                     require("*");
                 }
                 Expression expression = count ? null : geometry ? path() : value();
-                if (count || geometry) require(")");
-                selections.add(new Selection(expression, take("AS") ? word() : null, count, geometry));
+                if (aggregate != null || geometry) require(")");
+                selections.add(new Selection(expression, take("AS") ? word() : null, aggregate, geometry));
             } while (take(","));
         }
         require("FROM");
+        boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
         Path source = path();
         Token alias = take("AS") || hasImplicitSourceAlias() ? word() : null;
         var expansions = new ArrayList<Expansion>();
@@ -181,8 +208,11 @@ final class IqlSyntax {
         }
         take(";");
         if (peek().kind() != Kind.END) throw peek().error("Expected the end of the query");
+        for (String name : parameters.keySet()) {
+            if (!used.contains(name)) throw new Iql.QueryException(Iql.Code.PARAMETER, "Unused parameter " + name, 0, 0);
+        }
         return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                List.copyOf(group), List.copyOf(ordering), limit);
+                List.copyOf(group), List.copyOf(ordering), limit, distinct, only);
     }
 
     private boolean hasImplicitSourceAlias() {
@@ -223,7 +253,7 @@ final class IqlSyntax {
     }
 
     private Expression predicate() {
-        if (++depth > MAX_DEPTH) throw peek().error("Query is nested too deeply");
+        if (++depth > MAX_DEPTH) throw peek().limit("Query is nested too deeply");
         try {
             if (take("NOT")) return new Not(predicate());
             if (take("(")) {
@@ -232,7 +262,9 @@ final class IqlSyntax {
                 return result;
             }
             if (takeCall("EXISTS")) return exists();
-            if (takeCall("INTERSECTS")) return intersects();
+            for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
+                if (takeCall(operation)) return intersects(operation);
+            }
             if (takeCall("WITHIN_DISTANCE")) return withinDistance();
             if (takeCall("CONTAINS")) return textSearch(false);
             if (takeCall("STARTS_WITH")) return textSearch(true);
@@ -263,7 +295,9 @@ final class IqlSyntax {
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
         if (take("UNDEFINED")) return new Test(path, State.UNDEFINED, negate);
         if (take("UNRESOLVED")) return new Test(path, State.UNRESOLVED, negate);
-        throw peek().error("Expected MISSING, UNDEFINED or UNRESOLVED");
+        if (take("INCOMPATIBLE")) return new Test(path, State.INCOMPATIBLE, negate);
+        if (take("INVALID")) return new Test(path, State.INVALID, negate);
+        throw peek().error("Expected MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
     }
 
     private In in(Expression value, boolean negated) {
@@ -277,11 +311,10 @@ final class IqlSyntax {
     private TextSearch textSearch(boolean prefix) {
         Path path = path();
         require(",");
-        Token text = peek();
-        if (text.kind() != Kind.STRING) throw text.error("Expected a text literal");
-        index++;
+        var text = requireLiteral();
+        if (text.kind() != LiteralKind.TEXT) throw text.token().error("Expected a text literal");
         require(")");
-        return new TextSearch(path, new Literal(text, LiteralKind.TEXT, text.text()), prefix);
+        return new TextSearch(path, text, prefix);
     }
 
     private Exists exists() {
@@ -294,7 +327,7 @@ final class IqlSyntax {
         return new Exists(path, alias, filter);
     }
 
-    private Intersects intersects() {
+    private Intersects intersects(String operation) {
         Path path = path();
         require(",");
         require("BOX");
@@ -310,7 +343,7 @@ final class IqlSyntax {
         }
         require(")");
         require(")");
-        return new Intersects(path, List.copyOf(coordinates));
+        return new Intersects(path, List.copyOf(coordinates), operation);
     }
 
     private WithinDistance withinDistance() {
@@ -325,18 +358,25 @@ final class IqlSyntax {
         require(")");
         require(",");
         Token radiusToken = peek();
-        double radius = finiteNumber("Radius must be finite");
-        if (number(radiusToken).signum() < 0) throw radiusToken.error("Radius must be non-negative");
+        var exact = numericArgument();
+        double radius = exact.doubleValue();
+        if (!Double.isFinite(radius)) throw radiusToken.error("Radius must be finite");
+        if (exact.signum() < 0) throw radiusToken.error("Radius must be non-negative");
         require(")");
         return new WithinDistance(path, anchor, x, y, radius);
     }
 
     private double finiteNumber(String message) {
         Token token = peek();
-        double value = number(token).doubleValue();
+        double value = numericArgument().doubleValue();
         if (!Double.isFinite(value)) throw token.error(message);
-        index++;
         return value;
+    }
+
+    private BigDecimal numericArgument() {
+        var value = requireLiteral();
+        if (value.kind() != LiteralKind.NUMBER) throw value.token().error("Expected a number");
+        return (BigDecimal) value.value();
     }
 
     private Expression operand() {
@@ -352,6 +392,24 @@ final class IqlSyntax {
 
     private Literal literal() {
         Token token = peek();
+        if (take(":")) {
+            var name = word();
+            var range = new Token(Kind.WORD, name.text(), token.start(), name.end());
+            var value = parameters.get(name.text());
+            used.add(name.text());
+            return switch (value) {
+                case String s -> new Literal(range, LiteralKind.TEXT, s);
+                case java.time.LocalDate day -> new Literal(range, LiteralKind.TEXT, day.toString());
+                case Boolean b -> new Literal(range, LiteralKind.BOOLEAN, b);
+                case Iql.EnumValue e -> new Literal(range, LiteralKind.ENUMERATION, e.path());
+                case BigDecimal n -> new Literal(range, LiteralKind.NUMBER, n);
+                case Number n when n instanceof Integer || n instanceof Long || n instanceof Short
+                        || n instanceof Byte || n instanceof java.math.BigInteger ->
+                        new Literal(range, LiteralKind.NUMBER, new BigDecimal(n.toString()));
+                case null, default -> throw new Iql.QueryException(Iql.Code.PARAMETER,
+                        "Missing or unsupported parameter " + name.text(), range.start(), range.end());
+            };
+        }
         if (token.kind() == Kind.STRING) {
             index++;
             return new Literal(token, LiteralKind.TEXT, token.text());
@@ -389,7 +447,7 @@ final class IqlSyntax {
         try {
             return new BigDecimal(token.text());
         } catch (NumberFormatException ex) {
-            throw token.error("Numeric literal cannot be represented");
+            throw new Iql.QueryException(Iql.Code.PRECISION, "Numeric literal cannot be represented", token.start(), token.end());
         }
     }
 
@@ -397,7 +455,7 @@ final class IqlSyntax {
         var segments = new ArrayList<Token>();
         segments.add(word());
         while (take(".")) {
-            if (segments.size() == MAX_DEPTH) throw peek().error("Path is too long");
+            if (segments.size() == MAX_DEPTH) throw peek().limit("Path is too long");
             segments.add(word());
         }
         return new Path(segments);

@@ -1,13 +1,18 @@
 package guru.interlis.explorer.gui;
 
 import guru.interlis.execution.CancellationToken;
-import guru.interlis.explorer.ExplorerQueries;
 import guru.interlis.explorer.ExplorerQueries.Mode;
 import guru.interlis.explorer.ExplorerQueries.Occurrence;
+import guru.interlis.explorer.ExplorerQueries;
 import guru.interlis.explorer.Iql;
+import guru.interlis.explorer.QueryOptions;
 import guru.interlis.model.QualifiedName;
-import org.junit.jupiter.api.Test;
+import guru.interlis.transfer.TransferValue;
 
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -27,6 +32,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExplorerQueryTest {
     private static final Path FIXTURES = Path.of(System.getProperty("testdata.dir"), "reference", "iox", "ili24");
+
+    @Test
+    void inspectsMalformedInputBeforeReleasingTheTemporaryStore(@TempDir Path directory) throws Exception {
+        var xml = Files.readString(FIXTURES.resolve("structures-and-link.xtf"))
+                .replace("<count>5</count>", "<count>malformed</count>");
+        var file = Files.writeString(directory.resolve("input.xtf"), xml);
+        var token = CancellationToken.none();
+        Path temporary;
+        try (var dataset = ExplorerDataset.open(List.of(FIXTURES.resolve("Reference24.ili")), file, token);
+             var cursor = dataset.store().query("SELECT count FROM Item WHERE count IS INVALID",
+                     QueryOptions.defaults(), token)) {
+            temporary = dataset.directory();
+            assertTrue(cursor.next());
+            var value = assertInstanceOf(TransferValue.Invalid.class, cursor.sourceValue(0).orElseThrow());
+            assertEquals("malformed", value.lexeme());
+            assertFalse(cursor.next());
+        }
+        assertFalse(Files.exists(temporary));
+        assertTrue(Files.exists(file));
+    }
 
     @Test
     void runsNativeReadOnlySqlAndCompletesCatalogNames() throws Exception {
