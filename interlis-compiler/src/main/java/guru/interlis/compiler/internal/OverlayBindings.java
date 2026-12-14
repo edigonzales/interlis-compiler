@@ -129,9 +129,12 @@ final class OverlayBindings {
             error(keys.get("CRS").getFirst().source(),index.byId(id).orElseThrow().qualifiedName(),"CRS target is not a coordinate declaration");}});
     }
     List<MetaAttributeSet.Entry> metadata(SymbolId id) {
+        var keys = metadata.get(id);
+        if (keys == null) return List.of();
+
         var result=new ArrayList<MetaAttributeSet.Entry>();
         var ordered=new ArrayList<Map.Entry<String,Values>>();
-        metadata.getOrDefault(id,Map.of()).forEach((key,groups)->groups.forEach(v->ordered.add(Map.entry(key,v))));
+        keys.forEach((key,groups)->groups.forEach(v->ordered.add(Map.entry(key,v))));
         ordered.sort(Comparator.comparingInt((Map.Entry<String,Values> e)->e.getValue().source().priority()).reversed().thenComparingLong(e->e.getValue().order()));
         ordered.forEach(e->e.getValue().values().forEach(text->result.add(new MetaAttributeSet.Entry(e.getKey(),new MetaAttributeSet.Value(text,e.getValue().source().origin())))));
         return List.copyOf(result);

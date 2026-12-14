@@ -62,6 +62,8 @@ import java.util.stream.Collectors;
 
 /** Builds indexed declarations on demand and completes model metadata. */
 final class DeclarationBindings {
+    private static final MetaAttributeSet NO_ATTRIBUTES = MetaAttributeSet.empty();
+
     private final SemanticGraphRead.Symbols state;
     private final SemanticWork work;
     private final IndexedDeclarations index;
@@ -812,21 +814,31 @@ final class DeclarationBindings {
         return new UnsupportedSymbol(header(decl), feature, decl.name());
     }
 
-    SymbolHeader header(DeclInfo decl) {
+    private MetaAttributeSet metaAttributes(DeclInfo decl) {
+        var configured = overlays.metadata(decl.id());
+        var declared = decl.metadata().attributes();
+        if (declared.isEmpty() && configured.isEmpty()) {
+            return NO_ATTRIBUTES;
+        }
+
         var values=new LinkedHashMap<String,MetaAttributeSet.Value>();
         var entries=new ArrayList<MetaAttributeSet.Entry>();
-        for(var attribute:decl.metadata().attributes()) {
+        for (var attribute : declared) {
             var value=new MetaAttributeSet.Value(attribute.text(),new Origin.DeclaredOrigin(attribute.range()));
             entries.add(new MetaAttributeSet.Entry(attribute.key(),value));
             var previous=values.putIfAbsent(attribute.key(),value);
             boolean repeatable=attribute.key().equals("fn.param") && decl.syntax() instanceof FunctionDeclarationSyntax;
             if(previous!=null && !previous.text().equals(attribute.text()) && !repeatable)diagnostics.emitRule(decl,"conflicting source metaattribute: "+attribute.key(),"METAATTRIBUTE_CONFLICT",attribute.range());
         }
-        var configured=overlays.metadata(decl.id());
         if(!configured.isEmpty()) {
             var combined=new ArrayList<MetaAttributeSet.Entry>(configured);combined.addAll(entries);entries=combined;values.clear();
             for(var entry:entries)values.putIfAbsent(entry.key(),entry.value());
         }
+        return new MetaAttributeSet(values, entries);
+    }
+
+    SymbolHeader header(DeclInfo decl) {
+        var attributes = metaAttributes(decl);
         var docs = decl.metadata().documentation();
         var documentation = docs.isEmpty()
                 ? Documentation.empty()
@@ -843,7 +855,7 @@ final class DeclarationBindings {
         if (decl.kind() == SymbolKind.DOMAIN && typeBindings.mandatoryDomain(decl.id())) modifiers.add(guru.interlis.model.Modifier.MANDATORY);
         return new SymbolHeader(decl.id(), decl.kind(), declaredName, decl.owner(),
                 decl.order(), decl.origin(), decl.nameRange(), decl.language(),
-                documentation, new MetaAttributeSet(values,entries), modifiers, List.of());
+                documentation, attributes, modifiers, List.of());
     }
 
     private static boolean isSyntheticName(String name) {

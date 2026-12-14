@@ -22,8 +22,12 @@ class SemanticOverlayContractTest {
     private static MetaAttributeOverlay meta(String target,String value,int priority){return new MetaAttributeOverlay(new OverlaySource("priority-"+priority,priority),Target.named(target),Map.of("label",List.of(value)));}
     @Test void metadataChangesArePublicAndPreserveBothEffectiveAndSourceOrigins() {
         for(String v:List.of("2.3","2.4")) {
-            var body=model("F","!!@ label=source\nDOMAIN P=COORD 0..10,0..10;");
-            var g=ok(input(v,body,meta("F.P","external",10))).schema().semanticGraph();
+            var body = model("F", "!!@ label=source\nDOMAIN P=COORD 0..10,0..10; Plain=TEXT; Configured=TEXT;");
+            var overlay = meta("F.Configured", "configured", 5);
+            var g = ok(input(v, body, meta("F.P", "external", 10), overlay)).schema().semanticGraph();
+            assertEquals(MetaAttributeSet.empty(), named(g, "F.Plain").header().metaAttributes());
+            assertEquals(List.of(new MetaAttributeSet.Value("configured", overlay.source().origin())),
+                    named(g, "F.Configured").header().metaAttributes().values("label"));
             var values=named(g,"F.P").header().metaAttributes();assertEquals("external",values.values().get("label").text());
             assertEquals(List.of("external","source"),values.values("label").stream().map(MetaAttributeSet.Value::text).toList());
             assertInstanceOf(Origin.OverlayOrigin.class,values.values("label").getFirst().origin());
