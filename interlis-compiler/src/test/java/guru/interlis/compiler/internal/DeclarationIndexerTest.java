@@ -25,6 +25,38 @@ class DeclarationIndexerTest {
     private static final CancellationToken TOKEN = CancellationToken.none();
 
     @Test
+    void repeatedTopicNamesKeepTheirDeclarationRangesAcrossModelsAndReuse() {
+        for (String version : List.of("2.3", "2.4")) {
+            String text = """
+                    INTERLIS %s;
+                    MODEL East AT "https://example.org" VERSION "1" =
+                      TOPIC Roads = END Roads;
+                    END East.
+                    !! 🗺 Second road network
+                    MODEL West AT "https://example.org" VERSION "1" =
+                      TOPIC Roads = END Roads;
+                    END West.
+                    """.formatted(version).replace("\n", "\r\n");
+            var source = new SourceText(new SourceId("memory:/roads.ili"), new SourceRevision(7), text);
+            var previous = analyze(Map.of(source.id(), source));
+            var syntax = List.of(previous.syntaxSnapshots().get(source.id()));
+            var fresh = new DeclarationIndexer().index(syntax, Optional.empty(), TOKEN);
+            var reused = new DeclarationIndexer().index(syntax, Optional.of(previous), TOKEN);
+
+            for (String model : List.of("East", "West")) {
+                int start = text.indexOf(model);
+                int topic = text.indexOf("Roads", start);
+                for (var index : List.of(fresh, reused)) {
+                    assertEquals(source.range(start, start + model.length()),
+                            index.byQualifiedName(model).getFirst().nameRange().orElseThrow());
+                    assertEquals(source.range(topic, topic + "Roads".length()),
+                            index.byQualifiedName(model + ".Roads").getFirst().nameRange().orElseThrow());
+                }
+            }
+        }
+    }
+
+    @Test
     void ambiguousPreviousModelsReserveIdsEvenWithoutReusableAnchors() {
         var source = source("duplicate", """
                 MODEL M AT "https://example.org" VERSION "1" =

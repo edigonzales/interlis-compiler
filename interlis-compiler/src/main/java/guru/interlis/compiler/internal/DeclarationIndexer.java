@@ -26,6 +26,7 @@ import guru.interlis.syntax.RoleDeclarationSyntax;
 import guru.interlis.syntax.StructureDeclarationSyntax;
 import guru.interlis.syntax.SyntaxNode;
 import guru.interlis.syntax.SyntaxSnapshot;
+import guru.interlis.syntax.TokenKind;
 import guru.interlis.syntax.TopicSyntax;
 import guru.interlis.syntax.UnitDeclarationSyntax;
 import guru.interlis.syntax.ViewDeclarationSyntax;
@@ -103,13 +104,28 @@ final class DeclarationIndexer {
         }
     }
 
-    private Optional<guru.interlis.source.SourceRange> declarationNameRange(SyntaxNode node, String name) {
-        return currentTokens.stream()
-                .filter(token -> token.kind() == guru.interlis.syntax.TokenKind.IDENTIFIER)
-                .filter(token -> token.text().equals(name))
-                .map(guru.interlis.syntax.SyntaxToken::range)
-                .filter(range -> range.startOffset() >= node.range().startOffset()
-                        && range.endOffset() <= node.range().endOffset()).findFirst();
+    private Optional<SourceRange> declarationNameRange(SyntaxNode node, String name) {
+        var range = node.range();
+        int low = 0;
+        int high = currentTokens.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (currentTokens.get(mid).range().startOffset() < range.startOffset()) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        for (int i = low; i < currentTokens.size(); i++) {
+            var token = currentTokens.get(i);
+            if (token.range().startOffset() >= range.endOffset()) break;
+            if (token.kind() == TokenKind.IDENTIFIER
+                    && token.text().equals(name)
+                    && token.range().endOffset() <= range.endOffset()) {
+                return Optional.of(token.range());
+            }
+        }
+        return Optional.empty();
     }
 
     private void preparePrevious(AnalysisSnapshot analysis, CancellationToken cancellation) {
