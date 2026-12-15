@@ -96,15 +96,16 @@ def hostTarget = os.startsWith('Windows') && arch == 'amd64' ? 'win32-x64' :
         os.startsWith('Linux') && arch == 'amd64' ? 'linux-x64' :
         os.startsWith('Mac') && arch == 'aarch64' ? 'darwin-arm64' : null
 def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+def compilerModules = files(compiler.tasks.named('jar'), compiler.configurations.jlinkModules)
+def compilerModule = compiler.application.mainModule.get()
+def aotLogging = '-Xlog:aot=off -Xlog:aot=warning:stderr'
 
 [compiler: compilerInstall, validator: validatorInstall].each { product, install ->
     def appName = "interlis-${product}"
     def modules = ['java.net.http', 'java.xml', 'jdk.charsets', 'jdk.crypto.ec']
     def jlinkOptions = ['--no-header-files', '--no-man-pages']
     if (product == 'compiler') {
-        // The JDK's default CDS class list includes java.util.logging classes.
-        modules.add('java.logging')
-        jlinkOptions.add('--generate-cds-archive')
+        modules.addAll(['java.logging', compilerModule])
     }
     // MVStore uses SQL classes through its automatic module.
     if (product == 'validator') modules.add('java.sql')
@@ -117,6 +118,7 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
         }
         inputs.property 'modules', modules
         inputs.property 'jlinkOptions', jlinkOptions
+        if (product == 'compiler') inputs.files compilerModules
         outputs.dir runtime
         doFirst {
             if (hostTarget == null) throw new GradleException("Unsupported application platform: ${os} ${arch}")
@@ -125,6 +127,32 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
             def home = jdk.get().metadata.installationPath
             commandLine home.file(os.startsWith('Windows') ? 'bin/jlink.exe' : 'bin/jlink').asFile,
                     '--add-modules', modules.join(','), *jlinkOptions, '--output', runtime.get().asFile
+            if (product == 'compiler') args '--module-path', files(home.dir('jmods'), compilerModules).asPath
+        }
+    }
+    def cache
+    if (product == 'compiler') {
+        cache = tasks.register('compilerAotCache', Exec) {
+            group = 'distribution'
+            def output = layout.buildDirectory.file('aot/compiler.aot')
+            def models = ['testdata/models/legacy23.ili', 'testdata/models/base24.ili',
+                          'testdata/models/survey24.ili', 'testdata/conformance/metamodel/IlisMeta16.ili']
+            def options = [*compiler.tasks.named('startScripts').get().defaultJvmOpts,
+                           '--module', compilerModule + '/' + compiler.application.mainClass.get(),
+                           'check', '--offline', '--no-cache']
+            inputs.files image, models
+            inputs.property 'options', options
+            outputs.file output
+            doFirst {
+                def file = output.get().asFile
+                file.parentFile.mkdirs()
+                delete file
+                commandLine runtime.get().file(os.startsWith('Windows') ? 'bin/java.exe' : 'bin/java').asFile,
+                        "-XX:AOTCacheOutput=${file}", *options, *models
+            }
+            doLast {
+                if (!output.get().asFile.length()) throw new GradleException('Missing compiler AOT cache')
+            }
         }
     }
     tasks.register("${product}AppZip", Zip) {
@@ -134,18 +162,27 @@ def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(
         destinationDirectory = layout.buildDirectory.dir('distributions/apps')
         into(appName) {
             from(install) {
+                if (product == 'compiler') exclude 'lib/**'
                 filesMatching("bin/${appName}") {
                     filter { line -> line == 'if [ -n "$JAVA_HOME" ] ; then' ?
                         'JAVA_HOME=$APP_HOME/runtime\n' + line : line }
+                    if (product == 'compiler') filter { line ->
+                        if (line.trim().startsWith('MODULE_PATH=')) return null
+                        line.replace('--module-path "$MODULE_PATH"', aotLogging + ' "-XX:AOTCache=$JAVA_HOME/lib/compiler.aot"')
+                    }
                     permissions { unix('rwxr-xr-x') }
                 }
                 filesMatching("bin/${appName}.bat") {
                     filter { line -> line.startsWith('if defined JAVA_HOME ') ?
                         'set "JAVA_HOME=%~dp0..\\runtime"\r\n' + line : line }
+                    if (product == 'compiler') filter { line ->
+                        line.replace('--module-path "lib"', aotLogging + ' "-XX:AOTCache=runtime\\lib\\compiler.aot"')
+                    }
                 }
             }
             into('runtime') {
                 from image
+                if (cache) into('lib') { from cache }
                 filesMatching(['bin/*', 'lib/jspawnhelper']) { permissions { unix('rwxr-xr-x') } }
             }
         }

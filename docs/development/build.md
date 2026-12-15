@@ -71,9 +71,16 @@ bleiben separat.
 | `:interlis-compiler-gui:guiRuntime` | Verlinkte Laufzeit unter `interlis-compiler-gui/build/gui/runtime/` |
 | `:interlis-compiler-gui:guiApp` | macOS-ARM64-App unter `interlis-compiler-gui/build/gui/macos-arm64/` |
 
-Die Java-Laufzeit in `compilerAppZip` enthält von `jlink` erzeugte Archive
-für Class Data Sharing (CDS). Sie beschleunigen das Laden häufig verwendeter
-JDK-Klassen beim Start der Compiler-CLI.
+`compilerRuntime` verlinkt die CLI und ihre Abhängigkeiten mit `jlink` direkt
+in die Java-25-Laufzeit. Nur dafür erhält ANTLR einen Moduldeskriptor.
+Damit hängt der Start aus dem entpackten ZIP weder von externen Modulpfaden
+noch von den Änderungszeiten entpackter Anwendungs-JARs ab.
+
+`compilerAotCache` führt mit dieser Laufzeit `check --offline --no-cache`
+für Legacy, Base, Survey und IlisMeta16 aus. HotSpot erzeugt dabei den
+AOT-Cache für genau diese Laufzeit und Plattform. `compilerAppZip` liefert
+ihn unter `runtime/lib/compiler.aot` aus. Die plattformunabhängige Bindist
+und das SDK enthalten weiterhin die einzelnen JARs und benötigen Java 25.
 
 Die binären JARs von `interlis-compiler` und `interlis-model` speichern ihre
 Einträge unkomprimiert. Dadurch entfällt die Dekompression dieser Klassendateien

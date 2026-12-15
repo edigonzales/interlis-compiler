@@ -10,7 +10,9 @@ bevor du es weitergibst oder als Grundlage für andere Werkzeuge verwendest.
 Mit `./gradlew compilerAppZip` entsteht unter `build/distributions/apps/`
 das Compiler-ZIP für die Plattform des Buildrechners. Entpacke es und starte
 `interlis-compiler/bin/interlis-compiler` bzw. unter Windows die `.bat`-Datei.
-Dieses Paket enthält Java 25.
+Dieses Paket enthält Java 25 mit eingebettetem Compiler. Eine Installation
+oder ein separates JDK ist nicht nötig. Die einzelnen JARs sind in der
+plattformunabhängigen Bindist und im SDK verfügbar.
 
 Führe die Beispiele in einer Shell im Wurzelverzeichnis dieses Git-Repositories
 aus. Baue den Compiler mit einem Java-25-JDK und speichere den Pfad zum

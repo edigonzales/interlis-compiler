@@ -70,6 +70,14 @@ die erste Stufe (C1). Das spart bei kurzen Prüfungen oft Zeit und Speicher.
 Die Einstellung gilt auch für die CLI im SDK und im Plattform-ZIP.
 Wer die Java-API direkt aufruft, behält die Einstellungen der eigenen JVM.
 
+Das Plattform-ZIP enthält einen beim Build erzeugten AOT-Cache für
+schnellere Starts. Fehlt `runtime/lib/compiler.aot` oder kann HotSpot
+die Datei nicht verwenden, läuft die CLI ohne diesen Cache weiter.
+Hinweise dazu erscheinen auf `stderr`. Die CLI legt beim Start keinen
+Ersatz an. Mit `INTERLIS_COMPILER_OPTS=-XX:AOTMode=off` lässt sich der
+AOT-Cache abschalten. Der Modellcache für HTTP-Zugriffe bleibt davon
+unabhängig.
+
 Bei vielen gemeinsam kompilierten Modellen kann C1 die Laufzeit verlängern.
 Mit `INTERLIS_COMPILER_OPTS` lassen sich alle vier HotSpot-Stufen freigeben.
 In einer POSIX-Shell gilt die folgende Einstellung nur für diesen Aufruf.

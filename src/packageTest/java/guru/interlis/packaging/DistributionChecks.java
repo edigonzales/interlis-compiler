@@ -42,16 +42,38 @@ final class DistributionChecks {
             verifyBundledRuntime(app, "licenses/NOTICE");
             String launcher = launcher(app, "interlis-compiler").toString();
             Map<String, String> environment = withoutJava(folder);
-            var cdsEnvironment = new HashMap<>(environment);
-            cdsEnvironment.put("INTERLIS_COMPILER_OPTS", "-Xshare:on");
+            Path cache = app.resolve("runtime/lib/compiler.aot");
+            require(Files.size(cache) > 0 && !Files.exists(app.resolve("lib")), "Expected linked compiler and AOT cache");
+            var required = new HashMap<>(environment);
+            required.put("INTERLIS_COMPILER_OPTS", "-XX:AOTMode=on");
             Files.copy(ROOT.resolve("testdata/models/base24.ili"), folder.resolve("-Gültig & [x]!.ili"));
-            runBundled(folder, List.of(launcher, "check", "--offline", "--", "-Gültig & [x]!.ili"),
-                    cdsEnvironment).requireExit(0);
+            var valid = List.of(launcher, "check", "--offline", "--json", "--", "-Gültig & [x]!.ili");
+            Result success = runBundled(folder, valid, required);
+            success.requireExit(0);
+            require("ok".equals(JSON.fromJson(success.stdout(), Map.class).get("status")), "Expected successful check");
+            var tiered = new HashMap<>(required);
+            tiered.put("JAVA_OPTS", "-XX:TieredStopAtLevel=4");
+            runBundled(folder, List.of(launcher, "check", "--offline",
+                    ROOT.resolve("testdata/models/legacy23.ili").toString()), tiered).requireExit(0);
+
             Files.copy(ROOT.resolve("testdata/models/broken24.ili"), folder.resolve("Ungültig.ili"));
-            Result broken = runBundled(folder, List.of(launcher, "check", "--json", "Ungültig.ili"), environment);
+            var invalid = List.of(launcher, "check", "--json", "Ungültig.ili");
+            Result broken = runBundled(folder, invalid, environment);
             broken.requireExit(1);
-            require(broken.stdout().contains("SOURCE_ERRORS"), "Expected compiler source errors");
+            require(JSON.fromJson(broken.stdout(), Map.class).get("status").toString().contains("SOURCE_ERRORS"),
+                    "Expected compiler source errors");
             checkHttps(folder, Path.of(launcher), environment);
+
+            Files.delete(cache);
+            require(runBundled(folder, valid, required).exit() != 0, "Mandatory AOT must reject a missing cache");
+            Result missing = runBundled(folder, valid, environment);
+            missing.requireExit(0);
+            require(missing.stdout().equals(success.stdout()) && !Files.exists(cache), "Missing cache changed the result");
+
+            Files.writeString(cache, "invalid cache");
+            Result fallback = runBundled(folder, invalid, environment);
+            fallback.requireExit(1);
+            require(fallback.stdout().equals(broken.stdout()), "Invalid cache changed the diagnostics");
         } finally {
             deleteTree(folder);
         }
