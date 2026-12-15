@@ -170,6 +170,7 @@ final class StoreProjection implements AutoCloseable {
         }
     }
 
+    /** DuckDB JDBC requires a SQL statement after disabling auto-commit to start the transaction for appender writes. */
     StoreProjection(Connection connection, TransferPlan plan, StoreCodec codec, CancellationToken cancellation)
             throws SQLException {
         this.plan = plan;
@@ -182,18 +183,12 @@ final class StoreProjection implements AutoCloseable {
                 }
             }
         }
-        try (var statement = connection.createStatement()) {
-            statement.execute("""
-                    CREATE TEMP TABLE geometry_stage (
-                        source_position BIGINT, value_path VARCHAR, crs VARCHAR, wkb BLOB, projection_error VARCHAR
-                    )
-                    """);
-        }
         var duckdb = connection.unwrap(DuckDBConnection.class);
         references = duckdb.createAppender("reference");
         states = duckdb.createAppender("value_state");
         elements = duckdb.createAppender("collection_element");
-        geometries = duckdb.createAppender("temp", "main", "geometry_stage");
+        // DuckDB JDBC accepts WKB bytes directly for native GEOMETRY columns.
+        geometries = duckdb.createAppender("geometry");
         scalars = duckdb.createAppender("scalar");
         associations = duckdb.createAppender("association");
         roles = duckdb.createAppender("association_role");
@@ -465,11 +460,6 @@ final class StoreProjection implements AutoCloseable {
         resolveReferences(connection);
         cancellation.throwIfCancellationRequested();
         try (var statement = connection.createStatement()) {
-            statement.execute("""
-                    INSERT INTO geometry
-                    SELECT source_position, value_path, crs, ST_GeomFromWKB(wkb), projection_error FROM geometry_stage
-                    """);
-            statement.execute("DROP TABLE geometry_stage");
             statement.execute("""
                     UPDATE association_role AS ar SET target_position = r.target_position
                     FROM association a, reference r

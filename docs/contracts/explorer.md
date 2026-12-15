@@ -69,6 +69,12 @@ Gültigkeit oder Authentizität einer fremden Datei.
 | geometry | Vorkommen, CRS, native Geometrie oder Projektionsdiagnose |
 | association, association_role | Linkvorkommen, Rollenenden, Schlüssel, Ordnungspositionen und Zielpositionen |
 
+Beim Import und beim Neuaufbau der Projektionen schreibt der DuckDB-Appender
+die von `GeometryProjection` erzeugten WKB-Bytes direkt in die native Spalte
+`geometry.geom`. Bei einem Projektionsfehler enthält diese Spalte NULL und
+`projection_error` die Diagnose. Die Geometrien gehören zur selben Transaktion
+wie die übrigen Projektionen.
+
 Neue Stores verwenden ZSTD für `object.fields`. Beim Anlegen der Projektionen
 setzt der Explorer `geometry_minimum_shredding_size = 0`. Damit kann DuckDB
 auch in kleinen Zeilengruppen mit gleichartigen Geometrien die Koordinaten

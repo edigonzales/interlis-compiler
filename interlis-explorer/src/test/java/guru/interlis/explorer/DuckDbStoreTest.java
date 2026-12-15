@@ -14,6 +14,7 @@ import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
 import guru.interlis.transfer.TransferEvent;
+import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferGeometry.Arc;
 import guru.interlis.transfer.TransferGeometry.Coordinate;
 import guru.interlis.transfer.TransferGeometry.CurvePart;
@@ -420,6 +421,84 @@ class DuckDbStoreTest {
             assertNull(cursor.getObject(1));
             assertInstanceOf(Polyline.class, cursor.sourceValue(1).orElseThrow());
             assertTrue(cursor.geometry(1).orElseThrow().projectionError().orElseThrow().contains("explicit radius"));
+            assertFalse(cursor.next());
+        }
+    }
+
+    @Test
+    void flushesNativeGeometriesAndDiagnosticsWithinTheImportTransaction() throws Exception {
+        var plan = compile();
+        try (var connection = DriverManager.getConnection("jdbc:duckdb:");
+             var statement = connection.createStatement();
+             var input = Files.newInputStream(fixture("geometry.xtf"))) {
+            StoreProjection.createSchema(connection, false);
+            connection.setAutoCommit(false);
+            // Start the transaction with a query, as the import does when checking the transfer header.
+            try (var rows = statement.executeQuery("SELECT * FROM geometry")) {
+                assertFalse(rows.next());
+            }
+            try (var projection = new StoreProjection(connection, plan, new StoreCodec(plan), RUN)) {
+                long position = 0;
+                for (var event : read(plan, input)) {
+                    if (event instanceof TransferEvent.StartBasket basket) projection.startBasket(basket);
+                    if (event instanceof TransferEvent.ObjectEvent item) projection.project(++position, item.object().data());
+                }
+                projection.flush();
+                // The native rows must already be visible before finish builds the indexes.
+                try (var rows = statement.executeQuery("""
+                        SELECT count(geom), count(projection_error), min(projection_error)
+                        FROM geometry
+                        """)) {
+                    assertTrue(rows.next());
+                    assertEquals(4, rows.getInt(1));
+                    assertEquals(1, rows.getInt(2));
+                    assertTrue(rows.getString(3).contains("explicit radius"));
+                }
+            }
+            connection.rollback();
+            try (var rows = statement.executeQuery("SELECT * FROM geometry")) {
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    void preservesMixed2dAnd3dWkbAfterReopening() throws Exception {
+        var file = temp.resolve("mixed-dimensions.duckdb");
+        var plan = compile(model()
+                .replace("DOMAIN", """
+                        DOMAIN
+                          !!@CRS=EPSG:4979
+                          P3 = COORD 0.00..100.00, 0.00..100.00, 0.00..100.00;""")
+                .replace("points :", """
+                        point : P;
+                        point3 : P3;
+                        line3 : POLYLINE WITH (STRAIGHTS) VERTEX P3;
+                        points :"""));
+        var xml = Files.readString(fixture("geometry.xtf")).replace("<points>", """
+                <point><g:coord><g:c1>1</g:c1><g:c2>2</g:c2></g:coord></point>
+                <point3><g:coord><g:c1>1</g:c1><g:c2>2</g:c2><g:c3>3.25</g:c3></g:coord></point3>
+                <line3><g:polyline>
+                  <g:coord><g:c1>1</g:c1><g:c2>2</g:c2><g:c3>3.25</g:c3></g:coord>
+                  <g:coord><g:c1>4</g:c1><g:c2>5</g:c2><g:c3>6.75</g:c3></g:coord>
+                </g:polyline></line3>
+                <points>""");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var cursor = store.query("SELECT point, point3, line3, points, traces, shape, shapes FROM Item",
+                     QueryOptions.defaults(), RUN)) {
+            assertTrue(cursor.next());
+            assertEquals("EPSG:4979", cursor.geometry(1).orElseThrow().crs().orElseThrow());
+            assertEquals("POINT Z (1 2 3.25)", cursor.getString(1));
+            assertEquals("LINESTRING Z (1 2 3.25, 4 5 6.75)", cursor.getString(2));
+            for (int i = 0; i < cursor.columns().size(); i++) {
+                var original = assertInstanceOf(TransferGeometry.class, cursor.sourceValue(i).orElseThrow());
+                assertArrayEquals(GeometryProjection.encode(original, 0.005),
+                        assertInstanceOf(byte[].class, cursor.getObject(i)), cursor.columns().get(i).label());
+            }
             assertFalse(cursor.next());
         }
     }
