@@ -69,8 +69,17 @@ Gültigkeit oder Authentizität einer fremden Datei.
 | geometry | Vorkommen, CRS, native Geometrie oder Projektionsdiagnose |
 | association, association_role | Linkvorkommen, Rollenenden, Schlüssel, Ordnungspositionen und Zielpositionen |
 
-Neue Stores verwenden ZSTD für `object.fields`. Die Positionsnummer
-eines Objekts gilt innerhalb der Datei, auch ohne
+Neue Stores verwenden ZSTD für `object.fields`. Beim Anlegen der Projektionen
+setzt der Explorer `geometry_minimum_shredding_size = 0`. Damit kann DuckDB
+auch in kleinen Zeilengruppen mit gleichartigen Geometrien die Koordinaten
+getrennt speichern und komprimieren. Für `geometry.geom` gibt der Explorer
+`USING COMPRESSION DICT_FSST` vor. So vermeidet DuckDB bei gemischten
+Zeilengruppen die aufwendige ZSTD-Dekompression beim Zugriff über den R-Tree.
+Zu grosse Geometrien speichert DuckDB in solchen Gruppen unkomprimiert.
+Für getrennt gespeicherte Koordinaten und Listen wählt DuckDB die Kompression
+weiterhin automatisch.
+
+Die Positionsnummer eines Objekts gilt innerhalb der Datei, auch ohne
 TID/OID. Der Wertpfad besteht aus qualifizierten Slots und nullbasierten
 Indizes. Die IQL-LIST-Position ist einsbasiert. Die vollständigen Objektwerte
 bleiben massgeblich für Rückexport und Inspektion. Beim schreibenden Öffnen

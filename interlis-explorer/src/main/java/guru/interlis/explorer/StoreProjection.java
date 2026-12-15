@@ -76,6 +76,8 @@ final class StoreProjection implements AutoCloseable {
     /** Replace derived rows and indexes together, inside the same transaction as the backfill. */
     static void createSchema(Connection connection, boolean rebuild) throws SQLException {
         try (var statement = connection.createStatement()) {
+            // Let DuckDB shred even small homogeneous geometry groups for indexed reads.
+            statement.execute("SET geometry_minimum_shredding_size = 0");
             if (rebuild) {
                 statement.execute("DELETE FROM projection_version");
                 for (String table : List.of("association_role", "association", "scalar", "geometry", "reference",
@@ -126,10 +128,12 @@ final class StoreProjection implements AutoCloseable {
                         element_index INTEGER NOT NULL, type_name VARCHAR
                     )
                     """);
+            // Avoid costly ZSTD reads through the R-tree for mixed groups. DuckDB can still
+            // choose compression for the numeric coordinates and lists of shredded groups.
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS geometry (
                         source_position BIGINT NOT NULL, value_path VARCHAR NOT NULL,
-                        crs VARCHAR, geom GEOMETRY, projection_error VARCHAR,
+                        crs VARCHAR, geom GEOMETRY USING COMPRESSION DICT_FSST, projection_error VARCHAR,
                         CHECK ((geom IS NOT NULL) = (projection_error IS NULL))
                     )
                     """);

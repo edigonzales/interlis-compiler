@@ -47,6 +47,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -420,6 +421,76 @@ class DuckDbStoreTest {
             assertInstanceOf(Polyline.class, cursor.sourceValue(1).orElseThrow());
             assertTrue(cursor.geometry(1).orElseThrow().projectionError().orElseThrow().contains("explicit radius"));
             assertFalse(cursor.next());
+        }
+    }
+
+    @Test
+    void enablesShreddingForSmallGeometryGroupsOnImportConnections() throws Exception {
+        var file = temp.resolve("geometry-storage.duckdb");
+        try (var store = DuckDbStore.open(file, compile());
+             var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT current_setting('geometry_minimum_shredding_size')")) {
+            assertFalse(store.hasTransfer());
+            assertTrue(rows.next());
+            assertEquals(0L, rows.getLong(1));
+            assertFalse(rows.wasNull());
+        }
+    }
+
+    @Test
+    void avoidsZstdForMixedGeometriesAndKeepsShreddedLinesCompressed() throws Exception {
+        var plan = compile();
+        assertEquals(Set.of("ALP", "BitPacking"), geometryCompression(plan, 32, false));
+        assertEquals(Set.of("DICT_FSST"), geometryCompression(plan, 32, true));
+        // Long lines exceed the dictionary's entry size. DuckDB would choose ZSTD for this mixed group.
+        assertEquals(Set.of("Uncompressed"), geometryCompression(plan, 1024, true));
+    }
+
+    private Set<String> geometryCompression(TransferPlan plan, int vertices, boolean mixed) throws Exception {
+        var file = temp.resolve((mixed ? "mixed-" : "lines-") + vertices + ".duckdb");
+        var items = new StringBuilder();
+        for (int line = 0; line < 8; line++) {
+            items.append("<Item i:tid=\"line").append(line).append("\"><required>geo</required>");
+            if (mixed && line == 0) {
+                items.append("""
+                        <points><g:multicoord><g:coord><g:c1>1</g:c1><g:c2>2</g:c2></g:coord></g:multicoord></points>
+                        """);
+            }
+            items.append("<trace><g:polyline>");
+            for (int x = 0; x < vertices; x++) {
+                items.append("<g:coord><g:c1>").append(BigDecimal.valueOf(x, 2))
+                        .append("</g:c1><g:c2>").append(BigDecimal.valueOf(x + line, 2)).append("</g:c2></g:coord>");
+            }
+            items.append("</g:polyline></trace></Item>");
+        }
+        var xml = Files.readString(fixture("simple.xtf"))
+                .replace("<Data ", "<Data xmlns:g=\"http://www.interlis.ch/geometry/1.0\" ")
+                .replace("</Data>", items + "</Data>");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var connection = store.duplicateForQuery();
+             var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery("SELECT count(geom) FROM geometry")) {
+                assertTrue(rows.next());
+                assertEquals(mixed ? 9 : 8, rows.getInt(1));
+            }
+            assertEquals(Set.of("ZSTD"), compression(statement, "object", "fields"));
+            return compression(statement, "geometry", "geom");
+        }
+    }
+
+    private static Set<String> compression(Statement statement, String table, String column) throws SQLException {
+        try (var rows = statement.executeQuery("""
+                SELECT compression FROM pragma_storage_info('%s')
+                WHERE column_name = '%s' AND segment_type <> 'VALIDITY'
+                """.formatted(table, column))) {
+            var methods = new HashSet<String>();
+            while (rows.next()) methods.add(rows.getString(1));
+            return methods;
         }
     }
 
