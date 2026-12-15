@@ -17,6 +17,10 @@ def requireMainSnapshot = { String snapshotVersion ->
 }
 
 configure([project(':interlis-model'), project(':interlis-compiler')]) { library ->
+    library.tasks.named('jar', Jar) {
+        entryCompression = ZipEntryCompression.STORED
+    }
+
     library.apply plugin: 'maven-publish'
     library.publishing {
         publications {

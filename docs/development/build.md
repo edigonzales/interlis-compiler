@@ -75,6 +75,11 @@ Die Java-Laufzeit in `compilerAppZip` enthält von `jlink` erzeugte Archive
 für Class Data Sharing (CDS). Sie beschleunigen das Laden häufig verwendeter
 JDK-Klassen beim Start der Compiler-CLI.
 
+Die binären JARs von `interlis-compiler` und `interlis-model` speichern ihre
+Einträge unkomprimiert. Dadurch entfällt die Dekompression dieser Klassendateien
+beim JVM-Start. Die Distributions-ZIPs bleiben komprimiert. Die einzeln
+veröffentlichten Maven-JARs benötigen entsprechend mehr Speicherplatz.
+
 Die [Testanleitung](testing.md) beschreibt die separaten Konformitäts- und
 Desktopprüfungen. [Packaging](../../packaging/README.md) ordnet die Paketquellen ihren Distributionszielen zu.
 
