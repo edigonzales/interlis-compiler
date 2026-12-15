@@ -3,11 +3,8 @@ package guru.interlis.explorer;
 import com.google.gson.JsonParser;
 import guru.interlis.execution.OperationCancelledException;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -314,48 +311,6 @@ public final class ExplorerQueries {
                 return new Result(columns, data, data.size() == ROW_LIMIT && rows.next(), nulls);
             }
         });
-    }
-
-    static Optional<Occurrence> readOccurrence(ResultSet rows, int column) throws SQLException {
-        long source = rows.getLong(column);
-        return rows.wasNull() ? Optional.empty() : Optional.of(new Occurrence(source, rows.getString(column + 1)));
-    }
-
-    static GeometryCell readGeometry(ResultSet rows, int column, int companion) throws SQLException {
-        long source = rows.getLong(companion);
-        if (rows.wasNull()) {
-            return null;
-        }
-        String path = rows.getString(companion + 1);
-        var crs = Optional.ofNullable(rows.getString(companion + 2));
-        var error = Optional.ofNullable(rows.getString(companion + 3));
-        var type = error.isPresent() ? Optional.<String>empty() : Optional.of(geometryType(rows, column));
-        return new GeometryCell(source, path, crs, type, error);
-    }
-
-    private static String geometryType(ResultSet rows, int column) throws SQLException {
-        // The pinned DuckDB JDBC driver exposes GEOMETRY as a WKB blob. A preview
-        // only needs its byte order and type, even without the Spatial extension.
-        var wkb = rows.getBlob(column);
-        if (wkb == null) {
-            return "GEOMETRY";
-        }
-        byte[] header = wkb.getBytes(1, 5);
-        if (header.length != 5 || (header[0] != 0 && header[0] != 1)) {
-            return "GEOMETRY";
-        }
-        int type = ByteBuffer.wrap(header, 1, 4)
-                .order(header[0] == 1 ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN).getInt();
-        return switch (type % 1000) {
-            case 1 -> "POINT";
-            case 2 -> "LINESTRING";
-            case 3 -> "POLYGON";
-            case 4 -> "MULTIPOINT";
-            case 5 -> "MULTILINESTRING";
-            case 6 -> "MULTIPOLYGON";
-            case 7 -> "GEOMETRYCOLLECTION";
-            default -> "GEOMETRY";
-        };
     }
 
     private static String abbreviated(String value) {

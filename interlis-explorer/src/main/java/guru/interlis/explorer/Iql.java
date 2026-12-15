@@ -9,8 +9,6 @@ import java.util.Objects;
 /** Read-only, model-bound queries for one Native Store transfer plan. */
 public final class Iql {
     private static final int MAX_QUERY_LENGTH = 32_768;
-    static final int GEOMETRY_METADATA_COLUMNS = 4;
-    static final int OCCURRENCE_METADATA_COLUMNS = 2;
 
     private Iql() {}
 

@@ -14,6 +14,7 @@ import guru.interlis.transfer.TransferSlot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,14 +26,53 @@ import static guru.interlis.explorer.IqlModel.shortName;
 
 /** Physical DuckDB rendering of an already bound query. All join caches belong to one lexical scope. */
 final class IqlSql {
-    record Program(Iql.Compiled compiled, String cursorSql, List<IqlBinder.Projection> columns) {}
+    record Program(Iql.Compiled compiled, String cursorSql, List<CursorColumn> columns, Source occurrence) {
+        Program { columns = List.copyOf(columns); }
+    }
+
+    // JDBC indices start at one. Zero means that the value is known at compile time.
+    record Source(int positionColumn, int pathColumn, String constantPath) {}
+    record Geometry(int crsColumn, int errorColumn) {}
+    record CursorColumn(IqlBinder.Projection projection, int stateColumn, Source source, Geometry geometry) {}
+
+    /** Keep the literal alongside its SQL representation until a slot or collection index varies by row. */
+    private record SqlText(String sql, String constant) {
+        static SqlText literal(String text) { return new SqlText(quote(text), text); }
+        static SqlText dynamic(String sql) { return new SqlText(sql, null); }
+
+        SqlText child(SqlText slot) {
+            return new SqlText(sql + " || '/' || " + slot.sql,
+                    constant == null || slot.constant == null ? null : constant + "/" + slot.constant);
+        }
+    }
+
+    /** Append each row-dependent metadata expression once, after all visible columns. */
+    private static final class CursorMetadata {
+        private final int visible;
+        private final Map<String, Integer> indices = new LinkedHashMap<>();
+
+        CursorMetadata(int visible) { this.visible = visible; }
+
+        int column(String sql) {
+            return indices.computeIfAbsent(sql, ignored -> visible + indices.size() + 1);
+        }
+
+        Source source(String position, SqlText path) {
+            return new Source(column(position), path.constant() == null ? column(path.sql()) : 0, path.constant());
+        }
+
+        String sql() {
+            return indices.isEmpty() ? "" : ", " + String.join(", ", indices.keySet());
+        }
+    }
+
     private sealed interface Binding permits Row, Value, Position, Computed {}
 
     private record Row(ObjectDescriptor type, String fields, String typeName, String position,
-                       String valuePath, String associationId, String identity, String objectTable,
+                       SqlText valuePath, String associationId, String identity, String objectTable,
                        boolean inspectable) implements Binding {}
 
-    private record Value(TypeDescriptor type, String raw, String position, String path, IqlSyntax.Token token,
+    private record Value(TypeDescriptor type, String raw, String position, SqlText path, IqlSyntax.Token token,
                          IqlModel.Role role, Row owner) implements Binding {}
 
     private record Position(String sql, String state) implements Binding {
@@ -44,7 +84,7 @@ final class IqlSql {
     private record ExpandedScope(Scope scope, String order, Occurrence occurrence) {}
 
     private record Scalar(Kind kind, String sql) {}
-    private record Occurrence(String position, String path) {}
+    private record Occurrence(String position, SqlText path) {}
 
     private record Guard(Scope scope, String sql, List<Object> parameters) {}
     private static final String LV95 = "EPSG:2056";
@@ -134,17 +174,19 @@ final class IqlSql {
         }
         boolean grouped = !query.group().isEmpty();
         boolean aggregate = bound.aggregate();
+        boolean navigable = bound.navigable() && occurrence != null;
+        var cursor = new CursorMetadata(bound.columns().size());
+        var rowSource = navigable ? cursor.source(occurrence.position(), occurrence.path()) : null;
+        var cursorColumns = new ArrayList<CursorColumn>();
         var states = new ArrayList<String>();
-        var sources = new ArrayList<String>();
         var columns = new ArrayList<String>();
         var projected = new ArrayList<String>();
         var geometryColumns = new ArrayList<Integer>();
-        var geometryMetadata = new ArrayList<String>();
+        var previewMetadata = new ArrayList<String>();
         for (var column : bound.columns()) {
             var selection = column.selection();
             if (selection.count()) {
-                states.add("NULL");
-                sources.add("NULL, NULL");
+                cursorColumns.add(new CursorColumn(column, 0, null, null));
                 columns.add("count(*) AS " + identifier(selection.alias() == null ? "count" : selection.alias().text()));
                 projected.add("count(*)");
                 continue;
@@ -153,28 +195,33 @@ final class IqlSql {
             var token = anchor(expression);
             Binding binding = resolve(scope, expression);
             String label = selection.alias() == null ? token.text() : selection.alias().text();
-            boolean nativeGeometry = column.geometry();
+            Geometry geometry = null;
             String projection;
             if (selection.aggregate() != null) {
                 projection = aggregate(scope, binding, selection.aggregate(), token);
                 if (selection.alias() == null) label = selection.aggregate().name().toLowerCase(Locale.ROOT);
             } else if (grouped) {
                 projection = scalar(scope, binding, token).sql();
-            } else if (nativeGeometry) {
+            } else if (column.geometry()) {
+                String geo = geometryTable(scope, value(binding, token));
                 geometryColumns.add(columns.size());
-                projection = geometryProjection(scope, binding, token, geometryMetadata);
+                previewMetadata.add(geo + ".source_position");
+                previewMetadata.add(geo + ".value_path");
+                previewMetadata.add(geo + ".crs");
+                previewMetadata.add(geo + ".projection_error");
+                geometry = new Geometry(cursor.column(geo + ".crs"), cursor.column(geo + ".projection_error"));
+                projection = geo + ".geom";
             } else {
                 projection = project(scope, binding);
             }
-            states.add(selection.aggregate() != null ? "NULL" : state(scope, binding));
-            if (!aggregate && !query.distinct() && binding instanceof Value field && field.role() == null) {
-                sources.add(field.position() + ", " + field.path());
-            } else if (binding instanceof Value field && field.role() != null && !field.role().multiple()) {
-                String end = endpoint(scope, field);
-                sources.add(end + ".source_position, " + end + ".reference_path");
-            } else {
-                sources.add("NULL, NULL");
+            String state = selection.aggregate() != null ? "NULL" : state(scope, binding);
+            int stateColumn = 0;
+            if (!state.equals("NULL")) {
+                states.add(state);
+                stateColumn = cursor.column(state);
             }
+            var origin = aggregate || query.distinct() ? null : cursorSource(cursor, scope, binding);
+            cursorColumns.add(new CursorColumn(column, stateColumn, origin, geometry));
             columns.add(projection + " AS " + identifier(label));
             projected.add(projection);
         }
@@ -219,7 +266,7 @@ final class IqlSql {
         String distinct = "";
         if (query.distinct() && aggregate) {
             var keys = new ArrayList<>(projected);
-            states.stream().filter(state -> !state.equals("NULL")).forEach(keys::add);
+            keys.addAll(states);
             distinct = "DISTINCT ON (" + String.join(", ", keys) + ") ";
         }
         String select = "SELECT " + distinct + String.join(", ", columns);
@@ -228,16 +275,22 @@ final class IqlSql {
                 + " WHERE " + restriction + where + group
                 + (ordering.isEmpty() ? "" : " ORDER BY " + String.join(", ", ordering))
                 + " LIMIT " + limit;
-        boolean navigable = bound.navigable() && occurrence != null;
         if (navigable) {
-            geometryMetadata.add(occurrence.position());
-            geometryMetadata.add(occurrence.path());
+            previewMetadata.add(occurrence.position());
+            previewMetadata.add(occurrence.path().sql());
         }
-        String metadata = geometryMetadata.isEmpty() ? "" : ", " + String.join(", ", geometryMetadata);
+        String metadata = previewMetadata.isEmpty() ? "" : ", " + String.join(", ", previewMetadata);
         var compiled = new Iql.Compiled(select + queryBody, parameters, checks.stream().map(this::spatialCheck).toList(),
                 select + metadata + queryBody, geometryColumns, navigable);
-        return new Program(compiled, select + metadata + ", " + String.join(", ", states)
-                + ", " + String.join(", ", sources) + queryBody, bound.columns());
+        return new Program(compiled, select + cursor.sql() + queryBody, cursorColumns, rowSource);
+    }
+
+    private Source cursorSource(CursorMetadata cursor, Scope scope, Binding binding) {
+        if (!(binding instanceof Value field)) return null;
+        if (field.role() == null) return cursor.source(field.position(), field.path());
+        if (field.role().multiple()) return null;
+        String end = endpoint(scope, field);
+        return cursor.source(end + ".source_position", SqlText.dynamic(end + ".reference_path"));
     }
 
     private Binding resolve(Scope scope, IqlSyntax.Expression expression) {
@@ -282,7 +335,7 @@ final class IqlSql {
         }
         String id = object + (function.name().is("TID") ? ".tid" : ".oid");
         if (row.type().kind() == SymbolKind.ASSOCIATION) {
-            id = "(CASE WHEN " + row.valuePath() + " = '' AND " + object + ".type_name = " + row.typeName()
+            id = "(CASE WHEN " + row.valuePath().sql() + " = '' AND " + object + ".type_name = " + row.typeName()
                     + " THEN " + id + " END)";
         }
         return new Computed(Kind.TEXT, id);
@@ -305,15 +358,15 @@ final class IqlSql {
         }
         var attribute = (IqlModel.Attribute) field;
         var slot = attribute.slot();
-        String qualified = effectiveSlot(row.type(), row.typeName(), slot,
+        var qualified = effectiveSlot(row.type(), row.typeName(), slot,
                 actual -> model.attribute(actual, member.text()).orElse(null));
-        return new Value(attribute.type(), extract(row.fields(), "'$.\"' || " + qualified + " || '\"'"),
-                row.position(), row.valuePath() + " || '/' || " + qualified, member, null, row);
+        return new Value(attribute.type(), extract(row.fields(), "'$.\"' || " + qualified.sql() + " || '\"'"),
+                row.position(), row.valuePath().child(qualified), member, null, row);
     }
 
-    private String effectiveSlot(ObjectDescriptor owner, String typeName, TransferSlot declared,
-                                 Function<ObjectDescriptor, TransferSlot> lookup) {
-        String base = quote(declared.name().declared().toString());
+    private SqlText effectiveSlot(ObjectDescriptor owner, String typeName, TransferSlot declared,
+                                  Function<ObjectDescriptor, TransferSlot> lookup) {
+        var base = SqlText.literal(declared.name().declared().toString());
         var alternatives = new ArrayList<String>();
         for (var actual : model.descendants(owner)) {
             var effective = lookup.apply(actual);
@@ -321,7 +374,8 @@ final class IqlSql {
                 alternatives.add(" WHEN " + quote(name(actual)) + " THEN " + quote(effective.name().declared().toString()));
             }
         }
-        return alternatives.isEmpty() ? base : "(CASE " + typeName + String.join("", alternatives) + " ELSE " + base + " END)";
+        return alternatives.isEmpty() ? base
+                : SqlText.dynamic("(CASE " + typeName + String.join("", alternatives) + " ELSE " + base.sql() + " END)");
     }
 
     private Row traverse(Scope scope, Value value) {
@@ -391,7 +445,7 @@ final class IqlSql {
         String association = alias();
         scope.pathJoin(" LEFT JOIN association " + association + " ON " + association + ".source_position = " + object.position()
                 + " AND " + association + ".value_path = '' AND " + association + ".type_name = " + object.typeName());
-        return new Row(type, object.fields(), object.typeName(), object.position(), "''", association + ".id",
+        return new Row(type, object.fields(), object.typeName(), object.position(), SqlText.literal(""), association + ".id",
                 object.identity(), joined, false);
     }
 
@@ -420,7 +474,7 @@ final class IqlSql {
 
     private String roleSlot(ObjectDescriptor type, String actual, RoleSlot slot) {
         return effectiveSlot(type, actual, slot, association -> model.roleSlots(association).stream()
-                .filter(member -> shortName(member).equals(shortName(slot))).findFirst().orElse(null));
+                .filter(member -> shortName(member).equals(shortName(slot))).findFirst().orElse(null)).sql();
     }
 
     private String project(Scope scope, Binding binding) {
@@ -463,16 +517,6 @@ final class IqlSql {
     private String projection(Scope scope, Value value) {
         if (kind(value.type()) == null) return kindSummary(value.raw(), "Value");
         return scalar(scope, value).sql();
-    }
-
-    private String geometryProjection(Scope scope, Binding binding, IqlSyntax.Token token, List<String> metadata) {
-        Value field = value(binding, token);
-        String table = geometryTable(scope, field);
-        metadata.add(table + ".source_position");
-        metadata.add(table + ".value_path");
-        metadata.add(table + ".crs");
-        metadata.add(table + ".projection_error");
-        return table + ".geom";
     }
 
     private String geometrySummary(Scope scope, Value field) {
@@ -730,12 +774,12 @@ final class IqlSql {
         String item = alias();
         String from = "collection_element " + item;
         String restriction = item + ".source_position = " + value.position()
-                + " AND " + item + ".collection_path = " + value.path();
+                + " AND " + item + ".collection_path = " + value.path().sql();
         String index = item + ".element_index";
         var position = new Position("(" + index + " + 1)");
         String raw = extract(value.raw(), "'$[2][' || " + index + " || ']'");
         var element = new Value(model.type(type.elementType()), raw, item + ".source_position",
-                item + ".collection_path || '/' || " + index, name, null, null);
+                SqlText.dynamic(item + ".collection_path || '/' || " + index), name, null, null);
         if (element.type() instanceof StructureValueType structure) {
             String typeName = item + ".type_name";
             var row = new Row(requiredTarget(structure, element), extract(element.raw(), "'$[2]'"),
@@ -816,14 +860,14 @@ final class IqlSql {
     }
 
     private static Row objectRow(ObjectDescriptor type, String alias) {
-        return new Row(type, alias + ".fields", alias + ".type_name", alias + ".position", "''", null,
+        return new Row(type, alias + ".fields", alias + ".type_name", alias + ".position", SqlText.literal(""), null,
                 "COALESCE(" + alias + ".tid, " + alias + ".oid, CAST(" + alias + ".position AS VARCHAR))",
                 alias, type.kind() == SymbolKind.CLASS);
     }
 
     private static Row associationRow(ObjectDescriptor type, String alias) {
-        return new Row(type, alias + ".fields", alias + ".type_name", alias + ".source_position", alias + ".value_path",
-                alias + ".id", "CAST(" + alias + ".id AS VARCHAR)", null, false);
+        return new Row(type, alias + ".fields", alias + ".type_name", alias + ".source_position",
+                SqlText.dynamic(alias + ".value_path"), alias + ".id", "CAST(" + alias + ".id AS VARCHAR)", null, false);
     }
 
     private static Value value(Binding binding, IqlSyntax.Token token) {
@@ -844,7 +888,7 @@ final class IqlSql {
     private static String tag(String raw) { return text(raw, "$[0]"); }
 
     private static String projectionKey(String table, Value value) {
-        return table + ".source_position = " + value.position() + " AND " + table + ".value_path = " + value.path();
+        return table + ".source_position = " + value.position() + " AND " + table + ".value_path = " + value.path().sql();
     }
     private static String text(String raw, String path) { return "json_extract_string(" + raw + ", " + quote(path) + ")"; }
     private static String extract(String raw, String path) { return "json_extract(" + raw + ", " + path + ")"; }

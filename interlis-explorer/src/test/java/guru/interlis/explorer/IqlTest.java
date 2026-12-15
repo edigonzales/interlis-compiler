@@ -52,6 +52,104 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void sharesRowPositionsAndStatesWithoutTransferringConstantPaths() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("simple.xtf"))
+                .replace("</Data>", "<Item i:tid=\"i2\"><required>abc</required></Item></Data>"));
+        String query = "SELECT TID(i), i.required, i.count, i.count AS again FROM Item i";
+        var program = Iql.prepare(plan, query, 100, Map.of());
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var connection = store.duplicateForQuery();
+             var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery(program.cursorSql())) {
+                // Four values, one position, two states. The repeated count shares its metadata.
+                assertEquals(7, rows.getMetaData().getColumnCount());
+            }
+            try (var result = store.query(query, QueryOptions.defaults(), RUN)) {
+                assertTrue(result.next());
+                assertEquals(new ExplorerQueries.Occurrence(2, ""), result.occurrence().orElseThrow());
+                assertTrue(result.occurrence(0).isEmpty());
+                assertEquals(QueryCursor.State.VALUE, result.state(0));
+                assertEquals(new ExplorerQueries.Occurrence(2, "/Reference24.Data.Item.count"),
+                        result.occurrence(2).orElseThrow());
+                assertEquals(result.occurrence(2), result.occurrence(3));
+                assertEquals("3", assertInstanceOf(TransferValue.NumberValue.class, result.sourceValue(3).orElseThrow()).lexeme());
+                assertTrue(result.next());
+                assertEquals(new ExplorerQueries.Occurrence(3, "/Reference24.Data.Item.required"),
+                        result.occurrence(1).orElseThrow());
+                assertEquals(new TransferValue.Text("abc"), result.sourceValue(1).orElseThrow());
+                assertEquals(QueryCursor.State.MISSING, result.state(2));
+                assertEquals(QueryCursor.State.MISSING, result.state(3));
+                assertTrue(result.sourceValue(2).isEmpty());
+                assertTrue(result.occurrence(3).isEmpty());
+                assertFalse(result.next());
+            }
+        }
+    }
+
+    @Test
+    void readsTheEffectiveAttributePathForEachConcreteClass() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    ASSOCIATION Link =", """
+                        CLASS Special EXTENDS Item =
+                          count (EXTENDED) : 0..9;
+                        END Special;
+                        ASSOCIATION Link ="""));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>", """
+                <Special i:tid="sub"><required>abc</required><count>8</count></Special></Data>
+                """));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var result = store.query("SELECT count FROM Item", QueryOptions.defaults(), RUN)) {
+            assertTrue(result.next());
+            assertEquals("/Reference24.Data.Item.count", result.occurrence(0).orElseThrow().valuePath());
+            assertEquals("3", assertInstanceOf(TransferValue.NumberValue.class, result.sourceValue(0).orElseThrow()).lexeme());
+            assertTrue(result.next());
+            assertEquals("/Reference24.Data.Special.count", result.occurrence(0).orElseThrow().valuePath());
+            assertEquals("8", assertInstanceOf(TransferValue.NumberValue.class, result.sourceValue(0).orElseThrow()).lexeme());
+            assertFalse(result.next());
+        }
+    }
+
+    @Test
+    void preservesPreviewGeometryColumnsAndSharesCursorOriginsAcrossProjections() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("geometry.xtf"))
+                .replace("</Data>", "<Item i:tid=\"empty\"/></Data>"));
+        String query = "SELECT TID(i), i.shape, i.trace, i.shape AS again FROM Item i";
+        var compiled = Iql.compile(plan, query, 100);
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var connection = store.duplicateForQuery();
+             var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery(compiled.previewSql())) {
+                assertEquals(List.of(1, 2, 3), compiled.geometryColumns());
+                assertTrue(compiled.occurrenceColumns());
+                assertEquals(18, rows.getMetaData().getColumnCount());
+                assertTrue(rows.next());
+                assertEquals("/Reference24.Data.Item.shape", rows.getString(6));
+                assertEquals("/Reference24.Data.Item.trace", rows.getString(10));
+                assertTrue(rows.getString(12).contains("explicit radius"));
+                assertEquals(rows.getString(6), rows.getString(14));
+                assertEquals(1, rows.getLong(17));
+                assertEquals("", rows.getString(18));
+            }
+            try (var result = store.query(query, QueryOptions.defaults(), RUN)) {
+                assertTrue(result.next());
+                assertEquals(result.geometry(1), result.geometry(3));
+                assertEquals("POLYGON", result.geometry(3).orElseThrow().geometryType().orElseThrow());
+                assertEquals(QueryCursor.State.PROJECTION_ERROR, result.state(2));
+                assertEquals(result.occurrence(2).orElseThrow().valuePath(), result.geometry(2).orElseThrow().valuePath());
+                assertTrue(result.next());
+                for (int i = 1; i < 4; i++) {
+                    assertEquals(QueryCursor.State.MISSING, result.state(i));
+                    assertTrue(result.geometry(i).isEmpty());
+                    assertTrue(result.occurrence(i).isEmpty());
+                }
+                assertFalse(result.next());
+            }
+        }
+    }
+
+    @Test
     void keepsFullValuesBeyondPreviewLimitsAndSupportsEarlyCloseAndCancellation() throws Exception {
         var plan = plan("RelationsDemo");
         String longText = "ä".repeat(2048);

@@ -119,7 +119,15 @@ Filter, EXPAND, Gruppierung, Aggregation oder DISTINCT begrenzt der
 Generator die Quellobjekte vor den Projektionsjoins. Das Hostlimit
 berücksichtigt eine zusätzliche Zeile für die Erkennung der Kürzung.
 Das IQL-Limit bleibt eine harte Obergrenze.
-`QueryCursor` trennt Werte, Zustände und Herkunft.
+`QueryCursor` trennt Werte, Zustände und Herkunft. Für den internen Cursor
+ordnet der SQL-Generator jeder sichtbaren Spalte die benötigten Metadaten zu.
+Konstante Wertpfade bleiben im Abfrageplan. Identische SQL-Ausdrücke für
+Positionen, variable Pfade und Wertzustände werden nur einmal übertragen.
+Bei abweichenden effektiven Attributen, Sammlungsindizes und Rollenenden
+bleibt der konkrete Pfad der jeweiligen Zeile massgeblich. Geometrien
+verwenden dieselbe Herkunft wie der Originalwert und behalten CRS und
+Projektionsdiagnose. Die Spaltenfolge von `Iql.Compiled.previewSql()`
+bleibt unverändert.
 `ExplorerQueries` begrenzt die Vorschau und bietet daneben natives
 schreibgeschütztes SQL an.
 

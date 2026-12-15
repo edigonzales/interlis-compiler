@@ -9,6 +9,9 @@ import guru.interlis.model.TypeDescriptor;
 import guru.interlis.transfer.TransferValue;
 
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.sql.Blob;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -45,9 +48,8 @@ public final class QueryCursor implements AutoCloseable {
     private final ResultSet rows;
     private final CancellationToken cancellation;
     private final List<Column> columns;
-    private final int[] geometries;
-    private final int occurrence;
-    private final int states;
+    private final List<IqlSql.CursorColumn> layout;
+    private final IqlSql.Source occurrence;
     private int count;
     private boolean current;
     private boolean finished;
@@ -65,22 +67,16 @@ public final class QueryCursor implements AutoCloseable {
         this.options = options;
         var metadata = rows.getMetaData();
         var result = new ArrayList<Column>();
-        for (var projection : program.columns()) {
-            var type = projection.type();
+        layout = program.columns();
+        occurrence = program.occurrence();
+        for (var column : layout) {
+            var type = column.projection().type();
             var kind = type.role() == null ? type.kind()
                     : type.role().multiple() ? Kind.NUMBER : Kind.TEXT;
             result.add(new Column(metadata.getColumnLabel(result.size() + 1), kind,
                     Optional.ofNullable(type.value())));
         }
         columns = List.copyOf(result);
-        geometries = new int[columns.size()];
-        int index = columns.size() + 1;
-        for (int column : program.compiled().geometryColumns()) {
-            geometries[column] = index;
-            index += Iql.GEOMETRY_METADATA_COLUMNS;
-        }
-        occurrence = program.compiled().occurrenceColumns() ? index : 0;
-        states = index + (occurrence == 0 ? 0 : Iql.OCCURRENCE_METADATA_COLUMNS);
     }
 
     static QueryCursor open(DuckDbStore store, StoreCodec codec, String text, QueryOptions options,
@@ -118,7 +114,7 @@ public final class QueryCursor implements AutoCloseable {
             if (failure instanceof SQLException sql && sql.getMessage() != null
                     && (sql.getMessage().contains("IQL decimal precision") || sql.getMessage().contains("DECIMAL(38,18)")
                     || sql.getMessage().contains("Overflow in HUGEINT"))) {
-                var operand = program.columns().stream().map(IqlBinder.Projection::selection)
+                var operand = program.columns().stream().map(column -> column.projection().selection())
                         .filter(s -> s.aggregate() == IqlSyntax.Aggregate.SUM || s.aggregate() == IqlSyntax.Aggregate.AVG)
                         .filter(s -> !sql.getMessage().contains("IQL decimal precision exceeded at ")
                                 || sql.getMessage().endsWith("at " + IqlBinder.anchor(s.expression()).start()))
@@ -192,7 +188,19 @@ public final class QueryCursor implements AutoCloseable {
     /** The inspector destination for an unambiguous result row, absent for groups and DISTINCT. */
     public Optional<Occurrence> occurrence() throws SQLException {
         requireRow();
-        return occurrence == 0 ? Optional.empty() : ExplorerQueries.readOccurrence(rows, occurrence);
+        return readOccurrence(occurrence);
+    }
+
+    private Optional<Occurrence> readOccurrence(IqlSql.Source source) throws SQLException {
+        if (source == null) return Optional.empty();
+        long position = rows.getLong(source.positionColumn());
+        if (rows.wasNull()) return Optional.empty();
+        String path = source.pathColumn() == 0 ? source.constantPath() : rows.getString(source.pathColumn());
+        return path == null ? Optional.empty() : Optional.of(new Occurrence(position, path));
+    }
+
+    private String explicitState(IqlSql.CursorColumn column) throws SQLException {
+        return column.stateColumn() == 0 ? null : rows.getString(column.stateColumn());
     }
 
     /**
@@ -219,27 +227,56 @@ public final class QueryCursor implements AutoCloseable {
     /** Actual object and nested path of a projected field, including navigated targets. */
     public Optional<Occurrence> occurrence(int column) throws SQLException {
         requireRow();
-        java.util.Objects.checkIndex(column, columns.size());
-        int index = states + columns.size() + 2 * column;
-        String path = rows.getString(index + 1);
-        if (path == null) return Optional.empty();
-        String state = rows.getString(states + column);
+        var cell = layout.get(column);
+        if (cell.source() == null) return Optional.empty();
+        String state = explicitState(cell);
         if ("MISSING".equals(state) || "UNKNOWN".equals(state)) return Optional.empty();
-        return ExplorerQueries.readOccurrence(rows, index);
+        return readOccurrence(cell.source());
     }
 
     public Optional<GeometryCell> geometry(int column) throws SQLException {
         requireRow();
-        int first = geometries[column];
-        return first == 0 ? Optional.empty() : Optional.ofNullable(ExplorerQueries.readGeometry(rows, column + 1, first));
+        var cell = layout.get(column);
+        var geometry = cell.geometry();
+        if (geometry == null) return Optional.empty();
+        // Every stored geometry has either WKB or a diagnostic. A missing join has neither.
+        var error = Optional.ofNullable(rows.getString(geometry.errorColumn()));
+        var wkb = rows.getBlob(column + 1);
+        if (wkb == null && error.isEmpty()) return Optional.empty();
+        var at = readOccurrence(cell.source()).orElseThrow();
+        var crs = Optional.ofNullable(rows.getString(geometry.crsColumn()));
+        var type = wkb == null ? Optional.<String>empty() : Optional.of(geometryType(wkb));
+        return Optional.of(new GeometryCell(at.sourcePosition(), at.valuePath(), crs, type, error));
+    }
+
+    private static String geometryType(Blob wkb) throws SQLException {
+        // The pinned DuckDB JDBC driver exposes GEOMETRY as a WKB blob. A preview
+        // only needs its byte order and type, even without the Spatial extension.
+        byte[] header = wkb.getBytes(1, 5);
+        if (header.length != 5 || (header[0] != 0 && header[0] != 1)) {
+            return "GEOMETRY";
+        }
+        int type = ByteBuffer.wrap(header, 1, 4)
+                .order(header[0] == 1 ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN).getInt();
+        return switch (type % 1000) {
+            case 1 -> "POINT";
+            case 2 -> "LINESTRING";
+            case 3 -> "POLYGON";
+            case 4 -> "MULTIPOINT";
+            case 5 -> "MULTILINESTRING";
+            case 6 -> "MULTIPOLYGON";
+            case 7 -> "GEOMETRYCOLLECTION";
+            default -> "GEOMETRY";
+        };
     }
 
     /** A state can carry a value, for example an unresolved reference key or an invalid lexeme. */
     public State state(int column) throws SQLException {
         requireRow();
-        String value = rows.getString(states + java.util.Objects.checkIndex(column, columns.size()));
+        var cell = layout.get(column);
+        String value = explicitState(cell);
         if (value != null) return State.valueOf(value);
-        if (geometry(column).flatMap(GeometryCell::projectionError).isPresent()) return State.PROJECTION_ERROR;
+        if (cell.geometry() != null && rows.getString(cell.geometry().errorColumn()) != null) return State.PROJECTION_ERROR;
         return rows.getObject(column + 1) == null ? State.NULL : State.VALUE;
     }
 
@@ -250,7 +287,7 @@ public final class QueryCursor implements AutoCloseable {
     public Object getObject(int column) throws SQLException {
         requireRow();
         var kind = columns.get(column).kind();
-        if (geometries[column] != 0) {
+        if (layout.get(column).geometry() != null) {
             var blob = rows.getBlob(column + 1);
             return blob == null ? null : blob.getBytes(1, Math.toIntExact(blob.length()));
         }
