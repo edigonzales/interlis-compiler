@@ -38,7 +38,8 @@ final class IqlSyntax {
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
     }
 
-    record Function(Token name, Path path) implements Expression {}
+    record Function(Token name, Path path, ElementFilter filter) implements Expression {}
+    record ElementFilter(Token alias, Expression condition, List<String> signature) {}
     record Literal(Token token, LiteralKind kind, Object value) implements Expression {}
     record Test(Path path, State state, boolean negated) implements Expression {}
     record Not(Expression operand) implements Expression {}
@@ -47,7 +48,7 @@ final class IqlSyntax {
     record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Expression {}
     record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
     record Junction(Expression left, String operator, Expression right) implements Expression {}
-    record Exists(Path path, Token alias, Expression condition) implements Expression {}
+    record Exists(Path path, ElementFilter filter) implements Expression {}
     record Intersects(Path path, List<Double> box, String operation) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
     enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
@@ -319,12 +320,20 @@ final class IqlSyntax {
 
     private Exists exists() {
         Path path = path();
-        require("AS");
+        ElementFilter filter = elementFilter();
+        require(")");
+        return new Exists(path, filter);
+    }
+
+    private ElementFilter elementFilter() {
+        if (!take("AS")) return null;
+        int start = index;
         Token alias = word();
         require("WHERE");
         Expression filter = condition();
-        require(")");
-        return new Exists(path, alias, filter);
+        // Repeated filtered expressions share a grouping key independent of whitespace and offsets.
+        var signature = tokens.subList(start, index).stream().map(t -> t.kind() + ":" + t.text()).toList();
+        return new ElementFilter(alias, filter, signature);
     }
 
     private Intersects intersects(String operation) {
@@ -435,8 +444,9 @@ final class IqlSyntax {
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {
                 Path path = path();
+                ElementFilter filter = name.is("ELEMENT_COUNT") ? elementFilter() : null;
                 require(")");
-                return new Function(name, path);
+                return new Function(name, path, filter);
             }
         }
         return path();

@@ -87,7 +87,7 @@ final class IqlSql {
     private record Scalar(Kind kind, String sql) {}
     private record Occurrence(String position, SqlText path) {}
 
-    private record Guard(Scope scope, String sql, List<Object> parameters) {}
+    private record Guard(Scope scope, String sql) {}
     private static final String LV95 = "EPSG:2056";
 
     private record SpatialCheck(Scope scope, Value value, IqlSyntax.Path path, String requiredCrs, List<Guard> guards) {}
@@ -103,6 +103,7 @@ final class IqlSql {
         private final Map<Occurrence, String> projectedGeometries = new HashMap<>();
         private final Map<Occurrence, String> projectedStates = new HashMap<>();
         private final Map<Occurrence, String> collectionCounts = new HashMap<>();
+        private final Map<IqlBinder.Key, String> filteredCounts = new HashMap<>();
         private final Map<RoleKey, String> roleCounts = new HashMap<>();
         private final Map<String, String> endpoints = new HashMap<>();
         private final Map<String, Row> navigations = new HashMap<>();
@@ -282,7 +283,10 @@ final class IqlSql {
             previewMetadata.add(occurrence.path().sql());
         }
         String metadata = previewMetadata.isEmpty() ? "" : ", " + String.join(", ", previewMetadata);
-        var compiled = new Iql.Compiled(select + queryBody, parameters, checks.stream().map(this::spatialCheck).toList(),
+        var args = new ArrayList<Object>();
+        select = jdbc(select, args);
+        queryBody = jdbc(queryBody, args);
+        var compiled = new Iql.Compiled(select + queryBody, args, checks.stream().map(this::spatialCheck).toList(),
                 select + metadata + queryBody, geometryColumns, navigable);
         return new Program(compiled, select + cursor.sql() + queryBody, cursorColumns, rowSource);
     }
@@ -307,14 +311,20 @@ final class IqlSql {
         if (function.name().is("ELEMENT_COUNT")) {
             var path = function.path();
             var field = value(resolve(scope, path), path.last());
+            if (function.filter() != null) {
+                String count = scope.filteredCounts.computeIfAbsent(IqlBinder.key(function, bound.paths()), ignored -> {
+                    var source = filteredSource(scope, field, function.filter());
+                    String table = alias();
+                    scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + source + ") " + table + " ON TRUE");
+                    return table + ".n";
+                });
+                return countValue(scope, field, count);
+            }
             if (field.role() != null) return new Computed(Kind.NUMBER, roleCount(scope, field));
             String counts = projectionTable(scope, field, scope.collectionCounts,
                     "(SELECT source_position, collection_path AS value_path, count(*) AS n"
                             + " FROM collection_element GROUP BY source_position, collection_path)");
-            // Empty and missing collections count as zero. An explicit undefined or malformed value has no count.
-            String state = projectionTable(scope, field, scope.projectedStates, "value_state");
-            return new Computed(Kind.NUMBER, "CASE WHEN " + state + ".state IS NULL THEN coalesce("
-                    + counts + ".n, 0) END");
+            return countValue(scope, field, "coalesce(" + counts + ".n, 0)");
         }
         var path = function.path();
         var row = (Row) resolve(scope, path);
@@ -342,6 +352,13 @@ final class IqlSql {
                     + " THEN " + id + " END)";
         }
         return new Computed(Kind.TEXT, id);
+    }
+
+    private Computed countValue(Scope scope, Value field, String count) {
+        if (field.role() != null) return new Computed(Kind.NUMBER, count);
+        // Empty and missing collections count as zero. An explicit undefined or malformed value has no count.
+        String state = projectionTable(scope, field, scope.projectedStates, "value_state");
+        return new Computed(Kind.NUMBER, "CASE WHEN " + state + ".state IS NULL THEN " + count + " END");
     }
 
     private Binding resolve(Scope scope, IqlSyntax.Path path) {
@@ -572,14 +589,12 @@ final class IqlSql {
         int first = checks.size();
         for (var term : terms) {
             int before = checks.size();
-            int start = parameters.size();
             String sql = predicate(scope, term, distinguishUnknown);
             rendered.add(sql);
             if (before == checks.size()) {
                 String condition = junction.operator().equals("OR") ? " IS NOT TRUE"
                         : distinguishUnknown ? " IS NOT FALSE" : " IS TRUE";
-                guards.add(new Guard(scope, "(" + sql + ")" + condition,
-                        List.copyOf(parameters.subList(start, parameters.size()))));
+                guards.add(new Guard(scope, "(" + sql + ")" + condition));
             }
         }
         for (int i = first; i < checks.size(); i++) checks.get(i).guards().addAll(guards);
@@ -736,10 +751,14 @@ final class IqlSql {
 
     private String exists(Scope parent, IqlSyntax.Exists exists) {
         var value = value(resolve(parent, exists.path()), exists.path().last());
-        Scope scope = value.role() == null ? collectionScope(parent, value, exists.alias())
-                : roleScope(parent, value, exists.alias());
-        String condition = predicate(scope, exists.condition());
-        return "EXISTS (SELECT 1 FROM " + scope.sourceSql() + " WHERE " + scope.restriction + " AND (" + condition + "))";
+        return "EXISTS (SELECT 1 FROM " + filteredSource(parent, value, exists.filter()) + ")";
+    }
+
+    private String filteredSource(Scope parent, Value value, IqlSyntax.ElementFilter filter) {
+        var name = filter == null ? value.token() : filter.alias();
+        Scope scope = value.role() == null ? collectionScope(parent, value, name) : roleScope(parent, value, name);
+        String condition = filter == null ? "" : " AND (" + predicate(scope, filter.condition()) + ")";
+        return scope.sourceSql() + " WHERE " + scope.restriction + condition;
     }
 
     private ExpandedScope expand(Scope parent, IqlSyntax.Expansion expansion) {
@@ -856,7 +875,6 @@ final class IqlSql {
         var guards = new StringBuilder();
         for (var guard : check.guards()) {
             guards.append(" AND (").append(guard.sql()).append(')');
-            checkParameters.addAll(guard.parameters());
         }
         String requiredCrs = check.requiredCrs() == null ? ""
                 : " WHEN count(*) FILTER (WHERE g.crs <> " + quote(check.requiredCrs()) + ") > 0"
@@ -867,7 +885,7 @@ final class IqlSql {
                 + " WHEN count(DISTINCT g.crs) > 1 THEN 'This path has more than one coordinate reference system'"
                 + requiredCrs + " END"
                 + " FROM " + scope + " JOIN geometry g ON " + projectionKey("g", value) + " WHERE " + where + guards;
-        return new Iql.Check(sql, checkParameters, check.path().first().start(), check.path().last().end());
+        return new Iql.Check(jdbc(sql, checkParameters), checkParameters, check.path().first().start(), check.path().last().end());
     }
 
     private static Row objectRow(ObjectDescriptor type, String alias) {
@@ -906,9 +924,20 @@ final class IqlSql {
     private static String quote(String value) { return "'" + value.replace("'", "''") + "'"; }
     private static String identifier(String value) { return "\"" + value.replace("\"", "\"\"") + "\""; }
 
+    // A filter written in SELECT or WHERE can become a lateral join in FROM. Resolve
+    // parameter positions in final SQL order, separately for each spatial preflight.
+    private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("\\x00(\\d+)\\x00");
+
     private String parameter(Object value) {
         parameters.add(value);
-        return "?";
+        return "\0" + (parameters.size() - 1) + "\0";
+    }
+
+    private String jdbc(String sql, List<Object> arguments) {
+        return PLACEHOLDER.matcher(sql).replaceAll(match -> {
+            arguments.add(parameters.get(Integer.parseInt(match.group(1))));
+            return "?";
+        });
     }
 
     private String alias() { return "iq" + ++aliasNumber; }

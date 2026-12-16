@@ -464,6 +464,9 @@ class IqlTest {
         var transfer = Files.readString(fixture("structures-and-link.xtf"))
                 .replace("<label>first</label>", "<label>second</label>");
         var database = loadText(plan, transfer);
+        assertEquals(List.of("2"), values(database, plan, """
+                SELECT ELEMENT_COUNT(i.details AS d WHERE d.label = 'second') FROM Item i WHERE EXISTS(i.details)
+                """));
         assertEquals(List.of("second", "second"), values(database, plan, """
                 SELECT d.label FROM Reference24.Data.Item i EXPAND i.details AS d
                 """));
@@ -575,6 +578,22 @@ class IqlTest {
                 """;
         try (var store = DuckDbStore.openReadOnly(database, plan)) {
             var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("i1", "1"), List.of("empty", "0")), execute(queries, """
+                    SELECT TID(i), ELEMENT_COUNT(i.details AS d WHERE
+                        EXISTS(d.marks) AND ELEMENT_COUNT(d.marks AS m WHERE m.label = 'b') = 1
+                        AND d.label = 'second') FROM Item i
+                    """).rows());
+            assertEquals(List.of(List.of("empty")), execute(queries,
+                    "SELECT TID(i) FROM Item i WHERE NOT EXISTS(i.details)").rows());
+            String count = "ELEMENT_COUNT(i.details AS d WHERE d.label = :label)";
+            try (var result = store.query("SELECT " + count + ", COUNT(*) FROM Item i WHERE i.required = :required AND "
+                    + count + " > 0 GROUP BY " + count, new QueryOptions(50, 10,
+                    Map.of("label", "first", "required", "yes")), RUN)) {
+                assertTrue(result.next());
+                assertEquals(BigDecimal.ONE, result.getDecimal(0));
+                assertEquals(BigDecimal.ONE, result.getDecimal(1));
+                assertFalse(result.next());
+            }
             var details = execute(queries, "SELECT pos, mark, m.label " + expansion);
             assertEquals(List.of(List.of("1", "1", "a"), List.of("1", "2", "b"), List.of("2", "1", "b")), details.rows());
             assertTrue(details.occurrence(1).orElseThrow().valuePath().endsWith("/Reference24.Detail.marks/1"));
@@ -674,6 +693,12 @@ class IqlTest {
                         """));
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
             var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("p1", "2")), execute(queries, """
+                    SELECT TID(p), ELEMENT_COUNT(p.subject AS s WHERE s.title = 'Item with relationships')
+                    FROM Parent p WHERE EXISTS(p.subject)
+                    """).rows());
+            assertEquals(List.of(List.of("p2"), List.of("p3")), execute(queries,
+                    "SELECT TID(p) FROM Parent p WHERE NOT EXISTS(p.subject)").rows());
             assertEquals(List.of(List.of("p1", "2", "2", "1"), List.of("p2", "0", "0", "0"),
                     List.of("p3", "0", "0", "0")), execute(queries, """
                     SELECT TID(p), p.subject, ELEMENT_COUNT(p.subject) AS n, ELEMENT_COUNT(p.items)
@@ -963,6 +988,14 @@ class IqlTest {
                 """;
         var check = Iql.compile(plan, query, 100).checks().getFirst();
         assertEquals("d.marker", query.substring(check.start(), check.end()));
+        var count = Iql.compile(plan, """
+                SELECT ELEMENT_COUNT(i.details AS d WHERE d.label = 'second'
+                       AND INTERSECTS(d.marker, BOX(0, 0, 3, 3))) FROM Item i
+                """, 100);
+        assertEquals(List.of("second"), count.checks().getFirst().parameters());
+        try (var connection = DriverManager.getConnection("jdbc:duckdb:" + database)) {
+            assertNull(runCheck(connection, count));
+        }
         try (var connection = DriverManager.getConnection("jdbc:duckdb:" + database);
              var statement = connection.createStatement();
              var result = statement.executeQuery(check.sql())) {

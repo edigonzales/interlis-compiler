@@ -375,7 +375,8 @@ final class IqlCompletion {
         }
         for (int i = 0; i < cursor; i++) {
             if (tokens.get(i).is("(")) {
-                Source binding = i > 0 && tokens.get(i - 1).is("EXISTS") ? existsScope(visible, i + 1) : null;
+                Source binding = at(i - 1, "EXISTS") || at(i - 1, "ELEMENT_COUNT")
+                        ? elementScope(visible, i + 1) : null;
                 stack.push(binding != null);
                 if (binding != null) visible.add(binding);
             } else if (tokens.get(i).is(")") && !stack.isEmpty() && stack.pop()) {
@@ -385,7 +386,7 @@ final class IqlCompletion {
         return visible;
     }
 
-    private Source existsScope(List<Source> visible, int start) {
+    private Source elementScope(List<Source> visible, int start) {
         var names = new ArrayList<String>();
         int next = path(start, names);
         if (names.isEmpty() || next + 2 >= cursor || !tokens.get(next).is("AS") || !tokens.get(next + 2).is("WHERE")) return null;

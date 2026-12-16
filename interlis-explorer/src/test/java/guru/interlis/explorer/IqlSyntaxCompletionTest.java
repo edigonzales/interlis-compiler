@@ -79,6 +79,8 @@ class IqlSyntaxCompletionTest {
         var nonliteral = assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(invalid));
         assertEquals("u", invalid.substring(nonliteral.start(), nonliteral.end()));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "label IN ()"));
+        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "EXISTS(entries AS e)"));
+        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "ELEMENT_COUNT(entries WHERE TRUE) > 0"));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "count BETWEEN 2 OR 3"));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "STARTS_WITH(label, 2)"));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse("SELECT COUNT(*), COUNT(*) FROM Unique"));
@@ -128,6 +130,7 @@ class IqlSyntaxCompletionTest {
         assertTrue(texts(plan, first + " EXPAND u.|").isEmpty());
         assertEquals(List.of("members"), texts(plan, query + " WHERE ELEMENT_COUNT(u.me|mbers) > 0"));
         assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.la|bel) > 0").isEmpty());
+        assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u.members AS m WHERE m.la|bel = 'a') FROM Unique u"));
         assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u.entries AS e"));
         assertEquals(List.of("total"), texts(plan, "SELECT u.label, COUNT(*) AS total FROM Unique u "
                 + "GROUP BY u.label ORDER BY to|tal DESC"));

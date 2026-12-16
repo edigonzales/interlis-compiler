@@ -30,7 +30,7 @@ final class IqlBinder {
     }
 
     record LiteralValue(Kind kind, Object value) {}
-    private record Key(String function, BoundPath path) {}
+    record Key(String function, BoundPath path, List<String> filter) {}
     record Ordering(Expression expression, int projection, boolean descending) {}
     record Projection(Selection selection, Type type, boolean geometry) {}
     record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
@@ -157,10 +157,15 @@ final class IqlBinder {
 
     // Compare bound members, independent of source offsets and optional root qualification.
     private Key key(Expression expression) {
+        return key(expression, paths);
+    }
+
+    static Key key(Expression expression, Map<Path, BoundPath> paths) {
         if (expression instanceof Function f) {
-            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()));
+            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()),
+                    f.filter() == null ? List.of() : f.filter().signature());
         }
-        return new Key("", paths.get((Path) expression));
+        return new Key("", paths.get((Path) expression), List.of());
     }
 
     private Type path(Scope scope, Path path) {
@@ -201,6 +206,7 @@ final class IqlBinder {
                     && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {
                 throw fn.path().last().error("ELEMENT_COUNT requires a LIST, BAG or navigable multi-valued role");
             }
+            if (fn.filter() != null) bindFilter(scope, element(type, fn.path().last(), false), fn.filter());
             return Type.computed(Kind.NUMBER);
         }
         if (type.row() == null || type.row().kind() == SymbolKind.STRUCTURE || fn.path().segments().size() != 1) {
@@ -221,6 +227,10 @@ final class IqlBinder {
         return type instanceof StructureValueType
                 ? Type.object(model.target(type).orElseThrow(() -> token.error("No common element type")))
                 : Type.attribute(type);
+    }
+
+    private void bindFilter(Scope scope, Type type, ElementFilter filter) {
+        predicate(scope.with(filter.alias(), type, type.row() != null), filter.condition());
     }
 
     private void predicate(Scope scope, Expression filter) {
@@ -265,7 +275,7 @@ final class IqlBinder {
             }
             case Exists exists -> {
                 var type = element(path(scope, exists.path()), exists.path().last(), true);
-                predicate(scope.with(exists.alias(), type, type.row() != null), exists.condition());
+                if (exists.filter() != null) bindFilter(scope, type, exists.filter());
             }
             case Intersects spatial -> geometry(scope, spatial.path());
             case WithinDistance distance -> geometry(scope, distance.path());

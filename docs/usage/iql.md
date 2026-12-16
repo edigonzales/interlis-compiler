@@ -49,7 +49,9 @@ query       = SELECT [DISTINCT] ("*" | column {"," column})
 column      = (value | GEOMETRY "(" path ")" | COUNT "(" "*" ")"
               | (MIN | MAX | SUM | AVG) "(" value ")") [AS name]
 sort        = value [ASC | DESC]
-value       = path | (TID | OID | BID | CLASSNAME | ELEMENT_COUNT) "(" path ")"
+value       = path | (TID | OID | BID | CLASSNAME) "(" path ")"
+              | ELEMENT_COUNT "(" path [elementFilter] ")"
+elementFilter = AS name WHERE predicate
 path        = name {"." name}
 predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
@@ -59,7 +61,7 @@ condition   = NOT condition | "(" predicate ")" | operand
               | value [NOT] IN "(" literal {"," literal} ")"
               | value [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
-              | EXISTS "(" path AS name WHERE predicate ")"
+              | EXISTS "(" path [elementFilter] ")"
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," BOX "(" x1 "," y1 "," x2 "," y2 ")" ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 operand     = value | literal
@@ -117,6 +119,21 @@ SELECT g.Nummer, ELEMENT_COUNT(g.Liegenschaft) AS Anzahl
 FROM Grundstueck g
 WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
 ORDER BY Anzahl DESC
+```
+
+`EXISTS(path)` prüft, ob mindestens ein Element erreichbar ist. Ohne
+Elemente ist das Ergebnis FALSE, auch bei einem fehlenden Feld. Für die
+Unterscheidung von fehlenden, undefinierten und fehlerhaften Sammlungen
+stehen die Zustandstests zur Verfügung. Der optionale Filter berücksichtigt
+nur Elemente, für die seine gesamte Bedingung TRUE ergibt. Sein Alias
+gilt innerhalb der Klammern. Die äussere Zeilenzahl bleibt beim Zählen
+erhalten. Im Beispiel zählen wir nur Liegenschaften über 1’000 m².
+
+```sql
+SELECT g.Nummer,
+       ELEMENT_COUNT(g.Liegenschaft AS l WHERE l.Flaechenmass > 1000) AS Anzahl
+FROM Grundstueck g
+WHERE EXISTS(g.Liegenschaft)
 ```
 
 ## Wertzustände
