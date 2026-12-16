@@ -30,7 +30,7 @@ final class IqlCompletion {
     private record CollectionTarget(ObjectDescriptor type, TypeDescriptor value, String description, boolean ordered) {}
     private record Expansion(List<Source> visible, Source previous, int keyword, int pathEnd, CollectionTarget target,
                              Source element, int aliasEnd, Source position, boolean hasPosition, int next) {}
-    private enum FieldKind { ANY, COLLECTION, GEOMETRY, OBJECT_ALIAS, TEXT }
+    private enum FieldKind { ANY, COLLECTION, GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT }
 
     private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS",
             "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
@@ -96,7 +96,7 @@ final class IqlCompletion {
                 nextClauseSuggestions();
             }
             var visible = scopes(root.source(), expansions);
-            if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix)) {
+            if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix, visible)) {
                 return List.copyOf(matches.values());
             }
             var kind = fieldKind(prefix);
@@ -145,6 +145,9 @@ final class IqlCompletion {
     private FieldKind fieldKind(Prefix prefix) {
         if (at(prefix.left() - 1, "(")) {
             int function = prefix.left() - 2;
+            if (at(function, "AREA")) return FieldKind.SURFACE;
+            if (at(function, "LENGTH")) return FieldKind.LINE;
+            if (at(function, "DISTANCE")) return FieldKind.GEOMETRY;
             if (at(function, "WITHIN") || at(function, "DISJOINT") || at(function, "GEOMETRY") || at(function, "INTERSECTS") || at(function, "WITHIN_DISTANCE")) {
                 return FieldKind.GEOMETRY;
             }
@@ -236,6 +239,8 @@ final class IqlCompletion {
         if (kind == FieldKind.ANY || model.target(type).isPresent()) return true;
         return switch (kind) {
             case COLLECTION -> type instanceof CollectionType;
+            case SURFACE -> IqlModel.isSurface(type);
+            case LINE -> type instanceof GeometryType && !IqlModel.isSurface(type);
             case GEOMETRY -> type instanceof GeometryType || type instanceof CoordinateType;
             case TEXT -> type instanceof TextType;
             default -> false;
@@ -423,14 +428,17 @@ final class IqlCompletion {
         return type;
     }
 
-    private boolean completeSpatialAnchor(Prefix prefix) {
-        if (!prefix.qualifiers().isEmpty() || !at(cursor - 1, ",")) return false;
-        int argument = cursor - 2;
+    private boolean completeSpatialAnchor(Prefix prefix, List<Source> visible) {
+        if (!at(prefix.left() - 1, ",")) return false;
+        int argument = prefix.left() - 2;
         while (at(argument - 1, ".") && wordAt(argument - 2)) argument -= 2;
         if (!wordAt(argument) || !at(argument - 1, "(")) return false;
-        if (at(argument - 2, "WITHIN_DISTANCE")) suggest("POINT", "IQL spatial anchor");
-        else if (at(argument - 2, "INTERSECTS") || at(argument - 2, "WITHIN") || at(argument - 2, "DISJOINT")) suggest("BOX", "IQL spatial anchor");
-        else return false;
+        if (at(argument - 2, "WITHIN_DISTANCE") || at(argument - 2, "DISTANCE")) {
+            if (prefix.qualifiers().isEmpty()) suggest("POINT", "IQL spatial anchor");
+        } else if (at(argument - 2, "INTERSECTS") || at(argument - 2, "WITHIN") || at(argument - 2, "DISJOINT")) {
+            if (prefix.qualifiers().isEmpty()) suggest("BOX", "IQL spatial anchor");
+            pathSuggestions(prefix, visible, FieldKind.GEOMETRY);
+        } else return false;
         return true;
     }
 

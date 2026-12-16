@@ -18,10 +18,12 @@ import static guru.interlis.explorer.IqlSyntax.*;
 
 /** Resolves lexical scopes against one transfer plan. None of these records contains physical SQL names. */
 final class IqlBinder {
-    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role) {
-        static Type object(ObjectDescriptor type) { return new Type(Kind.OBJECT, null, type, null); }
-        static Type computed(Kind kind) { return new Type(kind, null, null, null); }
-        static Type attribute(TypeDescriptor type) { return new Type(kindOf(type), type, null, null); }
+    enum Metric { METRES, SQUARE_METRES }
+
+    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric) {
+        static Type object(ObjectDescriptor type) { return new Type(Kind.OBJECT, null, type, null, null); }
+        static Type computed(Kind kind) { return new Type(kind, null, null, null, null); }
+        static Type attribute(TypeDescriptor type) { return new Type(kindOf(type), type, null, null, null); }
         boolean scalar() { return kind != Kind.GEOMETRY && kind != Kind.OBJECT && kind != Kind.VALUE; }
     }
 
@@ -30,7 +32,7 @@ final class IqlBinder {
     }
 
     record LiteralValue(Kind kind, Object value) {}
-    record Key(String function, BoundPath path, List<String> filter) {}
+    record Key(String function, BoundPath path, List<?> arguments) {}
     record Ordering(Expression expression, int projection, boolean descending) {}
     record Projection(Selection selection, Type type, boolean geometry) {}
     record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
@@ -187,6 +189,7 @@ final class IqlBinder {
             case AggregateCall call -> call;
             case Path p -> groupedValue(scope, p, columns, groups);
             case Function f -> groupedValue(scope, f, columns, groups);
+            case Measurement m -> groupedValue(scope, m, columns, groups);
             default -> throw new IllegalStateException("Unexpected row predicate in HAVING");
         };
     }
@@ -210,6 +213,10 @@ final class IqlBinder {
     }
 
     static Key key(Expression expression, Map<Path, BoundPath> paths) {
+        if (expression instanceof Measurement m) {
+            return new Key(m.name().text().toUpperCase(Locale.ROOT), paths.get(m.path()),
+                    m.point() == null ? List.of() : List.of(m.point()));
+        }
         if (expression instanceof Function f) {
             return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()),
                     f.filter() == null ? List.of() : f.filter().signature());
@@ -239,7 +246,7 @@ final class IqlBinder {
             steps.add(member);
             type = switch (member) {
                 case IqlModel.Attribute a -> Type.attribute(a.type());
-                case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role);
+                case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
         }
         paths.put(path, new BoundPath(root, steps, type));
@@ -257,6 +264,16 @@ final class IqlBinder {
                 throw anchor(call.argument()).error(extrema ? "Expected a number or date" : "Expected a numeric aggregate operand");
             }
             return input;
+        }
+        if (expression instanceof Measurement m) {
+            var type = geometry(scope, m.path());
+            if (m.name().is("AREA") && !IqlModel.isSurface(type.value())) {
+                throw m.path().last().error("AREA requires a surface or area geometry");
+            }
+            if (m.name().is("LENGTH") && (!(type.value() instanceof GeometryType) || IqlModel.isSurface(type.value()))) {
+                throw m.path().last().error("LENGTH requires a polyline geometry");
+            }
+            return new Type(Kind.NUMBER, null, null, null, m.name().is("AREA") ? Metric.SQUARE_METRES : Metric.METRES);
         }
         var fn = (Function) expression;
         var type = path(scope, fn.path());
@@ -341,6 +358,11 @@ final class IqlBinder {
                 if (exists.filter() != null) bindFilter(scope, type, exists.filter());
             }
             case Intersects spatial -> geometry(scope, spatial.path());
+            case SpatialRelation relation -> {
+                geometry(scope, relation.path());
+                geometry(scope, relation.other());
+            }
+            case Measurement m -> throw m.name().error("Expected a comparison with the measurement");
             case WithinDistance distance -> geometry(scope, distance.path());
             case Path p -> {
                 if (path(scope, p).kind() != Kind.BOOLEAN) throw p.last().error("Expected a Boolean expression");
@@ -386,14 +408,17 @@ final class IqlBinder {
         return kind;
     }
 
-    private void geometry(Scope scope, Path path) {
-        if (path(scope, path).kind() != Kind.GEOMETRY) throw path.last().error("Spatial search requires a geometry attribute");
+    private Type geometry(Scope scope, Path path) {
+        var type = path(scope, path);
+        if (type.kind() != Kind.GEOMETRY) throw path.last().error("Spatial search requires a geometry attribute");
+        return type;
     }
 
     static IqlSyntax.Token anchor(IqlSyntax.Expression expression) {
         return switch (expression) {
             case IqlSyntax.Path path -> path.last();
             case IqlSyntax.Function function -> function.name();
+            case Measurement m -> m.name();
             case AggregateCall call -> call.argument() == null ? call.name() : anchor(call.argument());
             case IqlSyntax.Literal literal -> literal.token();
             default -> throw new IllegalArgumentException("Expected a scalar expression");
@@ -411,6 +436,18 @@ final class IqlBinder {
     }
 
     private void validateComparison(Type leftBinding, Type rightBinding, Token operator) {
+        if (leftBinding.metric() != null || rightBinding.metric() != null) {
+            if (leftBinding.metric() == rightBinding.metric()) return;
+            var measurement = leftBinding.metric() != null ? leftBinding : rightBinding;
+            var other = measurement == leftBinding ? rightBinding : leftBinding;
+            if (other.value() instanceof NumericType numeric && numeric.range().unit().isPresent()
+                    && numeric.range().referenceSystem().isEmpty() && numeric.range().direction() == NumericDirection.NONE
+                    && !numeric.range().circular()
+                    && model.metricUnit(numeric.range().unit().orElseThrow(), measurement.metric() == Metric.SQUARE_METRES)) {
+                return;
+            }
+            throw operator.error("Spatial measurements require matching units (m or m²)");
+        }
         TypeDescriptor left = leftBinding.value();
         TypeDescriptor right = rightBinding.value();
         if (left == null || right == null) {

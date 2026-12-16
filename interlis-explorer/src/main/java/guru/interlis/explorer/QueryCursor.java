@@ -121,7 +121,7 @@ public final class QueryCursor implements AutoCloseable {
                 if (operand.isPresent()) {
                     var token = operand.orElseThrow();
                     var problem = new Iql.QueryException(Iql.Code.PRECISION,
-                            "SUM and AVG require operands and a total representable as DECIMAL(38,18)",
+                            "Measurements, SUM and AVG require values representable as DECIMAL(38,18)",
                             token.start(), token.end());
                     problem.initCause(failure);
                     throw problem;

@@ -94,7 +94,8 @@ final class IqlSql {
     private record Guard(Scope scope, String sql) {}
     private static final String LV95 = "EPSG:2056";
 
-    private record SpatialCheck(Scope scope, Value value, IqlSyntax.Path path, String requiredCrs, List<Guard> guards) {}
+    private record SpatialCheck(Scope scope, Value value, IqlSyntax.Path path, Value other,
+                                String metricFunction, List<Guard> guards) {}
 
     private static final class Scope {
         private final Scope parent;
@@ -105,6 +106,7 @@ final class IqlSql {
         private final List<String> pathJoins = new ArrayList<>();
         private final Map<Occurrence, String> projectedScalars = new HashMap<>();
         private final Map<Occurrence, String> projectedGeometries = new HashMap<>();
+        private final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         private final Map<Occurrence, String> projectedStates = new HashMap<>();
         private final Map<Occurrence, String> collectionCounts = new HashMap<>();
         private final Map<IqlBinder.Key, String> filteredCounts = new HashMap<>();
@@ -227,7 +229,10 @@ final class IqlSql {
             columns.add(projection + " AS " + identifier(label));
             projected.add(projection);
         }
-        String where = query.filter() == null ? "" : " AND (" + predicate(scope, query.filter()) + ")";
+        int firstFilterCheck = checks.size();
+        String filter = query.filter() == null ? null : predicate(scope, query.filter());
+        String where = filter == null ? "" : " AND (" + filter + ")";
+        int lastFilterCheck = checks.size();
         var ordering = new ArrayList<String>();
         for (var order : bound.order()) {
             String sort;
@@ -261,6 +266,14 @@ final class IqlSql {
             }
         }
         String having = bound.having() == null ? "" : " HAVING " + predicate(scope, bound.having());
+        // Only rows surviving WHERE contribute to the projection, groups and ordering.
+        // Checks inside WHERE already have their own boolean guards.
+        if (filter != null) {
+            var guard = new Guard(scope, filter);
+            for (int i = 0; i < checks.size(); i++) {
+                if (i < firstFilterCheck || i >= lastFilterCheck) checks.get(i).guards().add(guard);
+            }
+        }
         var lineage = scope.lineage();
         String from = lineage.stream().map(Scope::sourceSql).collect(Collectors.joining(" CROSS JOIN "));
         String restriction = lineage.stream().map(layer -> layer.restriction).collect(Collectors.joining(" AND "));
@@ -286,7 +299,7 @@ final class IqlSql {
         var args = new ArrayList<Object>();
         select = jdbc(select, args);
         queryBody = jdbc(queryBody, args);
-        var compiled = new Iql.Compiled(select + queryBody, args, checks.stream().map(this::spatialCheck).toList(),
+        var compiled = new Iql.Compiled(select + queryBody, args, preflightChecks(),
                 select + metadata + queryBody, geometryColumns, navigable);
         return new Program(compiled, select + cursor.sql() + queryBody, cursorColumns, rowSource, decimalOperands);
     }
@@ -303,6 +316,7 @@ final class IqlSql {
         return switch (expression) {
             case IqlSyntax.Path path -> resolve(scope, path);
             case IqlSyntax.Function function -> function(scope, function);
+            case IqlSyntax.Measurement measurement -> measurement(scope, measurement);
             case IqlSyntax.AggregateCall call -> aggregate(scope, call);
             default -> throw new IllegalArgumentException("Expected a bound expression");
         };
@@ -594,6 +608,8 @@ final class IqlSql {
             case IqlSyntax.TextSearch search -> textSearch(scope, search);
             case IqlSyntax.Exists exists -> exists(scope, exists);
             case IqlSyntax.Intersects intersects -> intersects(scope, intersects, distinguishUnknown);
+            case IqlSyntax.SpatialRelation relation -> spatialRelation(scope, relation);
+            case IqlSyntax.Measurement ignored -> throw new IllegalStateException("Unbound measurement");
             case IqlSyntax.WithinDistance distance -> withinDistance(scope, distance, distinguishUnknown);
             case IqlSyntax.Function ignored -> throw new IllegalStateException("Unbound predicate");
             case IqlSyntax.AggregateCall ignored -> throw new IllegalStateException("Unbound aggregate");
@@ -862,6 +878,36 @@ final class IqlSql {
         return new RoleRows(from, target + ".type_name IN " + typeNames(model.allowedTargets(roots)), row, role);
     }
 
+    private Computed measurement(Scope scope, IqlSyntax.Measurement measurement) {
+        var path = measurement.path();
+        var field = value(resolve(scope, path), path.last());
+        String function = measurement.name().text().toUpperCase(Locale.ROOT);
+        checks.add(new SpatialCheck(scope, field, path, null, function, new ArrayList<>()));
+        return scope.measurements.computeIfAbsent(IqlBinder.key(measurement, bound.paths()), ignored -> {
+            decimalOperands.add(measurement.name());
+            String geom = geometryTable(scope, field) + ".geom";
+            String arguments = geom;
+            if (measurement.point() != null) {
+                // One constant point also gives GROUP BY and ORDER BY a stable expression.
+                String point = alias();
+                scope.joins.add(" CROSS JOIN (SELECT ST_Point(" + parameter(measurement.point().x()) + ", "
+                        + parameter(measurement.point().y()) + ") AS origin) " + point);
+                arguments += ", " + point + ".origin";
+            }
+            String result = "ST_" + function + "(" + arguments + ")";
+            if (measurement.point() != null) result = "CASE WHEN NOT ST_IsEmpty(" + geom + ") THEN " + result + " END";
+            return new Computed(Kind.NUMBER, IqlNumbers.measurement(result));
+        });
+    }
+
+    private String spatialRelation(Scope scope, IqlSyntax.SpatialRelation relation) {
+        var left = value(resolve(scope, relation.path()), relation.path().last());
+        var right = value(resolve(scope, relation.other()), relation.other().last());
+        checks.add(new SpatialCheck(scope, left, relation.path(), right, null, new ArrayList<>()));
+        return "ST_" + relation.operation() + "(" + geometryTable(scope, left) + ".geom, "
+                + geometryTable(scope, right) + ".geom)";
+    }
+
     private String intersects(Scope scope, IqlSyntax.Intersects predicate, boolean distinguishUnknown) {
         var value = value(resolve(scope, predicate.path()), predicate.path().last());
         var box = predicate.box().stream().map(this::parameter).toList();
@@ -878,7 +924,7 @@ final class IqlSql {
 
     private String spatialMatch(Scope scope, Value value, IqlSyntax.Path path, String condition,
                                 String requiredCrs, boolean distinguishUnknown) {
-        checks.add(new SpatialCheck(scope, value, path, requiredCrs, new ArrayList<>()));
+        checks.add(new SpatialCheck(scope, value, path, null, requiredCrs == null ? null : "WITHIN_DISTANCE", new ArrayList<>()));
         String match = alias();
         String crsFilter = requiredCrs == null ? "" : "crs = " + quote(requiredCrs) + " AND ";
         // Keep the indexed column and its constant search arguments visible to DuckDB's optimizer.
@@ -889,6 +935,18 @@ final class IqlSql {
         String present = alias();
         return "(CASE WHEN EXISTS (SELECT 1 FROM geometry " + present + " WHERE " + projectionKey(present, value)
                 + ") THEN " + matches + " END)";
+    }
+
+    private List<Iql.Check> preflightChecks() {
+        // Repeated expressions in SELECT, GROUP BY and ORDER BY can cover the same
+        // occurrences. Preserve the first source range for each distinct check.
+        record Request(String sql, List<Object> parameters) {}
+        var unique = new LinkedHashMap<Request, Iql.Check>();
+        for (var check : checks) {
+            var statement = spatialCheck(check);
+            unique.putIfAbsent(new Request(statement.sql(), statement.parameters()), statement);
+        }
+        return List.copyOf(unique.values());
     }
 
     private Iql.Check spatialCheck(SpatialCheck check) {
@@ -903,14 +961,23 @@ final class IqlSql {
         for (var guard : check.guards()) {
             guards.append(" AND (").append(guard.sql()).append(')');
         }
-        String requiredCrs = check.requiredCrs() == null ? ""
-                : " WHEN count(*) FILTER (WHERE g.crs <> " + quote(check.requiredCrs()) + ") > 0"
-                + " THEN " + quote("WITHIN_DISTANCE requires LV95 (" + check.requiredCrs() + ") on this path");
-        String sql = "SELECT CASE WHEN count(*) FILTER (WHERE g.projection_error IS NOT NULL) > 0"
+        boolean pair = check.other() != null;
+        String failure = "g.projection_error IS NOT NULL" + (pair ? " OR h.projection_error IS NOT NULL" : "");
+        String unknown = "g.crs IS NULL" + (pair ? " OR h.crs IS NULL" : "");
+        String requirement = "";
+        if (pair) {
+            scope += " JOIN geometry h ON " + projectionKey("h", check.other());
+            requirement = " WHEN count(*) FILTER (WHERE g.crs <> h.crs) > 0"
+                    + " THEN 'Spatial comparison requires matching coordinate reference systems'";
+        } else if (check.metricFunction() != null) {
+            requirement = " WHEN count(*) FILTER (WHERE g.crs <> " + quote(LV95) + ") > 0"
+                    + " THEN " + quote(check.metricFunction() + " requires LV95 (" + LV95 + ") on this path");
+        }
+        String sql = "SELECT CASE WHEN count(*) FILTER (WHERE " + failure + ") > 0"
                 + " THEN 'A geometry on this path has no native projection'"
-                + " WHEN count(*) FILTER (WHERE g.crs IS NULL) > 0 THEN 'The coordinate reference system is unknown on this path'"
+                + " WHEN count(*) FILTER (WHERE " + unknown + ") > 0 THEN 'The coordinate reference system is unknown on this path'"
                 + " WHEN count(DISTINCT g.crs) > 1 THEN 'This path has more than one coordinate reference system'"
-                + requiredCrs + " END"
+                + requirement + " END"
                 + " FROM " + scope + " JOIN geometry g ON " + projectionKey("g", value) + " WHERE " + where + guards;
         return new Iql.Check(jdbc(sql, checkParameters), checkParameters, check.path().first().start(), check.path().last().end());
     }

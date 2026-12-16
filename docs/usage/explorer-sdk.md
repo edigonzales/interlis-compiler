@@ -61,6 +61,9 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
 
 - Spaltenindizes beginnen bei 0. `columns()` liefert Label, Art und
   gegebenenfalls den Modelltyp mit seiner Einheit. Die Liste ist unveränderlich.
+  Berechnete Zählungen und räumliche Messwerte haben die Art `NUMBER`
+  ohne Modellattribut. Für `AREA` gilt m², für `LENGTH` und `DISTANCE` gilt m.
+  `STATE(path)` liefert den Zustandsnamen als `TEXT`.
   `getObject` gibt je nach Projektion String, BigDecimal, Boolean, LocalDate,
   eigene WKB-Bytes oder einen TransferValue zurück. `getString` liefert den
   vollständigen Text einer skalaren Projektion. Für komplexe Werte gibt es

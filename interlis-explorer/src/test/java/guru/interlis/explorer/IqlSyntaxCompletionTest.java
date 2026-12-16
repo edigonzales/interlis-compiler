@@ -144,6 +144,10 @@ class IqlSyntaxCompletionTest {
         assertEquals(List.of("total"), texts(plan, "SELECT u.label, COUNT(*) AS total FROM Unique u "
                 + "GROUP BY u.label ORDER BY to|tal DESC"));
         assertEquals(List.of("POINT"), texts(plan, query + " WHERE WITHIN_DISTANCE(u.point, POI|NT(1, 2), 3)"));
+        assertEquals(List.of("POINT"), texts(plan, "SELECT DISTANCE(u.point, POI|NT(1,2)) FROM Unique u"));
+        assertEquals(List.of("point"), texts(plan, query + " WHERE DISJOINT(u.point, u.po|int)"));
+        assertTrue(texts(plan, "SELECT AREA(u.po|int) FROM Unique u").isEmpty());
+        assertTrue(texts(plan, "SELECT LENGTH(u.po|int) FROM Unique u").isEmpty());
     }
 
     private static List<String> texts(TransferPlan plan, String marked) {
@@ -170,6 +174,7 @@ class IqlSyntaxCompletionTest {
                     CLASS Unique =
                       label : TEXT;
                       entries : LIST {0..*} OF Entry;
+                      point : COORD 0.00..100.00, 0.00..100.00;
                     END Unique;
                     CLASS Shared =
                       label : TEXT;

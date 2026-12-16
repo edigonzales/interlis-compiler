@@ -1,9 +1,11 @@
 # IQL im INTERLIS Object Explorer
 
 IQL fragt eine einzelne importierte Lieferung anhand ihres Transferplans ab.
-Die folgenden Beispiele verwenden die Modelle
+Die Einstiegsbeispiele verwenden die Modelle
 [RelationsDemo](../../testdata/reference/iox/ili24/RelationsDemo.ili)
 und [Reference24](../../testdata/reference/iox/ili24/Reference24.ili).
+Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
+Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
 
 ## Einstieg
@@ -52,6 +54,8 @@ aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
 sort        = value [ASC | DESC]
 value       = path | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
+              | (AREA | LENGTH) "(" path ")"
+              | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
 path        = name {"." name}
 predicate   = conjunction {OR conjunction}
@@ -63,8 +67,9 @@ condition   = NOT condition | "(" predicate ")" | operand
               | value [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
               | EXISTS "(" path [elementFilter] ")"
-              | (INTERSECTS | WITHIN | DISJOINT) "(" path "," BOX "(" x1 "," y1 "," x2 "," y2 ")" ")"
+              | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
+spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
 operand     = value | literal
 literal     = text | number | TRUE | FALSE | "#" path | ":" name
 ```
@@ -244,7 +249,51 @@ einen Projektionsfehler. Der ursprüngliche Transferwert bleibt verfügbar.
 In SELECT * steht eine Zusammenfassung.
 
 INTERSECTS, WITHIN und DISJOINT testen die projizierte Geometrie gegen ein
-Rechteck im selben Koordinatensystem. Minima müssen kleiner als Maxima sein.
+Rechteck oder eine zweite Geometrie derselben Ergebniszeile. Für
+`WITHIN(a, b)` muss a innerhalb von b liegen. Bei BOX müssen die Minima
+kleiner als die Maxima sein. Beide Pfade brauchen dasselbe bekannte CRS.
+Fehlt einer der beiden Werte, ist der Vergleich auch unter NOT unbekannt.
+
+```sql
+SELECT z.ZIP4, z.Locality.LocalityName
+FROM ZIP z
+WHERE DISJOINT(z.Geometry, z.Locality.Geometry)
+```
+
+### Messen in LV95
+
+```sql
+SELECT l.Flaechenmass, AREA(l.Geometrie) AS Berechnet
+FROM Liegenschaft l
+ORDER BY Berechnet DESC
+```
+
+| Funktion | Argument | Ergebnis |
+|---|---|---|
+| `AREA(path)` | SURFACE, AREA oder deren Mehrfachgeometrie | Fläche in m² |
+| `LENGTH(path)` | POLYLINE oder MULTIPOLYLINE | Länge in m |
+| `DISTANCE(path, POINT(x, y))` | Geometrie und Punkt | Kürzester Abstand in m |
+
+DuckDB Spatial berechnet die Messwerte planar aus den XY-Koordinaten der
+nativen Projektion in LV95 (EPSG:2056). Z bleibt in der Geometrie erhalten.
+Kreisbögen können in der Projektion durch Strecken angenähert sein.
+Die Messungen sind Gleitkommaberechnungen. IQL überführt die Ergebnisse
+für Vergleiche, Gruppierung und Aggregate in DECIMAL(38,18). Fehlende
+Geometrien und Abstände zu leeren Geometrien ergeben NULL. Zahlenliterale
+stehen in der Einheit des Messwerts. Vergleiche mit Attributen setzen
+Meter bzw. Quadratmeter ohne Umrechnung voraus.
+
+Für eine reine Umkreissuche mit eingeschlossener Grenze ist
+`WITHIN_DISTANCE` dem Ausdruck `DISTANCE(...) <= radius` vorzuziehen.
+DuckDB kann bei der Umkreissuche den räumlichen Index verwenden.
+
+```sql
+SELECT g.EGID, DISTANCE(g.Geometrie, POINT(2606000, 1227500)) AS Abstand
+FROM Gebaeude g
+WHERE WITHIN_DISTANCE(g.Geometrie, POINT(2606000, 1227500), 500)
+ORDER BY Abstand
+```
+
 WITHIN_DISTANCE verwendet einen Punkt und einen nichtnegativen Abstand in
 Metern in LV95 (EPSG:2056). Die Zahlen müssen endlich sein. Es gibt keine
 Transformation. Diese Filter benötigen DuckDB Spatial.

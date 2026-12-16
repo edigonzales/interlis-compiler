@@ -148,6 +148,14 @@ bleibt unverändert.
 `ExplorerQueries` begrenzt die Vorschau und bietet daneben natives
 schreibgeschütztes SQL an.
 
+Die IQL-Erweiterungen für Sammlungen, STATE, Aggregate und räumliche
+Messungen verwenden die bestehenden Tabellen und Cursor-Typen.
+Messwerte sind berechnete NUMBER-Spalten ohne Modellattribut. Der Binder
+prüft ihre Einheit. Messungen und räumliche Vergleiche verwenden die native
+Geometrie und prüfen Projektionen und CRS im jeweiligen Abfragekontext.
+Die neuen Funktionen werden nur in Aufrufsyntax erkannt. Das Speicherformat
+und die Versionen der veröffentlichten Verträge bleiben unverändert.
+
 Die Cursor- und Navigationsmethoden erweitern die Java-API des lokalen
 Explorer-Moduls. Die bisherigen Einstiegspunkte und Preview-Records bleiben
 erhalten. Verhaltensänderungen betreffen die beschriebenen IQL-Korrekturen,

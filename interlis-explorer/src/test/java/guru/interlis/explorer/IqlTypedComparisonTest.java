@@ -37,11 +37,15 @@ class IqlTypedComparisonTest {
             MODEL TypedComparison AT "https://example.org" VERSION "1" =
               XMLNS "urn:typed-comparison";
               UNIT Kilometre [km] = 1000 [INTERLIS.m];
+                SquareMetre [m2] = (INTERLIS.m * INTERLIS.m);
+              DOMAIN P = COORD 0.00..100.00, 0.00..100.00;
               DOMAIN State = (active, open);
                 ExtendedState EXTENDS State = (waiting);
                 UnrelatedState = (active, closed);
               TOPIC Data =
                 CLASS Item =
+                  area : 0..100 [m2];
+                  shape : SURFACE WITH (STRAIGHTS) VERTEX P WITHOUT OVERLAPS > 0.01;
                   length : 0..100 [INTERLIS.m];
                   width : 0..200 [INTERLIS.m];
                   duration : 0..100 [INTERLIS.s];
@@ -61,6 +65,9 @@ class IqlTypedComparisonTest {
     @Test
     void rejectsIncompatibleAttributesBeforeSqlExecution() {
         var plan = plan();
+        Iql.compile(plan, SELECT + "AREA(shape) = area AND DISTANCE(shape, POINT(0,0)) = length", 10);
+        assertComparisonError(plan, "AREA(shape) = length", "matching units");
+        assertComparisonError(plan, "lengthKm = DISTANCE(shape, POINT(0,0))", "matching units");
         assertComparisonError(plan, "length = duration", "matching units");
         assertComparisonError(plan, "length = lengthKm", "requires unit conversion");
         assertComparisonError(plan, "unitless = length", "matching units");

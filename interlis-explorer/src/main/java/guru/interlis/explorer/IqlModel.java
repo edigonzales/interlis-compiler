@@ -4,6 +4,9 @@ import guru.interlis.model.CardinalityUpper;
 import guru.interlis.model.ComparisonOperator;
 import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.EnumerationType;
+import guru.interlis.model.GeometryType;
+import guru.interlis.model.Origin;
+import guru.interlis.model.UnitSymbol;
 import guru.interlis.model.ReferenceType;
 import guru.interlis.model.RelationDecision;
 import guru.interlis.model.StructureValueType;
@@ -170,6 +173,22 @@ final class IqlModel {
 
     TypeDescriptor type(AttributeSlot attribute) {
         return type(plan.type(attribute.effectiveType()).known().orElseThrow());
+    }
+
+    static boolean isSurface(TypeDescriptor type) {
+        return type instanceof GeometryType geometry && switch (geometry.geometryKind()) {
+            case AREA, SURFACE, MULTIAREA, MULTISURFACE -> true;
+            case POLYLINE, MULTIPOLYLINE -> false;
+        };
+    }
+
+    boolean metricUnit(SymbolId id, boolean area) {
+        var symbol = plan.schema().semanticGraph().symbol(id).orElseThrow();
+        if (!area) return symbol.origin() instanceof Origin.PredefinedOrigin builtin
+                && builtin.key().equals("INTERLIS.m");
+        return symbol instanceof UnitSymbol unit && unit.components().size() == 2
+                && unit.components().stream().allMatch(c -> c.operator() == UnitSymbol.Operator.MULTIPLY
+                        && metricUnit(c.unit(), false));
     }
 
     boolean relatedEnumerations(EnumerationType left, EnumerationType right) {

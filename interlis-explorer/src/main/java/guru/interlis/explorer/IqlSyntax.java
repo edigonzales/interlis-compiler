@@ -26,7 +26,7 @@ final class IqlSyntax {
     }
 
     sealed interface Expression permits Path, Function, AggregateCall, Literal, Test, Not, Comparison, In, Between,
-            TextSearch, Junction, Exists, Intersects, WithinDistance {}
+            Measurement, SpatialRelation, TextSearch, Junction, Exists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION }
     enum State { MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
@@ -50,6 +50,9 @@ final class IqlSyntax {
     record Junction(Expression left, String operator, Expression right) implements Expression {}
     record Exists(Path path, ElementFilter filter) implements Expression {}
     record Intersects(Path path, List<Double> box, String operation) implements Expression {}
+    record SpatialRelation(Path path, Path other, String operation) implements Expression {}
+    record Point(double x, double y) {}
+    record Measurement(Token name, Path path, Point point) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
     enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
     /** A null argument denotes COUNT(*). */
@@ -63,7 +66,7 @@ final class IqlSyntax {
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  List<Expression> group, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME", "STATE");
+    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME", "STATE", "AREA", "LENGTH", "DISTANCE");
 
     private static final Pattern NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     private static final int MAX_TOKENS = 1024;
@@ -339,11 +342,14 @@ final class IqlSyntax {
         return new ElementFilter(alias, filter, signature);
     }
 
-    private Intersects intersects(String operation) {
+    private Expression intersects(String operation) {
         Path path = path();
         require(",");
-        require("BOX");
-        require("(");
+        if (!takeCall("BOX")) {
+            Path other = path();
+            require(")");
+            return new SpatialRelation(path, other, operation);
+        }
         var coordinates = new ArrayList<Double>(4);
         Token start = peek();
         for (int i = 0; i < 4; i++) {
@@ -362,12 +368,7 @@ final class IqlSyntax {
         Path path = path();
         require(",");
         Token anchor = peek();
-        require("POINT");
-        require("(");
-        double x = finiteNumber("POINT coordinates must be finite");
-        require(",");
-        double y = finiteNumber("POINT coordinates must be finite");
-        require(")");
+        Point point = point();
         require(",");
         Token radiusToken = peek();
         var exact = numericArgument();
@@ -375,7 +376,17 @@ final class IqlSyntax {
         if (!Double.isFinite(radius)) throw radiusToken.error("Radius must be finite");
         if (exact.signum() < 0) throw radiusToken.error("Radius must be non-negative");
         require(")");
-        return new WithinDistance(path, anchor, x, y, radius);
+        return new WithinDistance(path, anchor, point.x(), point.y(), radius);
+    }
+
+    private Point point() {
+        require("POINT");
+        require("(");
+        double x = finiteNumber("POINT coordinates must be finite");
+        require(",");
+        double y = finiteNumber("POINT coordinates must be finite");
+        require(")");
+        return new Point(x, y);
     }
 
     private double finiteNumber(String message) {
@@ -461,6 +472,15 @@ final class IqlSyntax {
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {
                 Path path = path();
+                if (name.is("AREA") || name.is("LENGTH") || name.is("DISTANCE")) {
+                    Point point = null;
+                    if (name.is("DISTANCE")) {
+                        require(",");
+                        point = point();
+                    }
+                    require(")");
+                    return new Measurement(name, path, point);
+                }
                 ElementFilter filter = name.is("ELEMENT_COUNT") ? elementFilter() : null;
                 require(")");
                 return new Function(name, path, filter);
