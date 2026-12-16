@@ -126,7 +126,8 @@ class IqlSyntaxCompletionTest {
         assertEquals(List.of("e"), texts(plan, first + " EXPAND |"));
         assertEquals(List.of("children"), texts(plan, first + " EXPAND e.chi|ldren AS c"));
         assertTrue(texts(plan, first + " EXPAND u.|").isEmpty());
-        assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.me|mbers) > 0").isEmpty());
+        assertEquals(List.of("members"), texts(plan, query + " WHERE ELEMENT_COUNT(u.me|mbers) > 0"));
+        assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.la|bel) > 0").isEmpty());
         assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u.entries AS e"));
         assertEquals(List.of("total"), texts(plan, "SELECT u.label, COUNT(*) AS total FROM Unique u "
                 + "GROUP BY u.label ORDER BY to|tal DESC"));

@@ -51,6 +51,10 @@ final class IqlModel {
         return roles.size() == 1 && attribute.isEmpty() ? Optional.of(roles.getFirst()) : Optional.empty();
     }
 
+    Optional<ObjectDescriptor> collectionTarget(Role role) {
+        return role.multiple() ? commonTarget(role.target().role().targetRoots()) : Optional.empty();
+    }
+
     Optional<ObjectDescriptor> target(Member member) {
         return switch (member) {
             case Attribute a -> target(a.type());

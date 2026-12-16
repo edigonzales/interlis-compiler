@@ -110,7 +110,10 @@ bei vorhandenem Besitzer. Ein unerreichbarer Besitzer ergibt UNKNOWN.
 Ein unmögliches Datum bleibt über die Kombination aus Text und fehlendem
 Datumswert als INVALID erkennbar. Gruppierung und DISTINCT berücksichtigen
 dieselben Zustände. EXPAND, EXISTS und ELEMENT_COUNT verwenden die gespeicherten
-Sammlungselemente und erhalten auch doppelte BAG-Einträge.
+Sammlungselemente und erhalten auch doppelte BAG-Einträge. Bei mehrwertigen
+Rollen verwenden alle drei Operationen dieselben typkompatiblen, eindeutig
+aufgelösten Linkvorkommen. Die Erweiterung von ELEMENT_COUNT ist additiv
+und benötigt keine Änderung am Store oder an veröffentlichten Verträgen.
 
 Der Import verwendet eine eigene Transaktion bis einschliesslich
 Referenzauflösung, Geometrieprojektion und Indizes. Fehler und erkannter

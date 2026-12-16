@@ -80,6 +80,7 @@ final class IqlSql {
     }
     private record Computed(Kind kind, String sql) implements Binding {}
     private record CollectionRows(String from, String restriction, Binding element, Position position) {}
+    private record RoleKey(String owner, IqlModel.Role role) {}
     private record RoleRows(String from, String restriction, Row target, String endpoint) {}
     private record ExpandedScope(Scope scope, String order, Occurrence occurrence) {}
 
@@ -102,6 +103,7 @@ final class IqlSql {
         private final Map<Occurrence, String> projectedGeometries = new HashMap<>();
         private final Map<Occurrence, String> projectedStates = new HashMap<>();
         private final Map<Occurrence, String> collectionCounts = new HashMap<>();
+        private final Map<RoleKey, String> roleCounts = new HashMap<>();
         private final Map<String, String> endpoints = new HashMap<>();
         private final Map<String, Row> navigations = new HashMap<>();
         private final Map<Occurrence, String> references = new HashMap<>();
@@ -305,6 +307,7 @@ final class IqlSql {
         if (function.name().is("ELEMENT_COUNT")) {
             var path = function.path();
             var field = value(resolve(scope, path), path.last());
+            if (field.role() != null) return new Computed(Kind.NUMBER, roleCount(scope, field));
             String counts = projectionTable(scope, field, scope.collectionCounts,
                     "(SELECT source_position, collection_path AS value_path, count(*) AS n"
                             + " FROM collection_element GROUP BY source_position, collection_path)");
@@ -477,16 +480,24 @@ final class IqlSql {
                 .filter(member -> shortName(member).equals(shortName(slot))).findFirst().orElse(null)).sql();
     }
 
+    private String roleCount(Scope scope, Value value) {
+        var key = new RoleKey(value.owner().position(), value.role());
+        return scope.roleCounts.computeIfAbsent(key, ignored -> {
+            var rows = roleRows(value);
+            String count = alias();
+            scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + rows.from()
+                    + " WHERE " + rows.restriction() + ") " + count + " ON TRUE");
+            return count + ".n";
+        });
+    }
+
     private String project(Scope scope, Binding binding) {
         if (binding instanceof Row row) return row.identity();
         if (binding instanceof Position position) return position.sql();
         if (binding instanceof Computed computed) return computed.sql();
         var value = (Value) binding;
         if (value.role() != null) {
-            if (value.role().multiple()) {
-                var rows = roleRows(value);
-                return "(SELECT count(*) FROM " + rows.from() + " WHERE " + rows.restriction() + ")";
-            }
+            if (value.role().multiple()) return roleCount(scope, value);
             return endpoint(scope, value) + ".identity_key";
         }
         return switch (value.type()) {

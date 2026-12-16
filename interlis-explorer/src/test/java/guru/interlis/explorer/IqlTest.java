@@ -659,6 +659,48 @@ class IqlTest {
     }
 
     @Test
+    void countsNavigableRoleOccurrencesOnEachOwnerIncludingInheritedRoles() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("END Parent;", "END Parent; CLASS Child EXTENDS Parent = END Child;"));
+        var file = loadText(plan, Files.readString(fixture("relations-demo.xtf"))
+                .replace("<Parent i:tid=", "<Child i:tid=").replace("</Parent>", "</Child>")
+                .replace("</Data>", """
+                        <Parent i:tid="p2"/>
+                        <Parent i:tid="p3"/>
+                        <Review i:tid="r2"><subject i:ref="i1"/><reviewer i:ref="p1"/></Review>
+                        <Review i:tid="r3"><subject i:ref="missing"/><reviewer i:ref="p1"/></Review>
+                        <Review i:tid="r4"><subject i:ref="p1"/><reviewer i:ref="p2"/></Review>
+                        </Data>
+                        """));
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("p1", "2", "2", "1"), List.of("p2", "0", "0", "0"),
+                    List.of("p3", "0", "0", "0")), execute(queries, """
+                    SELECT TID(p), p.subject, ELEMENT_COUNT(p.subject) AS n, ELEMENT_COUNT(p.items)
+                    FROM Parent p ORDER BY n DESC
+                    """).rows());
+            assertEquals(List.of(List.of("2", "1"), List.of("0", "2")), execute(queries, """
+                    SELECT ELEMENT_COUNT(p.subject), COUNT(*) FROM Parent p
+                    WHERE ELEMENT_COUNT(subject) >= 0 GROUP BY ELEMENT_COUNT(subject)
+                    ORDER BY ELEMENT_COUNT(p.subject) DESC
+                    """).rows());
+            assertEquals(List.of(List.of("2.000000000000000000")), execute(queries, """
+                    SELECT SUM(ELEMENT_COUNT(i.details.owner.subject)) FROM Item i WHERE i.details.owner.title = 'Parent'
+                    """).rows());
+            assertEquals(List.of(List.of("2")), execute(queries, """
+                    SELECT COUNT(*) FROM Parent p EXPAND p.subject AS s
+                    """).rows());
+        }
+        for (var input : List.of("SELECT ELEMENT_COUNT(i.parent) FROM Item i",
+                "SELECT ELEMENT_COUNT(r.subject) FROM Review r")) {
+            var problem = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, input, 100));
+            assertEquals(Iql.Code.BINDING, problem.code());
+            assertEquals(input.substring(input.indexOf('.') + 1, input.indexOf(')')),
+                    input.substring(problem.start(), problem.end()));
+        }
+    }
+
+    @Test
     void navigatesLinkEndsAndExpandsInDeclaredRoleOrder() throws Exception {
         var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
                 .replace("subject --", "subject (ORDERED) --"));

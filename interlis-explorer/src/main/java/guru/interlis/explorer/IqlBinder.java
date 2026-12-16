@@ -197,7 +197,10 @@ final class IqlBinder {
         var fn = (Function) expression;
         var type = path(scope, fn.path());
         if (fn.name().is("ELEMENT_COUNT")) {
-            if (!(type.value() instanceof CollectionType)) throw fn.path().last().error("ELEMENT_COUNT requires a LIST or BAG");
+            if (!(type.value() instanceof CollectionType)
+                    && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {
+                throw fn.path().last().error("ELEMENT_COUNT requires a LIST, BAG or navigable multi-valued role");
+            }
             return Type.computed(Kind.NUMBER);
         }
         if (type.row() == null || type.row().kind() == SymbolKind.STRUCTURE || fn.path().segments().size() != 1) {

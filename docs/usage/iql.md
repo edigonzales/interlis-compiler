@@ -87,8 +87,12 @@ Verschachtelungsebenen im Prädikat.
 - Ohne Alias gilt der letzte Teil des Quellnamens. `SELECT *` folgt der
   effektiven Reihenfolge der übertragbaren Slots. Einzelne Strukturen und
   Referenzen lassen sich direkt über Punkte verfolgen.
-- `ELEMENT_COUNT(i.details)` zählt LIST- und BAG-Einträge, ein fehlendes
-  Feld ergibt 0. LIST-Positionen beginnen bei 1. Ein BAG erhält Duplikate
+- `ELEMENT_COUNT(path)` zählt je Besitzer die LIST- oder BAG-Einträge oder die
+  navigierbaren Vorkommen einer mehrwertigen Rolle wie bei `EXPAND`.
+  Ein fehlendes Feld oder kein erreichbares Ziel ergibt 0. Eine explizit
+  undefinierte oder fehlerhafte Sammlung ergibt NULL. Einwertige Rollen
+  und einzelne Rollenenden eines Assoziationsobjekts sind keine Sammlungen.
+  LIST-Positionen beginnen bei 1. Ein BAG erhält Duplikate
   und erlaubt kein AT. Jedes weitere EXPAND beginnt beim vorherigen Alias.
 - Eine Rollenprojektion auf einem **Link** liefert den Schlüssel des
   Teilnehmers, auch bei einer n:m-Beziehung. Beim impliziten Ende verwendet
@@ -104,6 +108,16 @@ Verschachtelungsebenen im Prädikat.
   mit Link-ID als weiterem Schlüssel. Für Objekte gilt die Transferreihenfolge.
   ORDER BY hat Vorrang, Nullwerte kommen in beiden Richtungen zuletzt.
   Ein SELECT-Alias darf als Sortierschlüssel dienen.
+
+Die folgende DMAV-Abfrage ergibt eine Zeile je Grundstück mit mehreren
+Liegenschaften. `COUNT(*)` würde dagegen die Ergebniszeilen zählen.
+
+```sql
+SELECT g.Nummer, ELEMENT_COUNT(g.Liegenschaft) AS Anzahl
+FROM Grundstueck g
+WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
+ORDER BY Anzahl DESC
+```
 
 ## Wertzustände
 

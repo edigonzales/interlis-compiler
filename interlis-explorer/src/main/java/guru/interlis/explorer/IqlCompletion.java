@@ -30,7 +30,7 @@ final class IqlCompletion {
     private record CollectionTarget(ObjectDescriptor type, TypeDescriptor value, String description, boolean ordered) {}
     private record Expansion(List<Source> visible, Source previous, int keyword, int pathEnd, CollectionTarget target,
                              Source element, int aliasEnd, Source position, boolean hasPosition, int next) {}
-    private enum FieldKind { ANY, COLLECTION, ATTRIBUTE_COLLECTION, GEOMETRY, OBJECT_ALIAS, TEXT }
+    private enum FieldKind { ANY, COLLECTION, GEOMETRY, OBJECT_ALIAS, TEXT }
 
     private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS",
             "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
@@ -148,8 +148,7 @@ final class IqlCompletion {
             if (at(function, "WITHIN") || at(function, "DISJOINT") || at(function, "GEOMETRY") || at(function, "INTERSECTS") || at(function, "WITHIN_DISTANCE")) {
                 return FieldKind.GEOMETRY;
             }
-            if (at(function, "EXISTS")) return FieldKind.COLLECTION;
-            if (at(function, "ELEMENT_COUNT")) return FieldKind.ATTRIBUTE_COLLECTION;
+            if (at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return FieldKind.COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return FieldKind.TEXT;
             if (at(function, "CLASSNAME") || at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
         }
@@ -213,7 +212,7 @@ final class IqlCompletion {
         var roles = model.roles(effective);
         for (var role : roles) {
             String name = shortName(role.target());
-            boolean navigable = model.commonTarget(role.target().role().targetRoots()).isPresent()
+            boolean navigable = (role.multiple() ? model.collectionTarget(role) : model.target(role)).isPresent()
                     && model.attribute(effective, name).isEmpty()
                     && roles.stream().filter(other -> shortName(other.target()).equals(name)).count() == 1;
             if (kind == FieldKind.ANY || navigable && (!role.multiple() || kind == FieldKind.COLLECTION)) {
@@ -225,7 +224,7 @@ final class IqlCompletion {
     private boolean suggestAttribute(TypeDescriptor type, FieldKind kind) {
         if (kind == FieldKind.ANY || model.target(type).isPresent()) return true;
         return switch (kind) {
-            case COLLECTION, ATTRIBUTE_COLLECTION -> type instanceof CollectionType;
+            case COLLECTION -> type instanceof CollectionType;
             case GEOMETRY -> type instanceof GeometryType || type instanceof CoordinateType;
             case TEXT -> type instanceof TextType;
             default -> false;
@@ -342,8 +341,8 @@ final class IqlCompletion {
             return new CollectionTarget(model.target(element).orElse(null), element,
                     collection.collectionKind().name() + " element", collection.collectionKind() == CollectionKind.LIST);
         }
-        if (member instanceof IqlModel.Role role && role.multiple()) {
-            return model.commonTarget(role.target().role().targetRoots())
+        if (member instanceof IqlModel.Role role) {
+            return model.collectionTarget(role)
                     .map(target -> new CollectionTarget(target, null, "Role target", role.target().role().ordered())).orElse(null);
         }
         return null;
