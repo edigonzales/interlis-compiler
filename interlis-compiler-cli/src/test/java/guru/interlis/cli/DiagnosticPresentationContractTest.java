@@ -21,7 +21,7 @@ class DiagnosticPresentationContractTest {
     @Test void checkAndCompileUseRequestDiagnosticsWhileAnalyzeRetainsAll() throws Exception {
         Files.writeString(directory.resolve("mixed.ili"), "INTERLIS 2.4;" + GOOD + BAD);
         for (var command : List.of("check", "compile", "diagram")) {
-            var run = run(command, "--root", "Good", "mixed.ili");
+            var run = run(command, "--quiet", "--root", "Good", "mixed.ili");
             assertEquals(0, run.result.exitCode(), run.err); assertTrue(run.err.isEmpty(), run.err);
             assertTrue(run.result.diagnostics().isEmpty());
         }
@@ -34,9 +34,9 @@ class DiagnosticPresentationContractTest {
     @Test void explicitSourcesAndWarningsRespectModelBoundaries() throws Exception {
         Files.writeString(directory.resolve("good.ili"), "INTERLIS 2.4;" + GOOD);
         Files.writeString(directory.resolve("bad.ili"), "INTERLIS 2.4;" + BAD);
-        assertTrue(run("check", "--root", "Good", "good.ili", "bad.ili").err.isEmpty());
+        assertTrue(run("check", "--quiet", "--root", "Good", "good.ili", "bad.ili").err.isEmpty());
         Files.writeString(directory.resolve("warnings.ili"), "INTERLIS 2.4;" + GOOD + "MODEL Other AT \"x\" VERSION \"1\" = TOPIC T(ABSTRACT,ABSTRACT)=END T;END Other.");
-        var foreign = run("check", "--warnings", "reject", "--root", "Good", "warnings.ili");
+        var foreign = run("check", "--quiet", "--warnings", "reject", "--root", "Good", "warnings.ili");
         assertEquals(0, foreign.result.exitCode()); assertTrue(foreign.err.isEmpty());
         assertEquals(CliTermination.WARNINGS_REJECTED, run("check", "--warnings", "reject", "--root", "Other", "warnings.ili").result.termination());
         var diagram = run("diagram", "--root", "Other", "--diagnostic-language", "de", "warnings.ili");
@@ -57,7 +57,7 @@ class DiagnosticPresentationContractTest {
         var original = Path.of(System.getProperty("repo.root"), "testdata/compiler/name-resolution/SO_AGI_DataCatalog_Base_20260529.ili");
         var bytes = Files.readAllBytes(original);
         assertEquals("fbb1bccc0e84795284f9fb1a3c0be9e6db516c3c4b8ae43ad2f856cf70948431", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-        var en = run("check", "--diagnostic-context", original.toString()); var de = run("check", "--diagnostic-context", "--diagnostic-language", "de", original.toString());
+        var en = run("check", "--quiet", "--diagnostic-context", original.toString()); var de = run("check", "--quiet", "--diagnostic-context", "--diagnostic-language", "de", original.toString());
         assertEquals(0, en.result.exitCode(), en.err);
         assertEquals(0, de.result.exitCode(), de.err);
         assertTrue(en.result.diagnostics().isEmpty());
@@ -107,7 +107,7 @@ class DiagnosticPresentationContractTest {
         var stderr = new ByteArrayOutputStream();
         var foreign = new CliEnvironment(inside, InputStream.nullInputStream(), new PrintStream(OutputStream.nullOutputStream()),
                 new PrintStream(stderr, true, StandardCharsets.UTF_8), Map.of());
-        var result = new DefaultCompilerCli().run(List.of("check", second.toString()), foreign, CancellationToken.none());
+        var result = new DefaultCompilerCli().run(List.of("check", "--quiet", second.toString()), foreign, CancellationToken.none());
         var diagnostic = result.diagnostics().getFirst();
         String displayed = stderr.toString(StandardCharsets.UTF_8);
         assertTrue(displayed.startsWith("Error: " + second + ":2:"), displayed);

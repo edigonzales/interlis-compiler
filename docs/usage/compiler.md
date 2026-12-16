@@ -51,9 +51,16 @@ keine weiteren Modelldateien.
 "$compiler" check testdata/models/base24.ili
 ```
 
-Bei Erfolg zeigt das Terminal keine Meldung. Die Standardausgabe (stdout)
-und die Fehlerausgabe (stderr) bleiben leer. Der Exitcode ist `0`.
+Bei Erfolg zeigt der Compiler auf stderr seine Version und den Abschluss
+mit Uhrzeit. Die Standardausgabe (stdout) bleibt leer. Der Exitcode ist `0`.
 Der Befehl `compile` ist gleichwertig zu `check`.
+
+Mit `--quiet` blendest du die Laufmeldungen aus. Warnungen und Fehler
+erscheinen weiterhin. Bei diesem Modell bleiben beide Ausgaben leer.
+
+```sh
+"$compiler" check --quiet testdata/models/base24.ili
+```
 
 ## 2. Ein Modell mit Importen prüfen
 
@@ -71,7 +78,8 @@ Für mehrere gewünschte Modelle kannst du `--root` wiederholen.
   testdata/models/survey24.ili testdata/models/base24.ili
 ```
 
-Auch hier bleiben stdout und stderr leer. Der Exitcode ist `0`.
+Da beide Dateien vorliegen, zeigt der Compiler nur Version und Abschluss
+auf stderr. stdout bleibt leer. Der Exitcode ist `0`.
 
 ## 3. Eine Fehlermeldung lesen
 
@@ -138,7 +146,7 @@ mit Mermaid-Unterstützung wie unten darstellt. Die binäre Assoziation
 beiden Enden.
 
 ```sh
-"$compiler" diagram --format mermaid --root Survey \
+"$compiler" diagram --quiet --format mermaid --root Survey \
   testdata/models/survey24.ili testdata/models/base24.ili
 ```
 
@@ -202,7 +210,8 @@ XML
 "$compiler" check --repository "$repo" --root Survey --cache "$demo/cache"
 ```
 
-Die Prüfung endet mit Exitcode `0`. stdout und stderr bleiben leer.
+Die Prüfung endet mit Exitcode `0`. Die Suche und die Auswahl der Modelle
+erscheinen auf stderr. stdout bleibt leer.
 
 ### Eine Auswahl für spätere Läufe speichern
 
@@ -220,8 +229,8 @@ Läufen weiter bearbeiten.
   --read-lock "$demo/survey.lock.xml" --offline
 ```
 
-Beide Aufrufe enden mit Exitcode `0` und ohne Ausgabe auf stdout oder
-stderr. Hier ist ein Ausschnitt aus dem Lock mit gekürztem Pfad.
+Beide Aufrufe enden mit Exitcode `0`. Auf stderr siehst du das Schreiben
+und Lesen des Locks. Hier ist ein Ausschnitt aus dem Lock mit gekürztem Pfad.
 
 ```xml
 <interlis-resolution-lock version="2" profile="ili2c-5.6.9">
@@ -261,7 +270,8 @@ sha256() {
   --source-pin "$(file_uri "$repo/ilimodels.xml")" "$(sha256 "$repo/ilimodels.xml")"
 ```
 
-Der Aufruf endet mit Exitcode `0`. stdout und stderr bleiben leer.
+Der Aufruf endet mit Exitcode `0`. stdout bleibt leer. Auf stderr erscheinen
+die Pins ohne Prüfsummen.
 
 ## Weitere Befehle
 

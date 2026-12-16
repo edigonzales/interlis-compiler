@@ -11,6 +11,7 @@ import java.util.*;
 
 /** Explicit UTF-8 properties configuration: CLI overrides file, then profile defaults. */
 public final class ConfigurationLoader {
+    static final String PROFILE = "cli-standard/v2";
     /** Setting provenance, without retaining configuration text or credentials. */
     public enum Origin { CLI, CONFIGURATION_FILE, PROFILE_DEFAULT }
 
@@ -107,7 +108,7 @@ public final class ConfigurationLoader {
     /** Deterministic explanatory JSON; URI credentials and queries are redacted. */
     public String explain(ResolvedConfiguration configuration) {
         Objects.requireNonNull(configuration, "configuration");
-        var output = new StringBuilder("{\"profile\":\"cli-standard/v1\",\"settings\":{");
+        var output = new StringBuilder("{\"profile\":\"" + PROFILE + "\",\"settings\":{");
         boolean first = true;
         for (var entry : configuration.origins().entrySet()) {
             if (!first) output.append(',');

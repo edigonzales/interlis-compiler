@@ -59,7 +59,7 @@ class CliInputValidationContractTest {
 
     @Test void explicitInvalidUtf8IsStructuredInJson() throws Exception {
         Files.write(directory.resolve("invalid.ili"), new byte[] {(byte) 0xC3, 0x28});
-        var run = run(List.of("check", "--json", "--verbose", "invalid.ili"));
+        var run = run(List.of("check", "--json", "invalid.ili"));
         assertEquals(CliTermination.OPERATIONAL_FAILURE, run.result.termination());
         assertEquals(1, run.result.exitCode());
         assertTrue(run.err.isEmpty(), run.err);

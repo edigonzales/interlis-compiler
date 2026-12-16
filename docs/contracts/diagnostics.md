@@ -386,7 +386,8 @@ weiterhin am Gate wirksam. Observerfehler ändern kein Ladeergebnis.
 <a id="cacheinformationen-im-gemeinsamen-meldungsstil"></a>
 ## Menschliche Laufmeldungen
 
-`--verbose` zeigt auf stderr die Produktversion mit abgekürzter Buildrevision,
+Im Profil `cli-standard/v2` zeigen `check`, `compile`, `analyze` und `diagram`
+im Textmodus standardmässig auf stderr die Produktversion mit abgekürzter Buildrevision,
 lokale Verzeichnissuchen, Repositorysuchen, Modellauswahlen, tatsächliche
 Downloads, gelesene Modellcachedateien und den Laufabschluss mit lokaler
 Uhrzeit. Die CLI erzeugt diese Meldungen direkt bei den beobachteten
@@ -400,6 +401,7 @@ Die [Repositoryregeln](repositories.md#cache-nach-ili2c) beschreiben den Cache.
 Fatale lokale Ladefehler verwenden `ILI-RES-0003` mit Quellen-URI und
 typisiertem Ladegrund. Der Diagnosekatalog v4 definiert die strukturierten
 Codes und Argumente. `--diagnostic-context` ergänzt Quellausschnitte,
-verwandte Fundstellen und Hinweise unabhängig von `--verbose`.
+verwandte Fundstellen und Hinweise unabhängig von `--quiet`. Dieser Schalter
+unterdrückt ausschliesslich die Laufmeldungen einschliesslich Banner und Abschluss.
 Bei einem Abbruch erhält der Textmodus den typisierten Abbruchgrund als
 lokalisierte Meldung, auch wenn der Compiler keine Diagnosen liefert.

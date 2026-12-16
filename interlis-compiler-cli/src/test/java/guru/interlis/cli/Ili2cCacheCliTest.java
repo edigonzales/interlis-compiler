@@ -13,11 +13,11 @@ class Ili2cCacheCliTest {
 
     @Test void coldLoadsEachInputOnceAndWarmRunUsesNoNetwork() throws Exception {
         String base=fixture.repository();
-        var cold=fixture.run("check","Projekt.ili","--repository",base,"--verbose");
+        var cold=fixture.run("check","Projekt.ili","--repository",base);
         fixture.success(cold);
         assertEquals(2,fixture.requests.get(),cold.err());
         int before=fixture.requests.get();
-        var warm=fixture.run("check","Projekt.ili","--repository",base,"--verbose");
+        var warm=fixture.run("check","Projekt.ili","--repository",base);
         fixture.success(warm); assertEquals(before,fixture.requests.get(),warm.err());
         assertTrue(cold.err().contains("Info: download  <" + base + "Basis.ili>"), cold.err());
         assertTrue(warm.err().contains("Info: selected  <Basis> (1)"), warm.err());

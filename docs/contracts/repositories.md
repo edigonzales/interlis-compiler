@@ -492,7 +492,7 @@ heruntergeladene Bytes bleiben für den laufenden Zugriff verwendbar.
 Die CLI stellt eine operative Warnung dar und erhält die fachliche
 Gateentscheidung.
 
-Die menschliche CLI-Ausgabe zeigt mit `--verbose` tatsächlich ausgeführte
+Die menschliche CLI-Ausgabe zeigt standardmässig tatsächlich ausgeführte
 lokale Suchen, Repositorysuchen, Modellauswahlen und Downloads in
 Ereignisreihenfolge. Eine Modellauswahl nennt Modellname, Version und
 bereinigte Quelladresse auf einer Zeile. `scan` erscheint einmal pro
@@ -505,7 +505,8 @@ steht die ursprüngliche Quelle auf der Fortsetzungszeile. Treffer auf
 Metadaten und gewöhnliche Cachefehlschläge stehen in der strukturierten
 Laufbeobachtung. Die CLI zeigt explizite Pins ohne
 Prüfsumme und meldet Lockoperationen. Historische Suchschritte eines Locks
-bleiben als strukturierte Provenienz verfügbar.
+bleiben als strukturierte Provenienz verfügbar. `--quiet` unterdrückt die
+Laufmeldungen und erhält die Repositorydiagnosen und die Laufbeobachtung.
 
 <a id="quellenbezogene-cachebeobachtung"></a>
 ## Quellenbezogene Cachebeobachtung

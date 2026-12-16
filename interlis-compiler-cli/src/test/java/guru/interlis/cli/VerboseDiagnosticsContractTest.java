@@ -39,14 +39,21 @@ class VerboseDiagnosticsContractTest {
                 + (body.isEmpty() ? "" : separator + body + separator)
                 + footer + " " + RUN_TIME + separator;
     }
-    @Test void allDiagnosticCommandsDefaultToHeaderAndContextRestoresDetails() throws Exception {
+    private Run diagnostics(String command, String... args) {
+        var options = new ArrayList<>(List.of(command));
+        if (!command.equals("format")) options.add("--quiet");
+        options.addAll(List.of(args));
+        return run(options.toArray(String[]::new));
+    }
+
+    @Test void diagnosticContextIsIndependentOfRunMessages() throws Exception {
         Files.writeString(directory.resolve("conflict.ili"), "INTERLIS 2.4;\nMODEL F AT \"x\" VERSION \"1\" =\nDOMAIN Office=TEXT*20;\nTOPIC Contacts=\nCLASS Office=END Office;END Contacts;END F.");
         Files.writeString(directory.resolve("syntax.ili"), "INTERLIS 2.4;\nMODEL Syntax AT \"x\" VERSION \"1\" = TOPIC");
         for (String command : List.of("check", "compile", "analyze", "diagram", "format")) {
             String file = command.equals("format") ? "syntax.ili" : "conflict.ili";
             for (String language : List.of("en", "de")) {
-                var compact = run(command, "--diagnostic-language", language, "--color=never", file);
-                var detailed = run(command, "--diagnostic-context", "--diagnostic-language", language, "--color=never", file);
+                var compact = diagnostics(command, "--diagnostic-language", language, "--color=never", file);
+                var detailed = diagnostics(command, "--diagnostic-context", "--diagnostic-language", language, "--color=never", file);
                 assertFalse(compact.result.diagnostics().isEmpty(), command);
                 assertEquals(compact.result.diagnostics(), detailed.result.diagnostics());
                 assertEquals(compact.result.exitCode(), detailed.result.exitCode()); assertEquals(compact.out, detailed.out);
@@ -58,23 +65,23 @@ class VerboseDiagnosticsContractTest {
                         : (german ? "Error: ...Compilerlauf fehlgeschlagen" : "Error: ...compiler run failed");
                 boolean format = command.equals("format");
                 assertEquals(format ? compact.err : framed(compact.err, footer),
-                        run(command, "--verbose", "--diagnostic-language", language, "--color=never", file).err);
+                        run(command, "--diagnostic-language", language, "--color=never", file).err);
                 assertTrue(detailed.err.contains(" | "), detailed.err);
                 if (!command.equals("format")) {
                     assertTrue(detailed.err.contains(language.equals("en") ? "Related location:" : "Verwandte Stelle:"));
                     assertTrue(detailed.err.contains(language.equals("en") ? "Hint:" : "Hinweis:"));
                 }
-                var color = run(command, "--verbose", "--diagnostic-context", "--diagnostic-language", language, "--color=always", file);
+                var color = run(command, "--diagnostic-context", "--diagnostic-language", language, "--color=always", file);
                 assertEquals(format ? detailed.err : framed(detailed.err, footer), ColorOutputContractTest.stripSgr(color.err));
-                var compactColor = run(command, "--diagnostic-language", language, "--color=always", file);
+                var compactColor = diagnostics(command, "--diagnostic-language", language, "--color=always", file);
                 assertEquals(compact.err, ColorOutputContractTest.stripSgr(compactColor.err));
             }
         }
     }
     @Test void successAndCancellationHaveDistinctVerboseFooters() throws Exception {
         Files.writeString(directory.resolve("good.ili"), "INTERLIS 2.4; MODEL F AT \"x\" VERSION \"1\"=END F.");
-        assertEquals("", run("check", "good.ili").err);
-        var success = run("check", "--verbose", "good.ili");
+        assertEquals("", run("check", "--quiet", "good.ili").err);
+        var success = run("check", "good.ili");
         assertEquals(0, success.result.exitCode());
         assertEquals(framed("", "Info: ...compiler run done"), success.err);
         var version = com.google.gson.JsonParser.parseString(run("version", "--json").out).getAsJsonObject();
@@ -88,13 +95,18 @@ class VerboseDiagnosticsContractTest {
         assertEquals(banner, success.err.lines().findFirst().orElseThrow());
 
         var cancelled = run(CancellationToken.requested(CancellationReason.DEADLINE_EXCEEDED),
-                "check", "--verbose", "good.ili");
+                "check", "good.ili");
         assertEquals(CliTermination.CANCELLED, cancelled.result.termination());
         assertEquals(framed("", "Error: compiler run cancelled: deadline exceeded"), cancelled.err);
-        var explain = run("check", "--verbose", "--explain-config");
+        var explain = run("check", "--explain-config");
         assertEquals(0, explain.result.exitCode());
         assertEquals("", explain.err);
-        var invalid = run("check", "--verbose", "--warnings", "invalid", "good.ili");
+        assertEquals("cli-standard/v2", com.google.gson.JsonParser.parseString(explain.out)
+                .getAsJsonObject().get("profile").getAsString());
+        var help = run("help");
+        assertTrue(help.out.contains("--quiet"));
+        assertFalse(help.out.contains("--verbose"));
+        var invalid = run("check", "--warnings", "invalid", "good.ili");
         assertEquals(2, invalid.result.exitCode());
         assertFalse(invalid.err.contains("Info: interlis-compiler"));
         assertFalse(invalid.err.contains("compiler run failed"));
@@ -103,12 +115,12 @@ class VerboseDiagnosticsContractTest {
         Files.writeString(directory.resolve("bad.ili"), "INTERLIS 2.4; MODEL F AT \"x\" VERSION \"1\"=DOMAIN D=Missing;END F.");
         Files.writeString(directory.resolve("good.ili"), "INTERLIS 2.4; MODEL F AT \"x\" VERSION \"1\"=END F.");
         for (String command : List.of("check", "compile", "analyze")) {
-            var a = run(command, "--json", "bad.ili"); var b = run(command, "--json", "--verbose", "--diagnostic-context", "bad.ili");
+            var a = run(command, "--json", "bad.ili"); var b = run(command, "--json", "--quiet", "--diagnostic-context", "bad.ili");
             assertEquals(a.out, b.out); assertTrue(b.err.isEmpty());
         }
         for (String format : List.of("mermaid", "plantuml", "json"))
             assertEquals(run("diagram", "--format", format, "good.ili").out,
-                    run("diagram", "--verbose", "--format", format, "good.ili").out);
+                    run("diagram", "--quiet", "--format", format, "good.ili").out);
         var diagramJson = run("diagram", "--format", "json", "good.ili");
         assertEquals(0, diagramJson.result.exitCode(), diagramJson.err);
         assertTrue(com.google.gson.JsonParser.parseString(diagramJson.out).isJsonObject());
@@ -116,14 +128,24 @@ class VerboseDiagnosticsContractTest {
         assertEquals(2, invalidDiagramJson.result.exitCode());
         assertTrue(invalidDiagramJson.err.contains("use --format json"));
         assertFalse(invalidDiagramJson.err.contains("source not found"));
-        assertEquals(run("format", "good.ili").out, run("format", "--verbose", "good.ili").out);
+        assertEquals(2, run("format", "--quiet", "good.ili").result.exitCode());
         for (String command : List.of("check", "compile", "analyze", "diagram", "format")) {
-            assertEquals(2, run(command, "--verbose", "--verbose", "missing.ili").result.exitCode());
+            var removed = run(command, "--verbose", "missing.ili");
+            assertEquals(2, removed.result.exitCode());
+            assertTrue(removed.err.contains("unsupported option: --verbose"), removed.err);
+            if (!command.equals("format")) {
+                assertEquals(2, run(command, "--quiet", "--quiet", "missing.ili").result.exitCode());
+                assertEquals(2, run(command, "--quiet=true", "missing.ili").result.exitCode());
+                assertEquals(2, run(command, "-q", "missing.ili").result.exitCode());
+            }
             assertEquals(2, run(command, "--verbose=true", "missing.ili").result.exitCode());
             assertEquals(2, run(command, "--diagnostic-context", "--diagnostic-context", "missing.ili").result.exitCode());
             assertEquals(2, run(command, "--diagnostic-context=true", "missing.ili").result.exitCode());
         }
-        for (String command : List.of("help", "version")) assertEquals(2, run(command,"--verbose").result.exitCode());
+        for (String command : List.of("help", "version")) {
+            assertEquals(2, run(command, "--verbose").result.exitCode());
+            assertEquals(2, run(command, "--quiet").result.exitCode());
+        }
         assertEquals(2, run("format","--repository","missing","missing.ili").result.exitCode());
     }
 
@@ -142,11 +164,15 @@ class VerboseDiagnosticsContractTest {
                         "Error: Compilerlauf abgebrochen: Hostanwendung wird beendet");
             };
             for (String language : List.of("en", "de")) {
-                var cancelled = run(CancellationToken.requested(reason), "check", "--diagnostic-language", language, "good.ili");
+                var cancelled = run(CancellationToken.requested(reason), "check", "--quiet", "--diagnostic-language", language, "good.ili");
                 assertEquals(4, cancelled.result.exitCode());
                 assertEquals("cancelled: " + reason, cancelled.result.output());
                 assertEquals("", cancelled.out);
-                assertEquals(List.of(expected.get(language.equals("de") ? 1 : 0)), cancelled.err.lines().toList());
+                String message = expected.get(language.equals("de") ? 1 : 0);
+                assertEquals(List.of(message), cancelled.err.lines().toList());
+                var standard = run(CancellationToken.requested(reason), "check", "--diagnostic-language", language, "good.ili");
+                assertEquals(4, standard.result.exitCode());
+                assertEquals(framed("", message), standard.err);
             }
         }
     }

@@ -109,17 +109,17 @@ class ColorOutputContractTest {
 
     @Test void capabilitySurvivesEffectiveEnvironmentAndJsonIsIdentical() throws Exception {
         Files.writeString(directory.resolve("bad.ili"), "INTERLIS 2.4; MODEL Bad AT \"x\" VERSION \"1\" = TOPIC T=CLASS C=value:Missing;END C;END T;END Bad.");
-        var plain = run(List.of("check","--color=never","bad.ili"), Map.of(),true);
+        var plain = run(List.of("check","--quiet","--color=never","bad.ili"), Map.of(),true);
         assertEquals(1,plain.result.exitCode()); assertFalse(plain.err.contains("\u001b"));
-        for (var args : List.of(List.of("check","bad.ili"), List.of("check","--color=auto","bad.ili"),List.of("check","--color=always","bad.ili"))) {
+        for (var args : List.of(List.of("check","--quiet","bad.ili"), List.of("check","--quiet","--color=auto","bad.ili"),List.of("check","--quiet","--color=always","bad.ili"))) {
             var colored = run(args,Map.of(),true); assertEquals(plain.result.diagnostics(),colored.result.diagnostics());
             assertTrue(colored.err.contains("\u001b[31mError:\u001b[0m")); assertEquals(plain.err,stripSgr(colored.err));
         }
         for (var env : List.of(Map.of("NO_COLOR","1"),Map.of("TERM","dumb"))) {
-            assertEquals(plain.err,run(List.of("check","bad.ili"),env,true).err);
-            assertTrue(run(List.of("check","--color=always","bad.ili"),env,false).err.contains("\u001b[31m"));
+            assertEquals(plain.err,run(List.of("check","--quiet","bad.ili"),env,true).err);
+            assertTrue(run(List.of("check","--quiet","--color=always","bad.ili"),env,false).err.contains("\u001b[31m"));
         }
-        assertEquals(plain.err,run(List.of("check","bad.ili"),Map.of(),false).err);
+        assertEquals(plain.err,run(List.of("check","--quiet","bad.ili"),Map.of(),false).err);
         var json = run(List.of("check","--json","bad.ili"),Map.of(),true);
         for (var mode : List.of("auto","always","never")) {
             var other = run(List.of("check","--json","--color="+mode,"bad.ili"),Map.of(),true);

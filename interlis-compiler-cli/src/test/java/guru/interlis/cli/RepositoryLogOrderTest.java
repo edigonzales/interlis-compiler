@@ -23,7 +23,7 @@ class RepositoryLogOrderTest {
             if (path.equals("/ilimodels.xml")) beforeIndex.set(stderr.toString(StandardCharsets.UTF_8));
             if (path.equals("/Basis.ili")) beforeModel.set(stderr.toString(StandardCharsets.UTF_8));
         });
-        fixture.success(fixture.run(stderr, "check", "Projekt.ili", "--repository", base, "--verbose"));
+        fixture.success(fixture.run(stderr, "check", "Projekt.ili", "--repository", base));
         assertTrue(beforeIndex.get().contains("Info: lookup    <Basis> in <" + base + ">"), beforeIndex.get());
         assertFalse(beforeIndex.get().contains("Info: download "), beforeIndex.get());
         assertTrue(beforeModel.get().contains("Info: selected  <Basis> (1)"), beforeModel.get());
@@ -33,7 +33,7 @@ class RepositoryLogOrderTest {
     @Test void allCommandsStreamCurrentLookupSelectionAndVerificationInActualAccessOrder() throws Exception {
         String base = fixture.repository();
         for (String command : List.of("check", "compile", "analyze", "diagram")) {
-            var run = fixture.run(command, "Projekt.ili", "--repository", base, "--verbose");
+            var run = fixture.run(command, "Projekt.ili", "--repository", base);
             fixture.success(run);
             var lines = run.err().lines().toList();
             var expected = new ArrayList<>(List.of("", "Info: lookup    <Basis> in <" + base + ">"));
@@ -52,7 +52,7 @@ class RepositoryLogOrderTest {
         fixture.success(fixture.run("check", "Projekt.ili", "--repository", base, "--write-lock", "project.lock"));
         int requests = fixture.requests.get();
         for (boolean lock : List.of(false, true)) {
-            var args = new ArrayList<>(List.of("check", "Projekt.ili", "--repository", base, "--offline", "--verbose"));
+            var args = new ArrayList<>(List.of("check", "Projekt.ili", "--repository", base, "--offline"));
             if (lock) args.addAll(List.of("--read-lock", "project.lock"));
             var run = fixture.run(args.toArray(String[]::new)); fixture.success(run);
             assertFalse(run.err().contains("Info: download ") || run.err().contains("Loaded from"), run.err());
@@ -65,12 +65,12 @@ class RepositoryLogOrderTest {
             }
         }
         assertEquals(requests, fixture.requests.get());
-        var missing = fixture.run("check", "--root", "Absent", "--repository", base, "--verbose");
+        var missing = fixture.run("check", "--root", "Absent", "--repository", base);
         assertEquals(CliTermination.INPUT_UNRESOLVED, missing.result().termination());
         int search = missing.err().indexOf("Info: lookup    <Absent>");
         assertTrue(search >= 0 && search < missing.err().indexOf("Error: "), missing.err());
         Files.writeString(directory.resolve("Projekt.ili"), "INTERLIS 2.4; MODEL Projekt AT \"x\" VERSION \"1\" = IMPORTS Basis; CLASS C = value : Missing; END C; END Projekt.");
-        var bad = fixture.run("check", "Projekt.ili", "--repository", base, "--verbose");
+        var bad = fixture.run("check", "Projekt.ili", "--repository", base);
         assertEquals(CliTermination.SOURCE_REJECTED, bad.result().termination());
         assertTrue(bad.err().contains("Info: selected  <Basis> (1)"), bad.err());
         assertTrue(bad.err().contains("Error: "), bad.err());

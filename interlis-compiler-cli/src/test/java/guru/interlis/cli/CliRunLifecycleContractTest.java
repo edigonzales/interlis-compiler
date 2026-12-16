@@ -23,6 +23,7 @@ class CliRunLifecycleContractTest {
         var starts = events.stream().filter(RunEvent.Started.class::isInstance)
                 .map(RunEvent.Started.class::cast).toList();
         assertEquals(2, starts.size());
+        assertEquals("cli-standard/v2", starts.getFirst().metadata().optionsFingerprint());
         var parent = starts.getFirst().header().runId();
         assertEquals(Optional.empty(), starts.getFirst().header().parentRunId());
         assertEquals(Optional.of(parent), starts.getLast().header().parentRunId());
@@ -91,7 +92,7 @@ class CliRunLifecycleContractTest {
             @Override public boolean isCancellationRequested() { return cancelled.get(); }
             @Override public CancellationReason reason() { return CancellationReason.RESOURCE_LIMIT; }
         };
-        var result = new DefaultCompilerCli().run(List.of("compile", "--verbose", model().toString()), environment, token);
+        var result = new DefaultCompilerCli().run(List.of("compile", model().toString()), environment, token);
         assertEquals(CliTermination.CANCELLED, result.termination());
         var lines = stderr.toString(StandardCharsets.UTF_8).lines().toList();
         assertEquals(2, lines.size(), lines.toString());
@@ -110,7 +111,7 @@ class CliRunLifecycleContractTest {
         });
         var environment = new CliEnvironment(directory, InputStream.nullInputStream(),
                 broken, new PrintStream(stderr, true, StandardCharsets.UTF_8), Map.of());
-        var result = new DefaultCompilerCli().run(List.of("diagram", "--format", "json", model().toString()),
+        var result = new DefaultCompilerCli().run(List.of("diagram", "--quiet", "--format", "json", model().toString()),
                 environment, CancellationToken.none());
         assertEquals(CliTermination.OPERATIONAL_FAILURE, result.termination());
         assertEquals(List.of("Error: Could not write the command output."), stderr.toString(StandardCharsets.UTF_8).lines().toList());

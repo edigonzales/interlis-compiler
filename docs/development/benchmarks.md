@@ -18,6 +18,9 @@ python3 tools/verification/model-resolution-benchmark.py \
 B1 prüft ein eigenständiges Modell, B2 lokale Imports, B3 einen warmen
 HTTP-Cache, B6 viele Nachbardateien, B6typed zusätzlich benannte
 Attributtypen und B7 kalte HTTP-Caches. Die HTTP-Fälle verwenden Loopback.
+Die Compiler-Launcher verwenden `cli-standard/v2`. Die Textfälle mit dem
+Suffix `v` messen die Standardausgabe mit Laufmeldungen, die übrigen
+Textfälle verwenden `--quiet`.
 Für Vergleiche mit ili2c übergib `--reference /abs/ili2c.jar` statt
 `--no-reference`. Die 2.3-Fälle B4/B5 brauchen zusätzlich `--arp` mit
 `SO_ARP_SEin_Konfiguration_20250115.ili` aus dem [gepinnten Modellrepository](https://github.com/sogis/sogis-interlis-repository/tree/efcb4dca75d9e7fd90a09939a76b1a817db67560/models/ARP),

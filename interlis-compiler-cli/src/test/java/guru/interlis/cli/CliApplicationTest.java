@@ -52,7 +52,7 @@ class CliApplicationTest {
         assertEquals(0, positive.result().exitCode(), positive.err());
         assertEquals(CliTermination.SUCCESS, positive.result().termination());
 
-        Run negative = run("check", TESTDATA.resolve("models/broken24.ili").toString());
+        Run negative = run("check", "--quiet", TESTDATA.resolve("models/broken24.ili").toString());
         assertEquals(1, negative.result().exitCode());
         assertEquals(CliTermination.SOURCE_REJECTED, negative.result().termination());
         assertTrue(negative.err().startsWith("Error: "), negative.err());

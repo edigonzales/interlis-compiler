@@ -46,11 +46,11 @@ class SemanticRepositoryCommandsTest {
     @Test void transitiveNamedRootsLockAndOfflineReplayForEverySemanticCommand() throws Exception {
         for (String command : COMMANDS) {
             Path repo = repository(command);
-            success(command, run(command, "--repository", repo.toString(), "--root", "Root", "--cache", command+"-cache", "--write-lock", command+".lock"));
+            success(command, run(command, "--quiet", "--repository", repo.toString(), "--root", "Root", "--cache", command+"-cache", "--write-lock", command+".lock"));
             var lock = new ResolutionLockCodec().decode(Files.readString(directory.resolve(command+".lock")));
             assertEquals(Set.of("Root", "Mid", "Base"), lock.models().keySet());
             try (var files = Files.list(repo)) { for (var file : files.toList()) Files.delete(file); }
-            success(command, run(command, "--repository", repo.toString(), "--root", "Root", "--cache", command+"-cache", "--read-lock", command+".lock", "--offline"));
+            success(command, run(command, "--quiet", "--repository", repo.toString(), "--root", "Root", "--cache", command+"-cache", "--read-lock", command+".lock", "--offline"));
             Files.writeString(directory.resolve(command+"-cache").resolve(lock.models().get("Base").getFirst().digest().value()), "corrupt");
             var corrupt = run(command, "--repository", repo.toString(), "--root", "Root", "--cache", command+"-cache", "--read-lock", command+".lock", "--offline");
             assertEquals(CliTermination.OPERATIONAL_FAILURE, corrupt.result.termination()); assertTrue(corrupt.out.isEmpty());
@@ -63,7 +63,7 @@ class SemanticRepositoryCommandsTest {
         Files.writeString(second.resolve("ilimodels.xml"), "<TRANSFER>"+entry("Base","Base.ili")+"</TRANSFER>");
         Files.writeString(directory.resolve("settings.properties"), "repository=missing\nroot=Missing\nwarnings=reject\n");
         for (String command : COMMANDS) {
-            success(command, run(command, "--config", "settings.properties", "--repository", repo.toString(), "--repository", second.toUri().toString(), "--root", "Root", repo.resolve("Root.ili").toString()));
+            success(command, run(command, "--quiet", "--config", "settings.properties", "--repository", repo.toString(), "--repository", second.toUri().toString(), "--root", "Root", repo.resolve("Root.ili").toString()));
             var explain = run(command, "--config", "settings.properties", "--repository", repo.toString(), "--explain-config");
             assertEquals(0, explain.result.exitCode()); assertTrue(explain.out.contains("CONFIGURATION_FILE")); assertTrue(explain.out.contains("CLI"));
         }
@@ -71,7 +71,7 @@ class SemanticRepositoryCommandsTest {
         // Configured named roots work without positional source files as well.
         Files.move(second.resolve("Base.ili"), repo.resolve("Base.ili"));
         Files.writeString(repo.resolve("ilimodels.xml"), "<TRANSFER>"+entry("Base","Base.ili")+entry("Mid","Mid.ili")+"</TRANSFER>");
-        for (String command : COMMANDS) success(command, run(command,"--config","settings.properties"));
+        for (String command : COMMANDS) success(command, run(command,"--quiet","--config","settings.properties"));
     }
     @Test void httpDiscoveryAndOfflineReplayDoesNotContactServer() throws Exception {
         Path repo = repository("http"); var requests = new AtomicInteger();
@@ -83,9 +83,9 @@ class SemanticRepositoryCommandsTest {
         try {
             String base = "http://127.0.0.1:"+server.getAddress().getPort()+"/";
             for (String command : COMMANDS) {
-                success(command, run(command, "--repository", base, "--root", "Root", "--cache", command+"-cache", "--write-lock", command+".lock"));
+                success(command, run(command, "--quiet", "--repository", base, "--root", "Root", "--cache", command+"-cache", "--write-lock", command+".lock"));
                 int before = requests.get();
-                success(command, run(command, "--repository", base, "--root", "Root", "--cache", command+"-cache", "--read-lock", command+".lock", "--offline"));
+                success(command, run(command, "--quiet", "--repository", base, "--root", "Root", "--cache", command+"-cache", "--read-lock", command+".lock", "--offline"));
                 assertEquals(before, requests.get());
             }
             assertTrue(requests.get() >= 16);
@@ -97,7 +97,7 @@ class SemanticRepositoryCommandsTest {
         String original = Files.readString(repo.resolve("Base.ili"));
         String hash = ContentDigest.sha256(Files.readAllBytes(repo.resolve("Base.ili"))).value();
         for (String command : COMMANDS) {
-            success(command, run(command, "--repository", repo.toString(), "--root", "Root", "--model-pin", "Base", "1", source, hash));
+            success(command, run(command, "--quiet", "--repository", repo.toString(), "--root", "Root", "--model-pin", "Base", "1", source, hash));
             assertEquals(CliTermination.INPUT_UNRESOLVED, run(command,"--repository",repo.toString(),"--root","Root","--model-pin","Base","1",source,"0".repeat(64)).result.termination());
             assertEquals(CliTermination.INPUT_UNRESOLVED, run(command,"--repository",repo.toString(),"--root","Missing").result.termination());
             for (String file : List.of("Base.ili", "ilimodels.xml"))
@@ -108,7 +108,7 @@ class SemanticRepositoryCommandsTest {
         String index = Files.readString(repo.resolve("ilimodels.xml"));
         Files.writeString(repo.resolve("ilimodels.xml"), index.replace("</TRANSFER>", entry("Base","Other.ili").replace("<Version>1", "<Version>2")+"</TRANSFER>"));
         for (String command : COMMANDS) {
-            var ambiguous = run(command,"--repository",repo.toString(),"--root","Root");
+            var ambiguous = run(command,"--quiet","--repository",repo.toString(),"--root","Root");
             assertEquals(CliTermination.SUCCESS, ambiguous.result.termination()); assertTrue(ambiguous.err.startsWith("Warning: "), ambiguous.err);
             assertTrue(ambiguous.result.diagnostics().stream().anyMatch(d -> d.code().value().equals("ILI-RES-0008")));
         }

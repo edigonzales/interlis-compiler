@@ -35,7 +35,7 @@ verwenden `version --json`. Der bisherige Befehl wurde entfernt.
 `version` zeigt in der ersten Zeile die vollständige Buildrevision.
 In `version --json` und im SDK-Versionsmanifest steht sie im optionalen
 Stringfeld `gitCommit`. Der SHA bezeichnet den committeten Stand zum
-Buildzeitpunkt. Das Banner von `check --verbose` verwendet die ersten acht
+Buildzeitpunkt. Das Banner von `check` verwendet die ersten acht
 Hexzeichen. Die Ausgabe von `version` nennt auch die laufende JVM und
 die Parserherkunft.
 
@@ -109,24 +109,30 @@ Quellframes zeigen bis zu drei revisionstreue
 Zeilen mit höchstens 160 sichtbaren Spalten. Bei unsicherer Unicodebreite
 ersetzt ein UTF-16-Hinweis das Caret. Steuerzeichen werden druckbar escaped.
 
-Erfolgreiche `check`- und `compile`-Aufrufe ohne Warnungen bleiben im
-normalen Textmodus still. `--verbose` zeigt bei `check`, `compile`, `analyze`
-und `diagram` die lokale Suche, Repositorysuche, Modellauswahl und tatsächliche
-Downloads laufend auf stderr. Die Auswahl nennt Modellname, Version und
+Seit `cli-standard/v2` zeigen `check`, `compile`, `analyze` und `diagram`
+standardmässig Laufmeldungen auf stderr, auch bei Umleitung und in CI.
+Entferne `--verbose` aus bestehenden Aufrufen. Die CLI lehnt den früheren
+Schalter mit Exitcode 2 ab. Für das bisherige stille Verhalten verwende
+`--quiet`. Diagnosen, Warnungen, Fehler und Abbruchgründe bleiben sichtbar.
+`--diagnostic-context` funktioniert auch mit `--quiet`.
+
+Die CLI meldet lokale Suchen, Repositorysuchen, Modellauswahlen und tatsächliche
+Downloads laufend. Die Auswahl nennt Modellname, Version und
 bereinigte Quelladresse auf einer Zeile. `cache hit` zeigt den
 vollständigen Pfad einer tatsächlich gelesenen
 persistenten Modellcachedatei. Beim Lock-Replay folgt die ursprüngliche
 Quelladresse. Metadatentreffer werden über die strukturierte Laufbeobachtung
 erfasst. Explizite Pins sowie das Lesen und erfolgreiche Schreiben von
-Locks erscheinen ebenfalls auf stderr. Der Schalter ist unabhängig von
-`--diagnostic-context` und hat bei `format` keine Wirkung.
+Locks erscheinen ebenfalls auf stderr.
 
-Bei diesen Modellbefehlen beginnt die Textausgabe mit `--verbose` auf stderr
+Die Laufanzeige beginnt
 mit der Compilerversion und, wenn beim Build verfügbar, der Kurzform
 der Buildrevision. Sie endet mit dem Laufstatus und der lokalen Uhrzeit
 im Format `yyyy-MM-dd HH:mm:ss`. Die Abschlussmeldung unterscheidet Erfolg,
-Fehler und Abbruch. Der konkrete Abbruchgrund erscheint auch ohne `--verbose`.
+Fehler und Abbruch.
 `--json` und `--explain-config` schalten die Laufanzeige aus.
+`diagram --format json` schreibt das Diagramm auf stdout und zeigt die
+Laufmeldungen auf stderr, sofern du kein `--quiet` angibst.
 Adressen und Pfade in der Suchanzeige stehen in spitzen Klammern.
 
 Nach `Info: ` stehen neun Zeichen für die Tätigkeit und ein Leerzeichen.
@@ -203,7 +209,7 @@ aufgelösten Modellen benötigt keinen Netzwerkzugriff. Mit `--offline`
 verwendet der HTTP-Fallback nur verifizierte Cacheinhalte.
 
 Bei der offenen lokalen Suche überspringt die CLI optionale Nachbardateien
-mit ungültigem UTF-8. `--verbose` zeigt die betroffene Datei und den Grund
+mit ungültigem UTF-8. Die Laufanzeige nennt die betroffene Datei und den Grund
 als Suchinformation. Explizit übergebene, gepinnte und im Lock festgelegte
 Dateien müssen gültiges UTF-8 enthalten.
 

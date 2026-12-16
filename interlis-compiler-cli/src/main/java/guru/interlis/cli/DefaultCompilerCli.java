@@ -107,7 +107,7 @@ public final class DefaultCompilerCli implements CliApplication {
         var lifecycle = RunLifecycle.create(invocation.context, observed.observer(), services.clock());
         invocation.lifecycle = lifecycle;
         lifecycle.start(new RunEvent.RunMetadata("cli", List.of("2.3", "2.4"), 0,
-                "cli-standard/v1"));
+                ConfigurationLoader.PROFILE));
         CliExecutionResult outcome = execute(arguments, effective, token, invocation);
         String outputFailure = null;
         try {
@@ -115,7 +115,7 @@ public final class DefaultCompilerCli implements CliApplication {
             environment.err().flush();
             if (environment.out().checkError() || environment.err().checkError()) {
                 outputFailure = "output write failed";
-            } else if (invocation.verbose() || (outcome.termination() == CliTermination.CANCELLED && invocation.textMode())) {
+            } else if (invocation.showsRunMessages() || (outcome.termination() == CliTermination.CANCELLED && invocation.textMode())) {
                 boolean german = invocation.language == DiagnosticLanguage.DE;
                 boolean cancelled = outcome.termination() == CliTermination.CANCELLED;
                 boolean succeeded = outcome.termination() == CliTermination.SUCCESS;
@@ -125,7 +125,7 @@ public final class DefaultCompilerCli implements CliApplication {
                         ? cancellationMessage(invocation.cancellation, german, invocation.command.command().equals("format"))
                         : succeeded ? (german ? "...Compilerlauf abgeschlossen" : "...compiler run done")
                         : (german ? "...Compilerlauf fehlgeschlagen" : "...compiler run failed");
-                if (invocation.verbose()) {
+                if (invocation.showsRunMessages()) {
                     if (invocation.section != RunSection.BANNER) environment.err().println();
                     message += " " + RUN_TIMESTAMP.withZone(ZoneId.systemDefault())
                             .format(Instant.ofEpochMilli(services.clock().wallTimeEpochMillis()));
@@ -306,7 +306,7 @@ public final class DefaultCompilerCli implements CliApplication {
                 "--diagnostic-context", "--diagnostic-language", "--color");
         help.append("  Also accepted: --color=auto|always|never.\n");
         help.append("  Auto color applies only to interactive stderr. NO_COLOR, TERM=dumb, and Windows disable it.\n");
-        appendHelpOptions(help, "Model search logging (check, compile, analyze, diagram)", modelOptions, "--verbose");
+        appendHelpOptions(help, "Run messages (check, compile, analyze, diagram)", modelOptions, "--quiet");
         appendHelpOptions(help, "JSON output (check, compile, analyze, version)", modelOptions, "--json");
         appendHelpOptions(help, "Diagram output (diagram)", CommandSpec.standard("diagram").options(), "--format");
         appendHelpOptions(help, "Formatting (format)", CommandSpec.standard("format").options(),
@@ -341,7 +341,7 @@ public final class DefaultCompilerCli implements CliApplication {
                 case "--config" -> new HelpOption("FILE", "Read settings from a Java properties file.");
                 case "--explain-config" -> new HelpOption("", "Show effective settings and where they came from.");
                 case "--warnings" -> new HelpOption("allow|reject", "Choose whether warnings fail validation.");
-                case "--verbose" -> new HelpOption("", "Show compiler version and status, model searches and selections, pins, locks, and downloads.");
+                case "--quiet" -> new HelpOption("", "Hide the default run messages on stderr. Diagnostics and cancellation reasons remain visible.");
                 case "--diagnostic-context" -> new HelpOption("", "Show source excerpts, related locations, and hints.");
                 case "--diagnostic-language" -> new HelpOption("de|en", "Choose the diagnostic language (default: en).");
                 case "--color" -> new HelpOption("auto|always|never", "Color text diagnostics (default: auto).");
@@ -421,7 +421,7 @@ public final class DefaultCompilerCli implements CliApplication {
         }
         if (parsed.files().isEmpty() && parsed.roots().isEmpty())
             return usage(environment, "no source files or root models");
-        if (supplied.has("--verbose") && !parsed.json()) {
+        if (!supplied.has("--quiet") && !parsed.json()) {
             environment.err().println(renderLog(Severity.INFO, compilerVersionLine(true), invocation.ansiEnabled));
             invocation.section = RunSection.BANNER;
         }
@@ -457,7 +457,7 @@ public final class DefaultCompilerCli implements CliApplication {
                         throw new CliUsageException("lock output collides with a source or repository index");
                 }
                 var config = new RepositoryConfig(sources, RepositoryNetworkOptions.fetchPolicy(configuration.command()));
-                boolean logResolution = invocation.verbose();
+                boolean logResolution = invocation.showsRunMessages();
                 boolean german = invocation.language == DiagnosticLanguage.DE;
                 if (logResolution) {
                     for (var values : configuration.command().occurrences("--model-pin")) {
@@ -697,7 +697,7 @@ public final class DefaultCompilerCli implements CliApplication {
         fileWriter.write(target, bytes, Optional.empty(), token);
         invocation.artifacts.add(new CliExecutionResult.Artifact(CliExecutionResult.ArtifactKind.RESOLUTION_LOCK,
                 target.toUri(), bytes.length));
-        if (invocation.verbose()) {
+        if (invocation.showsRunMessages()) {
             boolean german = invocation.language == DiagnosticLanguage.DE;
             invocation.message(environment, RunSection.OTHER, renderProgress(german ? "erstellt" : "save lock",
                     delimitedLocation(parsed.writeLock().orElseThrow()) + (german ? " (Lock)" : ""), invocation.ansiEnabled));
@@ -1032,10 +1032,10 @@ public final class DefaultCompilerCli implements CliApplication {
 
         Invocation(RunContext context) { this.context = context; }
 
-        boolean verbose() { return section != RunSection.OFF; }
+        boolean showsRunMessages() { return section != RunSection.OFF; }
 
         void beginSection(CliEnvironment environment, RunSection next) {
-            if (!verbose()) return;
+            if (!showsRunMessages()) return;
             if (section == RunSection.BANNER || (section == RunSection.LOCAL && next == RunSection.REPOSITORY)) {
                 environment.err().println();
             }

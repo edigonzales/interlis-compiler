@@ -303,8 +303,8 @@ def main():
                     command += ["--repository", url, "--no-proxy"]
                 else:
                     command += proxy
-                if case == "B4v" or case in VERBOSE_VARIANTS:
-                    command += ["--verbose"]
+                if case not in {"B4v", "B4json"} and case not in VERBOSE_VARIANTS:
+                    command += ["--quiet"]
                 if case == "B4context":
                     command += ["--diagnostic-context"]
                 if case == "B4json":
@@ -394,7 +394,7 @@ def main():
         # Keep machine validation separate from the measured text process.
         controls = {}
         for (source, compiler), command in text_controls.items():
-            command = [arg for arg in command[:-1] if arg not in {"--verbose", "--diagnostic-context", "--json"}]
+            command = [arg for arg in command[:-1] if arg not in {"--quiet", "--diagnostic-context", "--json"}]
             env = dict(os.environ, JAVA_HOME=str(args.java.parent.parent))
             for key in ("JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "INTERLIS_COMPILER_OPTS"):
                 env.pop(key, None)

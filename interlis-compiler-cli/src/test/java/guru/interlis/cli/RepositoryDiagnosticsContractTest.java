@@ -29,12 +29,12 @@ class RepositoryDiagnosticsContractTest {
         Path root=directory.resolve("root.ili");Files.writeString(root,model("Root","IMPORTS Missing; STRUCTURE P=p:Missing.Point; END P;"));
         var repo=repository(entry("Other","1","other.ili"));
         for(String command:List.of("check","compile","analyze","diagram")) {
-            var compact=run(command,"--repository",repo.toString(),root.toString());
+            var compact=run(command,"--quiet","--repository",repo.toString(),root.toString());
             assertEquals(1,compact.result.exitCode());assertEquals(CliTermination.INPUT_UNRESOLVED,compact.result.termination());
             assertTrue(compact.result.diagnostics().stream().anyMatch(d -> d.code().value().equals("ILI-RES-0001")));
             assertFalse(compact.err.contains("[ILI-"));assertTrue(compact.err.contains("Missing"));assertTrue(compact.err.contains("root.ili:1:"));
             assertFalse(compact.err.contains("resolution rejected:"));assertFalse(compact.err.contains("Hint:"));assertTrue(compact.result.artifacts().isEmpty());
-            var verbose=run(command,"--repository",repo.toString(),"--verbose","--diagnostic-context","--diagnostic-language","de",root.toString());
+            var verbose=run(command,"--repository",repo.toString(),"--diagnostic-context","--diagnostic-language","de",root.toString());
             assertTrue(verbose.err.lines().anyMatch(line -> line.startsWith("Error: ") && line.contains("wurde nicht gefunden.")));assertTrue(verbose.err.contains("Hinweis:"));assertTrue(verbose.err.contains("LOOKUP"));assertTrue(verbose.err.contains("IMPORTS Missing"));
             if (command.equals("diagram")) continue; // --format json selects diagram artifacts, not diagnostic JSON.
             var json=run(command,"--repository",repo.toString(),"--json",root.toString());
@@ -65,9 +65,16 @@ class RepositoryDiagnosticsContractTest {
     @Test void duplicateStartWarningsReachTheGateWhileAnalyzeRetainsItsAnalysisContract() throws Exception {
         var repo=repository(entry("Dep","1","Dep.ili")+entry("Dep","2","Other.ili"));Files.writeString(repo.resolve("Dep.ili"),model("Dep","DOMAIN D=TEXT;"));
         for(String command:List.of("check","compile","diagram")) {
-            var rejected=run(command,"--repository",repo.toString(),"--root","Dep","--warnings","reject");
+            var rejected=run(command,"--quiet","--repository",repo.toString(),"--root","Dep","--warnings","reject");
             assertEquals(CliTermination.WARNINGS_REJECTED,rejected.result.termination(),rejected.err);
             assertTrue(rejected.result.rejectionSummary().orElseThrow().reasons().contains(guru.interlis.compiler.RejectionReason.WARNINGS_REJECTED));
+            var standard = run(command, "--repository", repo.toString(), "--root", "Dep", "--warnings", "reject");
+            assertEquals(rejected.result.termination(), standard.result.termination());
+            assertEquals(rejected.result.diagnostics(), standard.result.diagnostics());
+            assertTrue(standard.err.contains("Error: ...compiler run failed "), standard.err);
+            assertTrue(standard.err.contains(rejected.err), standard.err);
+            assertTrue(rejected.err.contains("Warning: "), rejected.err);
+            assertFalse(rejected.err.contains("Info: "), rejected.err);
             assertEquals(List.of("Error: Compilation rejected because warnings are not allowed."),
                     rejected.err.lines().filter(line -> line.startsWith("Error: ")).toList());
         }
@@ -89,7 +96,7 @@ class RepositoryDiagnosticsContractTest {
         var repo=repository(entry("Base","1","Base.ili"));
         Files.writeString(repo.resolve("Base.ili"),"INTERLIS 2.4; MODEL Base AT \"x\" VERSION \"1\" = STRUCTURE P= p:TEXT END Base.");
         Files.writeString(directory.resolve("root.ili"),model("Root","IMPORTS Base;"));
-        var out=run("check","--repository",repo.toString(),"--verbose","root.ili");
+        var out=run("check","--repository",repo.toString(),"root.ili");
         assertEquals(1,out.result.exitCode());assertTrue(out.err.contains("Base.ili:1:"));
         assertTrue(out.result.diagnostics().stream().anyMatch(d -> d.code().value().startsWith("ILI-SYN-")),out.err);
         assertTrue(out.result.artifacts().isEmpty());

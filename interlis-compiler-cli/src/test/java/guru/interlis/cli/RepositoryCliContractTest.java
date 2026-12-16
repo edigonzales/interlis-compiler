@@ -51,7 +51,7 @@ class RepositoryCliContractTest {
         String indexSha = ContentDigest.sha256(Files.readAllBytes(repo.resolve("ilimodels.xml"))).value();
         for (String language : List.of("en", "de")) {
             var verbose = run("check", "--repository", base, "--root", "Dep", "--model-pin", "Dep", "1", uri, sha,
-                    "--source-pin", indexUri, indexSha, "--verbose", "--diagnostic-language", language);
+                    "--source-pin", indexUri, indexSha, "--diagnostic-language", language);
             assertEquals(0, verbose.result().exitCode(), verbose.stderr());
             boolean german = language.equals("de");
             assertEquals(List.of("",
@@ -76,11 +76,11 @@ class RepositoryCliContractTest {
 
     @Test void lockIoFailuresExplainTheOperationOnStderr() throws Exception {
         var repo = repository(false).toString();
-        var read = run("check", "--repository", repo, "--root", "Dep", "--read-lock", "missing.lock");
+        var read = run("check", "--quiet", "--repository", repo, "--root", "Dep", "--read-lock", "missing.lock");
         assertEquals(CliTermination.OPERATIONAL_FAILURE, read.result().termination());
         assertEquals(List.of("Error: Could not read resolution lock <missing.lock>."), read.stderr().lines().toList());
         assertEquals("", read.output());
-        var write = run("check", "--repository", repo, "--root", "Dep", "--write-lock", "absent/closure.lock", "--verbose");
+        var write = run("check", "--repository", repo, "--root", "Dep", "--write-lock", "absent/closure.lock");
         assertEquals(CliTermination.OPERATIONAL_FAILURE, write.result().termination());
         assertTrue(write.stderr().contains("Error: Could not write resolution lock <absent/closure.lock>."), write.stderr());
         assertFalse(write.stderr().contains("Info: save lock"), write.stderr());
@@ -121,7 +121,7 @@ class RepositoryCliContractTest {
         cache(cache, "https://models.interlis.ch/ilimodels.xml", "<TRANSFER>" + entry("2", "remote.ili") + "</TRANSFER>");
         cache(cache, "https://models.interlis.ch/remote.ili", model("2"));
 
-        var local = run("check", "root.ili", "--offline", "--cache", "cache", "--write-lock", "local.xml", "--verbose");
+        var local = run("check", "root.ili", "--offline", "--cache", "cache", "--write-lock", "local.xml");
         assertEquals(CliTermination.SUCCESS, local.result().termination(), local.result().output());
         assertTrue(local.result().repositorySteps().isEmpty());
         String scan = "Info: scan      <" + directory.toAbsolutePath().normalize() + ">";
@@ -138,7 +138,7 @@ class RepositoryCliContractTest {
 
         Path nested = Files.createDirectory(directory.resolve("nested"));
         Files.move(neighbour, nested.resolve(neighbour.getFileName()));
-        var remote = run("check", "root.ili", "--offline", "--cache", "cache", "--verbose");
+        var remote = run("check", "root.ili", "--offline", "--cache", "cache");
         assertEquals(CliTermination.SUCCESS, remote.result().termination(), remote.result().output());
         assertEquals("https://models.interlis.ch/remote.ili",
                 remote.result().resolutionLock().orElseThrow().models().get("Dep").getFirst().source().value());
@@ -147,14 +147,14 @@ class RepositoryCliContractTest {
         assertEquals(List.of("", scan, "", "Info: lookup    <Dep> in <https://models.interlis.ch/>"),
                 remoteLogs.subList(1, 5), remote.stderr());
         assertTrue(remote.stderr().contains("Info: selected  <Dep> (2) from <https://models.interlis.ch/remote.ili>"));
-        var explicit = run("check", "root.ili", "--repository", repository(false).toString(), "--verbose");
+        var explicit = run("check", "root.ili", "--repository", repository(false).toString());
         assertEquals(0, explicit.result().exitCode(), explicit.stderr());
         assertFalse(explicit.stderr().contains("Info: scan "), explicit.stderr());
-        var complete = run("check", "root.ili", "nested/different-filename.ili", "--verbose");
+        var complete = run("check", "root.ili", "nested/different-filename.ili");
         assertEquals(0, complete.result().exitCode(), complete.stderr());
         assertEquals(2, complete.stderr().lines().count());
         assertFalse(complete.stderr().contains("ILI-RES-"));
-        var json = run("check", "root.ili", "--offline", "--cache", "cache", "--json", "--verbose");
+        var json = run("check", "root.ili", "--offline", "--cache", "cache", "--json");
         assertEquals(0, json.result().exitCode(), json.output());
         assertTrue(json.stderr().isEmpty());
         assertFalse(json.output().contains("ILI-RES-0015"));
@@ -166,7 +166,7 @@ class RepositoryCliContractTest {
         Path neighbour = Files.writeString(directory.resolve("z-local-dependency.ili"), model("1"));
 
         var local = run("check", "root.ili", "--offline", "--no-cache", "--warnings", "reject",
-                "--write-lock", "local.xml", "--verbose");
+                "--write-lock", "local.xml");
         assertEquals(CliTermination.SUCCESS, local.result().termination(), local.stderr());
         assertTrue(local.result().diagnostics().isEmpty());
         assertTrue(local.stderr().lines().anyMatch("Info: skipping  <a-invalid.ili> (invalid UTF-8)"::equals), local.stderr());
@@ -175,7 +175,7 @@ class RepositoryCliContractTest {
         assertEquals(neighbour.toUri().toString(), localLock.models().get("Dep").getFirst().source().value());
         String savedLock = Files.readString(directory.resolve("local.xml"));
         assertFalse(savedLock.contains(invalid.getFileName().toString()), savedLock);
-        var quiet = run("check", "root.ili", "--offline", "--no-cache");
+        var quiet = run("check", "--quiet", "root.ili", "--offline", "--no-cache");
         assertEquals(CliTermination.SUCCESS, quiet.result().termination(), quiet.stderr());
         assertTrue(quiet.stderr().isEmpty(), quiet.stderr());
         assertTrue(quiet.output().isEmpty(), quiet.output());
@@ -184,7 +184,7 @@ class RepositoryCliContractTest {
         Path cache = directory.resolve("cache");
         cache(cache, "https://models.interlis.ch/ilimodels.xml", "<TRANSFER>" + entry("2", "remote.ili") + "</TRANSFER>");
         cache(cache, "https://models.interlis.ch/remote.ili", model("2"));
-        var remote = run("check", "root.ili", "--offline", "--cache", "cache", "--json", "--verbose");
+        var remote = run("check", "root.ili", "--offline", "--cache", "cache", "--json");
         assertEquals(CliTermination.SUCCESS, remote.result().termination(), remote.output());
         assertTrue(remote.stderr().isEmpty(), remote.stderr());
         var payload = JsonParser.parseString(remote.output()).getAsJsonObject();
@@ -214,7 +214,7 @@ class RepositoryCliContractTest {
         Path file = cache.resolve(ContentDigest.sha256(remote.getBytes(StandardCharsets.UTF_8)).value());
         Path leafFile = cache.resolve(ContentDigest.sha256(leaf.getBytes(StandardCharsets.UTF_8)).value());
 
-        var run = run("check", "root.ili", "--offline", "--cache", "cache", "--verbose");
+        var run = run("check", "root.ili", "--offline", "--cache", "cache");
         assertEquals(CliTermination.SUCCESS, run.result().termination(), run.stderr());
         var lines = run.stderr().lines().toList();
         assertEquals(List.of("",
@@ -238,7 +238,7 @@ class RepositoryCliContractTest {
         Path first = Files.write(directory.resolve("broken.ili"), INVALID_UTF8);
         Path second = Files.write(other.resolve("broken.ili"), INVALID_UTF8);
 
-        var run = run("check", "root.ili", "other/second.ili", "--offline", "--no-cache", "--verbose",
+        var run = run("check", "root.ili", "other/second.ili", "--offline", "--no-cache",
                 "--diagnostic-language", "de", "--write-lock", "local.xml");
         assertEquals(CliTermination.SUCCESS, run.result().termination(), run.stderr());
         var lines = run.stderr().lines().toList();

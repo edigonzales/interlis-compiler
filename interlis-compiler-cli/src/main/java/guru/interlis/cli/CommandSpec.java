@@ -36,6 +36,7 @@ public record CommandSpec(String command, List<Option> options, boolean acceptsF
             }
             case "check", "compile", "analyze", "diagram" -> {
                 options.add(new Option("--json", 0, false));
+                options.add(new Option("--quiet", 0, false));
                 options.add(new Option("--root", 1, true));
                 if (command.equals("diagram")) options.add(new Option("--format", 1, false));
                 options.add(new Option("--repository", 1, true));
@@ -53,7 +54,6 @@ public record CommandSpec(String command, List<Option> options, boolean acceptsF
             default -> throw new IllegalArgumentException("unknown command: " + command);
         };
         if (files) {
-            options.add(new Option("--verbose", 0, false));
             options.add(new Option("--diagnostic-context", 0, false));
             options.add(new Option("--diagnostic-language", 1, false));
             options.add(new Option("--color", 1, false));

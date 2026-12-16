@@ -359,7 +359,7 @@ final class DistributionChecks {
         });
         server.start();
         try {
-            var repository = run(folder, List.of(launcher.toString(), "check", "--repository",
+            var repository = run(folder, List.of(launcher.toString(), "check", "--quiet", "--repository",
                     scheme + "://127.0.0.1:" + server.getAddress().getPort() + "/", "--root", "Remote"),
                     environment, Duration.ofSeconds(90), bundled);
             repository.requireExit(0);
