@@ -49,7 +49,7 @@ query       = SELECT [DISTINCT] ("*" | column {"," column})
 column      = (value | GEOMETRY "(" path ")" | COUNT "(" "*" ")"
               | (MIN | MAX | SUM | AVG) "(" value ")") [AS name]
 sort        = value [ASC | DESC]
-value       = path | (TID | OID | BID | CLASSNAME) "(" path ")"
+value       = path | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
 elementFilter = AS name WHERE predicate
 path        = name {"." name}
@@ -153,6 +153,27 @@ Nur Einzelverweise und einzelne Rollenenden erlauben die beiden Zieltests.
 Ein fehlender Fremdschlüssel, ein nicht projizierbarer Kreisbogen und ein
 Wert ausserhalb eines Modellbereichs haben unterschiedliche Ursachen.
 Der Validator entscheidet über fachliche Modellverletzungen.
+
+`STATE(path)` liefert den Zustand eines Attributs, einer Rolle oder einer
+Position als Text. Neben den fünf Zuständen der Tabelle gibt es `VALUE` für
+vorhandene Werte, `UNKNOWN` für unerreichbare Besitzer und `PROJECTION_ERROR`
+für eine gescheiterte Geometrieprojektion. Ein Darstellungsfehler hat
+Vorrang vor einem Projektionsfehler. `STATE` bezeichnet den Zustand des
+Pfades selbst. Bei einer mehrwertigen Rolle bedeutet `MISSING`, dass
+kein Link vorliegt. Ein Link mit fehlerhaftem Ziel lässt sich am
+einzelnen Assoziationsobjekt prüfen.
+
+```sql
+SELECT STATE(i.details.owner) AS Zustand, COUNT(*) AS Anzahl
+FROM Item i
+GROUP BY STATE(i.details.owner)
+ORDER BY Anzahl DESC
+```
+
+Die Textwerte lassen sich auch filtern, etwa mit
+`WHERE STATE(i.details.owner) IN ('INCOMPATIBLE', 'UNRESOLVED')`.
+Der Ausdruck selbst liefert einen Text auch bei unbekanntem Besitzer.
+Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 
 ## Typen, Gruppen und Genauigkeit
 

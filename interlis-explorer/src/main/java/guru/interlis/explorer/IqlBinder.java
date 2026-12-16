@@ -201,6 +201,10 @@ final class IqlBinder {
         if (expression instanceof Path p) return path(scope, p);
         var fn = (Function) expression;
         var type = path(scope, fn.path());
+        if (fn.name().is("STATE")) {
+            if (type.row() != null) throw fn.path().last().error("STATE requires an attribute, role or position");
+            return Type.computed(Kind.TEXT);
+        }
         if (fn.name().is("ELEMENT_COUNT")) {
             if (!(type.value() instanceof CollectionType)
                     && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {

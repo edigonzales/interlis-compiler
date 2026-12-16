@@ -740,9 +740,10 @@ class DuckDbStoreTest {
                 assertEquals(List.of(QueryCursor.State.VALUE, QueryCursor.State.INVALID,
                         QueryCursor.State.MISSING, QueryCursor.State.UNDEFINED), states);
             }
-            try (var cursor = store.query("SELECT count FROM Item WHERE count IS UNDEFINED", options, RUN)) {
+            try (var cursor = store.query("SELECT count, STATE(count) FROM Item WHERE count IS UNDEFINED", options, RUN)) {
                 assertTrue(cursor.next());
                 assertEquals(Undefined.INSTANCE, cursor.sourceValue(0).orElseThrow());
+                assertEquals("UNDEFINED", cursor.getString(1));
                 assertFalse(cursor.next());
             }
             try (var cursor = store.query("SELECT parent.title FROM Item WHERE count = 5", options, RUN)) {

@@ -96,7 +96,7 @@ final class IqlCompletion {
                 nextClauseSuggestions();
             }
             var visible = scopes(root.source(), expansions);
-            if (enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix)) {
+            if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix)) {
                 return List.copyOf(matches.values());
             }
             var kind = fieldKind(prefix);
@@ -420,6 +420,21 @@ final class IqlCompletion {
         if (at(argument - 2, "WITHIN_DISTANCE")) suggest("POINT", "IQL spatial anchor");
         else if (at(argument - 2, "INTERSECTS") || at(argument - 2, "WITHIN") || at(argument - 2, "DISJOINT")) suggest("BOX", "IQL spatial anchor");
         else return false;
+        return true;
+    }
+
+    private boolean stateSuggestions(Prefix prefix) {
+        int operator = prefix.left() - 1;
+        if (at(operator, "(") || at(operator, ",")) operator = listOperator(operator);
+        if (!at(operator, "=") && !at(operator, "!=") && !at(operator, "<>") && !at(operator, "IN")) return false;
+        int close = at(operator - 1, "NOT") ? operator - 2 : operator - 1;
+        if (!at(close, ")")) return false;
+        int open = close - 1;
+        while (wordAt(open) || at(open, ".")) open--;
+        if (!at(open, "(") || !at(open - 1, "STATE")) return false;
+        for (var state : QueryCursor.State.values()) {
+            if (state != QueryCursor.State.NULL) suggestMatching(state.name(), "'" + state.name() + "'", "IQL value state");
+        }
         return true;
     }
 

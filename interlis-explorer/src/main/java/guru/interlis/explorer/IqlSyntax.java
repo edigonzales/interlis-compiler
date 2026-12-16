@@ -60,7 +60,7 @@ final class IqlSyntax {
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  List<Expression> group, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME");
+    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME", "STATE");
 
     private static final Pattern NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     private static final int MAX_TOKENS = 1024;

@@ -115,6 +115,9 @@ class IqlTest {
         var plan = plan("Reference24");
         var file = loadText(plan, Files.readString(fixture("geometry.xtf"))
                 .replace("</Data>", "<Item i:tid=\"empty\"/></Data>"));
+        assertEquals(List.of("PROJECTION_ERROR", "MISSING"), values(file, plan, """
+                SELECT STATE(trace) FROM Item WHERE STATE(trace) IN ('MISSING', 'PROJECTION_ERROR')
+                """));
         String query = "SELECT TID(i), i.shape, i.trace, i.shape AS again FROM Item i";
         var compiled = Iql.compile(plan, query, 100);
         try (var store = DuckDbStore.openReadOnly(file, plan);
@@ -289,6 +292,10 @@ class IqlTest {
         assertEquals(List.of("1", "1", "1"), values(file, plan,
                 "SELECT DISTINCT COUNT(*) AS n, day FROM Item GROUP BY day"));
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertEquals(List.of(List.of("INVALID", "1"), List.of("MISSING", "1"), List.of("VALUE", "1")),
+                    execute(new ExplorerQueries(store), """
+                    SELECT STATE(day) AS status, COUNT(*) FROM Item GROUP BY STATE(day) ORDER BY status
+                    """).rows());
             try (var result = store.query("SELECT day, count FROM Item WHERE day IS INVALID AND count IS INVALID",
                     QueryOptions.defaults(), RUN)) {
                 assertTrue(result.next());
@@ -675,6 +682,23 @@ class IqlTest {
                 .replace("<owner i:ref=\"p1\"/>", "<owner i:ref=\"i2\"/>"));
         assertEquals(List.of("i2"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details.owner IS UNRESOLVED"));
         assertEquals(List.of("i1"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details.owner IS INCOMPATIBLE"));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var cursor = store.query("""
+                     SELECT details.owner, STATE(details.owner), details.owner.title, STATE(details.owner.title)
+                     FROM Item ORDER BY STATE(details.owner)
+                     """, QueryOptions.defaults(), RUN)) {
+            for (String state : List.of("INCOMPATIBLE", "UNRESOLVED")) {
+                assertTrue(cursor.next());
+                assertEquals(state, cursor.getString(1));
+                assertEquals(cursor.state(0).name(), cursor.getString(1));
+                assertEquals("UNKNOWN", cursor.getString(3));
+                assertEquals(cursor.state(2).name(), cursor.getString(3));
+                assertTrue(cursor.sourceValue(1).isEmpty());
+            }
+            assertFalse(cursor.next());
+        }
+        var problem = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT STATE(i) FROM Item i", 10));
+        assertEquals(Iql.Code.BINDING, problem.code());
     }
 
     @Test
@@ -759,9 +783,10 @@ class IqlTest {
             store.importTransfer(reader, RUN, DuckDbStore.ImportMode.INSPECT);
         }
         try (var store = DuckDbStore.openReadOnly(file, plan);
-             var cursor = store.query("SELECT points FROM Item WHERE points IS INVALID", QueryOptions.defaults(), RUN)) {
+             var cursor = store.query("SELECT points, STATE(points) FROM Item WHERE points IS INVALID", QueryOptions.defaults(), RUN)) {
             assertTrue(cursor.next());
             assertEquals(QueryCursor.State.INVALID, cursor.state(0));
+            assertEquals(cursor.state(0).name(), cursor.getString(1));
             var parts = assertInstanceOf(TransferValue.InvalidGeometry.class, cursor.sourceValue(0).orElseThrow()).parts();
             assertEquals("bad", assertInstanceOf(TransferValue.Invalid.class, parts.getFirst().value()).lexeme());
             assertEquals("2.00", assertInstanceOf(TransferValue.NumberValue.class, parts.get(1).value()).lexeme());

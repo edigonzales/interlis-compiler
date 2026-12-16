@@ -308,6 +308,15 @@ final class IqlSql {
     }
 
     private Binding function(Scope scope, IqlSyntax.Function function) {
+        if (function.name().is("STATE")) {
+            var field = resolve(scope, function.path());
+            String status = state(scope, field);
+            // Cursor.state gives an explicit transfer error precedence over a failed WKB projection.
+            if (field instanceof Value v && (v.type() instanceof GeometryType || v.type() instanceof CoordinateType)) {
+                status += ", CASE WHEN " + geometryTable(scope, v) + ".projection_error IS NOT NULL THEN 'PROJECTION_ERROR' END";
+            }
+            return new Computed(Kind.TEXT, "coalesce(" + status + ", 'VALUE')");
+        }
         if (function.name().is("ELEMENT_COUNT")) {
             var path = function.path();
             var field = value(resolve(scope, path), path.last());

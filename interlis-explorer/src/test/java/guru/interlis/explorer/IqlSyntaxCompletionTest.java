@@ -129,6 +129,8 @@ class IqlSyntaxCompletionTest {
         assertEquals(List.of("children"), texts(plan, first + " EXPAND e.chi|ldren AS c"));
         assertTrue(texts(plan, first + " EXPAND u.|").isEmpty());
         assertEquals(List.of("members"), texts(plan, query + " WHERE ELEMENT_COUNT(u.me|mbers) > 0"));
+        assertEquals(List.of("'INVALID'"), texts(plan, query + " WHERE STATE(u.label) = INV|"));
+        assertEquals(List.of("'MISSING'"), texts(plan, query + " WHERE STATE(u.label) IN ('VALUE', MIS|)"));
         assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.la|bel) > 0").isEmpty());
         assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u.members AS m WHERE m.la|bel = 'a') FROM Unique u"));
         assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u.entries AS e"));
