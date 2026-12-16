@@ -391,8 +391,11 @@ lokale Verzeichnissuchen, Repositorysuchen, Modellauswahlen, tatsächliche
 Downloads, gelesene Modellcachedateien und den Laufabschluss mit lokaler
 Uhrzeit. Die CLI erzeugt diese Meldungen direkt bei den beobachteten
 Vorgängen. Strukturierte Cachebeobachtungen erfassen auch Treffer und Fehlschläge.
-Explizite Pins und Lockoperationen erscheinen als Laufmeldungen. Die
-[Repositoryregeln](repositories.md#cache-nach-ili2c) beschreiben den Cache.
+Explizite Pins und Lockoperationen erscheinen als Laufmeldungen.
+Die [CLI-Referenz](../usage/cli.md#diagnosen-und-farbe) legt die Ausrichtung
+der Werte und die Leerzeilen zwischen den Abschnitten fest. Die Gruppierung
+erhält die Ereignisreihenfolge und lässt mehrzeilige Diagnosen zusammen.
+Die [Repositoryregeln](repositories.md#cache-nach-ili2c) beschreiben den Cache.
 
 Fatale lokale Ladefehler verwenden `ILI-RES-0003` mit Quellen-URI und
 typisiertem Ladegrund. Der Diagnosekatalog v4 definiert die strukturierten

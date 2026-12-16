@@ -19,9 +19,9 @@ class Ili2cCacheCliTest {
         int before=fixture.requests.get();
         var warm=fixture.run("check","Projekt.ili","--repository",base,"--verbose");
         fixture.success(warm); assertEquals(before,fixture.requests.get(),warm.err());
-        assertTrue(cold.err().contains("Info: downloaded <" + base + "Basis.ili>"), cold.err());
-        assertTrue(warm.err().contains("Info: selected <Basis> (1)"), warm.err());
-        assertFalse(warm.err().contains("downloaded") || warm.err().contains("Loaded from cache") || warm.err().contains("HTTP 304"),
+        assertTrue(cold.err().contains("Info: download  <" + base + "Basis.ili>"), cold.err());
+        assertTrue(warm.err().contains("Info: selected  <Basis> (1)"), warm.err());
+        assertFalse(warm.err().contains("Info: download ") || warm.err().contains("Loaded from cache") || warm.err().contains("HTTP 304"),
                 warm.err());
     }
 }

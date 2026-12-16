@@ -70,6 +70,14 @@ public final class ConsoleDiagnosticRenderer {
         return severityPrefix(severity, ansiEnabled) + DiagnosticMessageFormatter.safeText(message);
     }
 
+    static String renderProgress(String action, String detail, boolean ansiEnabled) {
+        return renderLog(Severity.INFO, progressFields(action, detail), ansiEnabled);
+    }
+
+    static String progressFields(String action, String detail) {
+        return "%-9s %s".formatted(action, detail);
+    }
+
     private static String severityPrefix(Severity severity, boolean ansiEnabled) {
         String label = switch (severity) {
             case ERROR -> "Error:";

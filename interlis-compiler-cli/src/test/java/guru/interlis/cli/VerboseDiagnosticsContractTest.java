@@ -34,8 +34,10 @@ class VerboseDiagnosticsContractTest {
     }
 
     private static String framed(String body, String footer) {
-        return "Info: " + DefaultCompilerCli.compilerVersionLine(true) + System.lineSeparator()
-                + body + footer + " " + RUN_TIME + System.lineSeparator();
+        String separator = System.lineSeparator();
+        return "Info: " + DefaultCompilerCli.compilerVersionLine(true) + separator
+                + (body.isEmpty() ? "" : separator + body + separator)
+                + footer + " " + RUN_TIME + separator;
     }
     @Test void allDiagnosticCommandsDefaultToHeaderAndContextRestoresDetails() throws Exception {
         Files.writeString(directory.resolve("conflict.ili"), "INTERLIS 2.4;\nMODEL F AT \"x\" VERSION \"1\" =\nDOMAIN Office=TEXT*20;\nTOPIC Contacts=\nCLASS Office=END Office;END Contacts;END F.");

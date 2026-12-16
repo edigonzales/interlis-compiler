@@ -113,7 +113,7 @@ Erfolgreiche `check`- und `compile`-Aufrufe ohne Warnungen bleiben im
 normalen Textmodus still. `--verbose` zeigt bei `check`, `compile`, `analyze`
 und `diagram` die lokale Suche, Repositorysuche, Modellauswahl und tatsächliche
 Downloads laufend auf stderr. Die Auswahl nennt Modellname, Version und
-bereinigte Quelladresse auf einer Zeile. `read cached model file` zeigt den
+bereinigte Quelladresse auf einer Zeile. `cache hit` zeigt den
 vollständigen Pfad einer tatsächlich gelesenen
 persistenten Modellcachedatei. Beim Lock-Replay folgt die ursprüngliche
 Quelladresse. Metadatentreffer werden über die strukturierte Laufbeobachtung
@@ -129,25 +129,47 @@ Fehler und Abbruch. Der konkrete Abbruchgrund erscheint auch ohne `--verbose`.
 `--json` und `--explain-config` schalten die Laufanzeige aus.
 Adressen und Pfade in der Suchanzeige stehen in spitzen Klammern.
 
+Nach `Info: ` stehen neun Zeichen für die Tätigkeit und ein Leerzeichen.
+Der erste Wert beginnt in beiden Sprachen in Spalte 17. Eine Leerzeile trennt
+die lokale Suche von der Repositorysuche. Weitere Leerzeilen stehen vor und
+nach dem Meldungsblock. Ohne Zwischenmeldungen folgen Version und Abschluss
+direkt aufeinander.
+
+Bei einer lokalen Suche in einem einzigen Verzeichnis nennt `skipping` nur
+den Dateinamen. Bei mehreren Verzeichnissen erscheint der vollständige Pfad.
+
 Beispiel für eine erfolgreiche Suche und Prüfung
 
 ```text
 Info: interlis-compiler 0.2.0-SNAPSHOT (150b2c4b)
-Info: lookup models in </project/models>
-Info: lookup model <Text> in <https://models.interlis.ch/>
-Info: selected <Text> (2018-11-19) from <https://models.interlis.ch/refhb23/Text.ili>
+
+Info: scan      </project/models>
+Info: skipping  <Old.ili> (invalid UTF-8)
+
+Info: lookup    <Units> in <https://models.interlis.ch/>
+Info: selected  <Units> (2012-02-20) from <https://models.interlis.ch/refhb23/Units-20120220.ili>
+Info: cache hit </home/user/.interlis-cache/45a233d3f2a681f2573965fb9ee6a98d279bdadbca94107874a22aa0c733a92d>
+
 Info: ...compiler run done 2026-12-04 14:30:00
 ```
 
-Bei einem Download, einer expliziten Versionsvorgabe und Lockoperationen
-können diese Meldungen erscheinen. Ein Lock-Replay behandelt die hinterlegten
-Suchschritte als Provenienz.
+Beispiele für explizite Pins, einen Download und das erfolgreiche Schreiben
+eines Locks
 
 ```text
-Info: downloaded <https://models.interlis.ch/refhb23/Text.ili>
-Info: model pin <Text> (2018-11-19)
-Info: wrote lock <project.lock>
-Info: reading lock <project.lock>
+Info: pin model <Text> (2018-11-19)
+Info: pin URI   <https://models.interlis.ch/ilimodels.xml>
+Info: download  <https://models.interlis.ch/refhb23/Text.ili>
+Info: save lock <project.lock>
+```
+
+Beim Lock-Replay bleiben die früheren Suchschritte als Provenienz erhalten.
+Die Quelladresse der gelesenen Cachedatei folgt auf einer eingerückten Zeile.
+
+```text
+Info: read lock <project.lock>
+Info: cache hit </home/user/.interlis-cache/45a233d3f2a681f2573965fb9ee6a98d279bdadbca94107874a22aa0c733a92d>
+      source:   <https://models.interlis.ch/refhb23/Units-20120220.ili>
 ```
 
 Fachliche Fehler und Ressourcenabbrüche im Textmodus

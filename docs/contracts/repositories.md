@@ -495,10 +495,12 @@ Gateentscheidung.
 Die menschliche CLI-Ausgabe zeigt mit `--verbose` tatsächlich ausgeführte
 lokale Suchen, Repositorysuchen, Modellauswahlen und Downloads in
 Ereignisreihenfolge. Eine Modellauswahl nennt Modellname, Version und
-bereinigte Quelladresse auf einer Zeile. Ein lokaler Suchhinweis erscheint einmal pro untersuchtem
-Verzeichnis. Übersprungene Nachbardateien mit ungültigem UTF-8 erhalten
-einen kurzen Ladegrund. Die CLI meldet mit `read cached model file` den Pfad der
-tatsächlich gelesenen persistenten Modellcachedatei. Beim Lock-Replay
+bereinigte Quelladresse auf einer Zeile. `scan` erscheint einmal pro
+untersuchtem Verzeichnis. Für übersprungene Nachbardateien nennt `skipping`
+den Dateinamen und den Ladegrund in Klammern. Bei mehreren untersuchten
+Verzeichnissen zeigt die CLI den vollständigen Pfad der Nachbardatei.
+`cache hit` nennt den vollständigen Pfad der tatsächlich gelesenen
+persistenten Modellcachedatei. Beim Lock-Replay
 steht die ursprüngliche Quelle auf der Fortsetzungszeile. Treffer auf
 Metadaten und gewöhnliche Cachefehlschläge stehen in der strukturierten
 Laufbeobachtung. Die CLI zeigt explizite Pins ohne

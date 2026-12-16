@@ -49,13 +49,17 @@ class RepositoryCliContractTest {
         assertEquals(0,exact.result().exitCode(),exact.result().output());
         String indexUri = base + "ilimodels.xml";
         String indexSha = ContentDigest.sha256(Files.readAllBytes(repo.resolve("ilimodels.xml"))).value();
-        var verbose = run("check", "--repository", base, "--root", "Dep", "--model-pin", "Dep", "1", uri, sha,
-                "--source-pin", indexUri, indexSha, "--verbose", "--diagnostic-language", "de");
-        assertEquals(0, verbose.result().exitCode(), verbose.stderr());
-        assertTrue(verbose.stderr().contains("Info: Modell-Pin <Dep> (1)"), verbose.stderr());
-        assertTrue(verbose.stderr().contains("Info: Quellen-Pin <" + RepositorySearchStep.safeUri(indexUri) + ">"),
-                verbose.stderr());
-        assertFalse(verbose.stderr().contains(sha) || verbose.stderr().contains(indexSha), verbose.stderr());
+        for (String language : List.of("en", "de")) {
+            var verbose = run("check", "--repository", base, "--root", "Dep", "--model-pin", "Dep", "1", uri, sha,
+                    "--source-pin", indexUri, indexSha, "--verbose", "--diagnostic-language", language);
+            assertEquals(0, verbose.result().exitCode(), verbose.stderr());
+            boolean german = language.equals("de");
+            assertEquals(List.of("",
+                    german ? "Info: Modellpin <Dep> (1)" : "Info: pin model <Dep> (1)",
+                    (german ? "Info: Quellpin  <" : "Info: pin URI   <") + RepositorySearchStep.safeUri(indexUri) + ">"),
+                    verbose.stderr().lines().skip(1).limit(3).toList(), verbose.stderr());
+            assertFalse(verbose.stderr().contains(sha) || verbose.stderr().contains(indexSha), verbose.stderr());
+        }
         var wrong=run("check","--repository",base,"--root","Dep","--model-pin","Dep","1",uri,"0".repeat(64),"--json");
         assertEquals(CliTermination.INPUT_UNRESOLVED,wrong.result().termination());assertTrue(wrong.output().contains("PIN_MISMATCH"));
         var index=run("check","--repository",base,"--root","Dep","--source-pin",base+"ilimodels.xml","0".repeat(64),"--json");
@@ -79,7 +83,7 @@ class RepositoryCliContractTest {
         var write = run("check", "--repository", repo, "--root", "Dep", "--write-lock", "absent/closure.lock", "--verbose");
         assertEquals(CliTermination.OPERATIONAL_FAILURE, write.result().termination());
         assertTrue(write.stderr().contains("Error: Could not write resolution lock <absent/closure.lock>."), write.stderr());
-        assertFalse(write.stderr().contains("Info: wrote lock"), write.stderr());
+        assertFalse(write.stderr().contains("Info: save lock"), write.stderr());
         assertTrue(write.result().artifacts().isEmpty());
     }
     @Test void listSearchesDistinctIndexesInTheSameDirectoryAndReplaysTheSelectedIndex() throws Exception {
@@ -120,10 +124,11 @@ class RepositoryCliContractTest {
         var local = run("check", "root.ili", "--offline", "--cache", "cache", "--write-lock", "local.xml", "--verbose");
         assertEquals(CliTermination.SUCCESS, local.result().termination(), local.result().output());
         assertTrue(local.result().repositorySteps().isEmpty());
-        String scan = "Info: lookup models in <" + directory.toAbsolutePath().normalize() + ">";
-        assertEquals(List.of(scan), local.stderr().lines().filter(line -> line.startsWith("Info: lookup")).toList());
-        assertTrue(local.stderr().contains("Info: wrote lock <local.xml>"), local.stderr());
-        assertFalse(local.stderr().contains("Info: source pin"), local.stderr());
+        String scan = "Info: scan      <" + directory.toAbsolutePath().normalize() + ">";
+        var localLogs = local.stderr().lines().toList();
+        assertEquals(List.of("", scan, "Info: save lock <local.xml>", ""),
+                localLogs.subList(1, localLogs.size() - 1), local.stderr());
+        assertFalse(local.stderr().contains("Info: pin URI"), local.stderr());
         assertTrue(local.result().diagnostics().isEmpty());
         assertFalse(Files.readString(directory.resolve("local.xml")).contains("ILI-RES-0015"));
         assertEquals(neighbour.toUri().toString(),
@@ -138,13 +143,13 @@ class RepositoryCliContractTest {
         assertEquals("https://models.interlis.ch/remote.ili",
                 remote.result().resolutionLock().orElseThrow().models().get("Dep").getFirst().source().value());
         assertEquals("https://models.interlis.ch/", remote.result().repositorySteps().getFirst().repository().toString());
-        var remoteLogs = remote.stderr().lines().filter(line -> line.startsWith("Info: lookup")).toList();
-        assertEquals(scan, remoteLogs.getFirst());
-        assertEquals("Info: lookup model <Dep> in <https://models.interlis.ch/>", remoteLogs.get(1));
-        assertTrue(remote.stderr().contains("Info: selected <Dep> (2) from <https://models.interlis.ch/remote.ili>"));
+        var remoteLogs = remote.stderr().lines().toList();
+        assertEquals(List.of("", scan, "", "Info: lookup    <Dep> in <https://models.interlis.ch/>"),
+                remoteLogs.subList(1, 5), remote.stderr());
+        assertTrue(remote.stderr().contains("Info: selected  <Dep> (2) from <https://models.interlis.ch/remote.ili>"));
         var explicit = run("check", "root.ili", "--repository", repository(false).toString(), "--verbose");
         assertEquals(0, explicit.result().exitCode(), explicit.stderr());
-        assertFalse(explicit.stderr().contains("lookup models in"), explicit.stderr());
+        assertFalse(explicit.stderr().contains("Info: scan "), explicit.stderr());
         var complete = run("check", "root.ili", "nested/different-filename.ili", "--verbose");
         assertEquals(0, complete.result().exitCode(), complete.stderr());
         assertEquals(2, complete.stderr().lines().count());
@@ -164,8 +169,7 @@ class RepositoryCliContractTest {
                 "--write-lock", "local.xml", "--verbose");
         assertEquals(CliTermination.SUCCESS, local.result().termination(), local.stderr());
         assertTrue(local.result().diagnostics().isEmpty());
-        assertTrue(local.stderr().lines().anyMatch(line -> line.startsWith("Info: ")
-                && line.contains(invalid.getFileName().toString()) && line.contains("invalid UTF-8")), local.stderr());
+        assertTrue(local.stderr().lines().anyMatch("Info: skipping  <a-invalid.ili> (invalid UTF-8)"::equals), local.stderr());
         assertFalse(local.stderr().lines().anyMatch(line -> line.startsWith("Error: ")), local.stderr());
         var localLock = local.result().resolutionLock().orElseThrow();
         assertEquals(neighbour.toUri().toString(), localLock.models().get("Dep").getFirst().source().value());
@@ -188,6 +192,63 @@ class RepositoryCliContractTest {
         assertTrue(payload.getAsJsonArray("diagnostics").isEmpty(), remote.output());
         assertEquals("https://models.interlis.ch/remote.ili",
                 remote.result().resolutionLock().orElseThrow().models().get("Dep").getFirst().source().value());
+    }
+
+    @Test void verboseLookupSeparatesLocalScanFromAllRepositoriesAndKeepsCachePath() throws Exception {
+        writeRootImportingDep();
+        Files.write(directory.resolve("broken.ili"), INVALID_UTF8);
+        Path cache = directory.resolve("cache");
+        String primary = "https://models.interlis.ch/";
+        String secondary = "https://example.org/";
+        String leaf = model("1").replace("Dep", "Leaf");
+        String remote = model("2").replace("DOMAIN P", "IMPORTS Leaf; DOMAIN P");
+        cache(cache, primary + "ilimodels.xml", "<TRANSFER>" + entry("1", "leaf.ili").replace("Dep", "Leaf") + "</TRANSFER>");
+        cache(cache, primary + "leaf.ili", leaf);
+        cache(cache, primary + "ilisite.xml", """
+                <TRANSFER><IliSite09.SiteMetadata.Site><subsidiarySite>
+                <RepositoryLocation_><value>https://example.org/</value></RepositoryLocation_>
+                </subsidiarySite></IliSite09.SiteMetadata.Site></TRANSFER>
+                """);
+        cache(cache, secondary + "ilimodels.xml", "<TRANSFER>" + entry("2", "remote.ili") + "</TRANSFER>");
+        cache(cache, secondary + "remote.ili", remote);
+        Path file = cache.resolve(ContentDigest.sha256(remote.getBytes(StandardCharsets.UTF_8)).value());
+        Path leafFile = cache.resolve(ContentDigest.sha256(leaf.getBytes(StandardCharsets.UTF_8)).value());
+
+        var run = run("check", "root.ili", "--offline", "--cache", "cache", "--verbose");
+        assertEquals(CliTermination.SUCCESS, run.result().termination(), run.stderr());
+        var lines = run.stderr().lines().toList();
+        assertEquals(List.of("",
+                "Info: scan      <" + directory + ">",
+                "Info: skipping  <broken.ili> (invalid UTF-8)", "",
+                "Info: lookup    <Dep> in <" + primary + ">",
+                "Info: lookup    <Dep> in <" + secondary + ">",
+                "Info: selected  <Dep> (2) from <" + secondary + "remote.ili>",
+                "Info: cache hit <" + file + ">",
+                "Info: lookup    <Leaf> in <" + primary + ">",
+                "Info: selected  <Leaf> (1) from <" + primary + "leaf.ili>",
+                "Info: cache hit <" + leafFile + ">", ""),
+                lines.subList(1, lines.size() - 1), run.stderr());
+    }
+
+    @Test void skippedNeighboursInDifferentDirectoriesKeepTheirFullPaths() throws Exception {
+        writeRootImportingDep();
+        Path other = Files.createDirectory(directory.resolve("other"));
+        Files.writeString(other.resolve("second.ili"), "INTERLIS 2.4; MODEL Second AT \"x\" VERSION \"1\" = END Second.");
+        Files.writeString(other.resolve("dep.ili"), model("1"));
+        Path first = Files.write(directory.resolve("broken.ili"), INVALID_UTF8);
+        Path second = Files.write(other.resolve("broken.ili"), INVALID_UTF8);
+
+        var run = run("check", "root.ili", "other/second.ili", "--offline", "--no-cache", "--verbose",
+                "--diagnostic-language", "de", "--write-lock", "local.xml");
+        assertEquals(CliTermination.SUCCESS, run.result().termination(), run.stderr());
+        var lines = run.stderr().lines().toList();
+        assertEquals(List.of("",
+                "Info: scanne    <" + directory + ">",
+                "Info: scanne    <" + other + ">",
+                "Info: übergehe  <" + first + "> (ungültiges UTF-8)",
+                "Info: übergehe  <" + second + "> (ungültiges UTF-8)",
+                "Info: erstellt  <local.xml> (Lock)", ""),
+                lines.subList(1, lines.size() - 1), run.stderr());
     }
 
     @Test void unneededNeighboursDoNotSpendTheCompilationDiagnosticBudget() throws Exception {

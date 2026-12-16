@@ -71,6 +71,7 @@ import java.util.stream.Collectors;
 
 import static guru.interlis.cli.ConsoleDiagnosticRenderer.delimitedLocation;
 import static guru.interlis.cli.ConsoleDiagnosticRenderer.renderLog;
+import static guru.interlis.cli.ConsoleDiagnosticRenderer.renderProgress;
 import static guru.interlis.cli.ConsoleDiagnosticRenderer.safeLogValue;
 
 /** Default CLI implementation using the same CompilerEngine as the SDK. */
@@ -114,7 +115,7 @@ public final class DefaultCompilerCli implements CliApplication {
             environment.err().flush();
             if (environment.out().checkError() || environment.err().checkError()) {
                 outputFailure = "output write failed";
-            } else if (invocation.runBannerStarted || (outcome.termination() == CliTermination.CANCELLED && invocation.textMode())) {
+            } else if (invocation.verbose() || (outcome.termination() == CliTermination.CANCELLED && invocation.textMode())) {
                 boolean german = invocation.language == DiagnosticLanguage.DE;
                 boolean cancelled = outcome.termination() == CliTermination.CANCELLED;
                 boolean succeeded = outcome.termination() == CliTermination.SUCCESS;
@@ -124,7 +125,8 @@ public final class DefaultCompilerCli implements CliApplication {
                         ? cancellationMessage(invocation.cancellation, german, invocation.command.command().equals("format"))
                         : succeeded ? (german ? "...Compilerlauf abgeschlossen" : "...compiler run done")
                         : (german ? "...Compilerlauf fehlgeschlagen" : "...compiler run failed");
-                if (invocation.runBannerStarted) {
+                if (invocation.verbose()) {
+                    if (invocation.section != RunSection.BANNER) environment.err().println();
                     message += " " + RUN_TIMESTAMP.withZone(ZoneId.systemDefault())
                             .format(Instant.ofEpochMilli(services.clock().wallTimeEpochMillis()));
                 }
@@ -200,6 +202,7 @@ public final class DefaultCompilerCli implements CliApplication {
             print(invocation.command.has("--json"), environment, diagnostics, status, Map.of(), invocation);
             return result(CliTermination.OPERATIONAL_FAILURE, diagnostics, status);
         } catch (CliUsageException usage) {
+            invocation.beginSection(environment, RunSection.OTHER);
             return usage(environment, usage.getMessage());
         } catch (RuntimeException failure) {
             return internalFailure(environment, invocation, failure);
@@ -245,7 +248,7 @@ public final class DefaultCompilerCli implements CliApplication {
 
     private static void textError(CliEnvironment environment, Invocation invocation, String english, String german) {
         if (invocation.textMode()) {
-            environment.err().println(renderLog(Severity.ERROR,
+            invocation.message(environment, RunSection.OTHER, renderLog(Severity.ERROR,
                     invocation.language == DiagnosticLanguage.DE ? german : english, invocation.ansiEnabled));
         }
     }
@@ -420,7 +423,7 @@ public final class DefaultCompilerCli implements CliApplication {
             return usage(environment, "no source files or root models");
         if (supplied.has("--verbose") && !parsed.json()) {
             environment.err().println(renderLog(Severity.INFO, compilerVersionLine(true), invocation.ansiEnabled));
-            invocation.runBannerStarted = true;
+            invocation.section = RunSection.BANNER;
         }
         Loaded loaded = load(parsed.files(), environment, token);
         var engine = CompilerEngines.create(environment.services());
@@ -454,27 +457,26 @@ public final class DefaultCompilerCli implements CliApplication {
                         throw new CliUsageException("lock output collides with a source or repository index");
                 }
                 var config = new RepositoryConfig(sources, RepositoryNetworkOptions.fetchPolicy(configuration.command()));
-                boolean logResolution = invocation.runBannerStarted;
+                boolean logResolution = invocation.verbose();
                 boolean german = invocation.language == DiagnosticLanguage.DE;
                 if (logResolution) {
                     for (var values : configuration.command().occurrences("--model-pin")) {
                         var pin = parsed.modelPins().get(values.getFirst());
-                        String message = (german ? "Modell-Pin " : "model pin ")
-                                + delimitedLocation(pin.modelName()) + " (" + safeLogValue(pin.modelVersion()) + ")";
-                        environment.err().println(renderLog(Severity.INFO, message, invocation.ansiEnabled));
+                        invocation.message(environment, RunSection.OTHER, renderProgress(german ? "Modellpin" : "pin model",
+                                delimitedLocation(pin.modelName()) + " (" + safeLogValue(pin.modelVersion()) + ")",
+                                invocation.ansiEnabled));
                     }
                     for (var values : configuration.command().occurrences("--source-pin")) {
-                        String message = (german ? "Quellen-Pin " : "source pin ")
-                                + delimitedLocation(RepositorySearchStep.safeUri(values.getFirst()));
-                        environment.err().println(renderLog(Severity.INFO, message, invocation.ansiEnabled));
+                        invocation.message(environment, RunSection.OTHER, renderProgress(german ? "Quellpin" : "pin URI",
+                                delimitedLocation(RepositorySearchStep.safeUri(values.getFirst())), invocation.ansiEnabled));
                     }
                 }
                 Optional<ResolutionLock> lock = Optional.empty();
                 if (parsed.readLock().isPresent()) {
                     String lockFile = parsed.readLock().orElseThrow();
                     if (logResolution) {
-                        String message = (german ? "lese Lock " : "reading lock ") + delimitedLocation(lockFile);
-                        environment.err().println(renderLog(Severity.INFO, message, invocation.ansiEnabled));
+                        invocation.message(environment, RunSection.OTHER, renderProgress(german ? "lese Lock" : "read lock",
+                                delimitedLocation(lockFile), invocation.ansiEnabled));
                     }
                     try (var input = Files.newInputStream(hostPath(lockFile, environment))) {
                         byte[] bytes = input.readNBytes(8_388_609);
@@ -502,11 +504,18 @@ public final class DefaultCompilerCli implements CliApplication {
                                 }
                             },
                             directory -> {
-                                if (logResolution) environment.err().println(resolutionRenderer.renderLocalSearch(
-                                        directory, invocation.language, invocation.ansiEnabled));
+                                if (logResolution) {
+                                    invocation.scannedDirectories++;
+                                    invocation.message(environment, RunSection.LOCAL, resolutionRenderer.renderLocalSearch(
+                                            directory, invocation.language, invocation.ansiEnabled));
+                                }
                             }, skipped -> {
-                                if (logResolution) environment.err().println(resolutionRenderer.renderSkippedInvalidEncoding(
-                                        skipped, invocation.language, invocation.ansiEnabled));
+                                if (logResolution) {
+                                    // Discovery lists all directories before decoding any neighbours.
+                                    Path display = invocation.scannedDirectories == 1 ? skipped.getFileName() : skipped;
+                                    invocation.message(environment, RunSection.LOCAL, resolutionRenderer.renderSkippedInvalidEncoding(
+                                            display, invocation.language, invocation.ansiEnabled));
+                                }
                             }, token);
                     resolveOptions = new RepositoryResolveOptions(config, resolveOptions.modelPins(), sourcePins, lock);
                 }
@@ -519,11 +528,11 @@ public final class DefaultCompilerCli implements CliApplication {
                     invocation.lifecycle.cacheLookup("repository", event==RepositoryCacheEvent.FRESH_HIT || event==RepositoryCacheEvent.OFFLINE_HIT,event.name());
                     if (logResolution && (event == RepositoryCacheEvent.DOWNLOAD || observation.modelCacheFile().isPresent())) {
                         cacheRenderer.render(observation, invocation.language, invocation.ansiEnabled, replay)
-                                .ifPresent(environment.err()::println);
+                                .ifPresent(line -> invocation.message(environment, RunSection.REPOSITORY, line));
                     }
                     if(event==RepositoryCacheEvent.WRITE_UNAVAILABLE) {
                         var warning=RepositoryDiagnostics.cacheUnavailable();
-                        environment.err().println(new ConsoleDiagnosticRenderer().render(warning, Map.of(),
+                        invocation.message(environment, RunSection.REPOSITORY, new ConsoleDiagnosticRenderer().render(warning, Map.of(),
                                 invocation.language, diagnosticOptions(invocation)));
                     }
                 }, RepositoryNetworkOptions.proxy(configuration.command()));
@@ -535,7 +544,7 @@ public final class DefaultCompilerCli implements CliApplication {
                                     localCandidates, mode, observation -> {
                                         if (logResolution) {
                                             resolutionRenderer.render(observation, invocation.language, invocation.ansiEnabled)
-                                                    .ifPresent(environment.err()::println);
+                                                    .ifPresent(line -> invocation.message(environment, RunSection.REPOSITORY, line));
                                         }
                                     }, token);
                 }
@@ -616,7 +625,7 @@ public final class DefaultCompilerCli implements CliApplication {
                                 case MISSING_MEMBER -> german ? "Ein erforderliches Diagrammelement fehlt."
                                         : "A required diagram member is missing.";
                             };
-                            environment.err().println(renderLog(Severity.ERROR, message, invocation.ansiEnabled));
+                            invocation.message(environment, RunSection.OTHER, renderLog(Severity.ERROR, message, invocation.ansiEnabled));
                         }
                         return result(CliTermination.OPERATIONAL_FAILURE, List.of(), rejected.reasons().toString());
                     }
@@ -688,10 +697,10 @@ public final class DefaultCompilerCli implements CliApplication {
         fileWriter.write(target, bytes, Optional.empty(), token);
         invocation.artifacts.add(new CliExecutionResult.Artifact(CliExecutionResult.ArtifactKind.RESOLUTION_LOCK,
                 target.toUri(), bytes.length));
-        if (invocation.runBannerStarted) {
-            String message = (invocation.language == DiagnosticLanguage.DE ? "Lock geschrieben "
-                    : "wrote lock ") + delimitedLocation(parsed.writeLock().orElseThrow());
-            environment.err().println(renderLog(Severity.INFO, message, invocation.ansiEnabled));
+        if (invocation.verbose()) {
+            boolean german = invocation.language == DiagnosticLanguage.DE;
+            invocation.message(environment, RunSection.OTHER, renderProgress(german ? "erstellt" : "save lock",
+                    delimitedLocation(parsed.writeLock().orElseThrow()) + (german ? " (Lock)" : ""), invocation.ansiEnabled));
         }
     }
 
@@ -950,7 +959,8 @@ public final class DefaultCompilerCli implements CliApplication {
             var visible = new DiagnosticPresentation().project(diagnostics,
                     new DiagnosticDisplayPolicy(true, Integer.MAX_VALUE)).visibleDiagnostics();
             for (Diagnostic diagnostic : visible) {
-                environment.err().println(renderer.render(diagnostic, sources, invocation.language, diagnosticOptions(invocation), environment.workingDirectory()));
+                invocation.message(environment, RunSection.OTHER, renderer.render(diagnostic, sources,
+                        invocation.language, diagnosticOptions(invocation), environment.workingDirectory()));
             }
             return visible;
         }
@@ -998,12 +1008,15 @@ public final class DefaultCompilerCli implements CliApplication {
     private record Loaded(Map<SourceId, String> sources) {
     }
 
+    private enum RunSection { OFF, BANNER, LOCAL, REPOSITORY, OTHER }
+
     /** Mutable only for one invocation; never retained on the reusable CLI instance. */
     private static final class Invocation {
         final RunContext context;
         RunLifecycle lifecycle;
         boolean ansiEnabled;
-        boolean runBannerStarted;
+        RunSection section = RunSection.OFF;
+        int scannedDirectories;
         boolean schemaProduced;
         boolean analysisComplete;
         final List<CliExecutionResult.Artifact> artifacts = new ArrayList<>();
@@ -1018,6 +1031,21 @@ public final class DefaultCompilerCli implements CliApplication {
         RejectionSummary rejection;
 
         Invocation(RunContext context) { this.context = context; }
+
+        boolean verbose() { return section != RunSection.OFF; }
+
+        void beginSection(CliEnvironment environment, RunSection next) {
+            if (!verbose()) return;
+            if (section == RunSection.BANNER || (section == RunSection.LOCAL && next == RunSection.REPOSITORY)) {
+                environment.err().println();
+            }
+            section = next;
+        }
+
+        void message(CliEnvironment environment, RunSection next, String line) {
+            beginSection(environment, next);
+            environment.err().println(line);
+        }
 
         boolean textMode() { return command == null || !command.has("--json"); }
 

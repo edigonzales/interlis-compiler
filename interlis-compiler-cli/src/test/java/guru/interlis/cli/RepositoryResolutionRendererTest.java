@@ -19,8 +19,8 @@ class RepositoryResolutionRendererTest {
                 assertTrue(text.startsWith("Info: "), text);
                 boolean lookup = kind == RepositorySearchStep.Kind.LOOKUP;
                 assertTrue(text.contains(lookup
-                        ? (language == DiagnosticLanguage.DE ? "suche Modell " : "lookup model ")
-                        : (language == DiagnosticLanguage.DE ? "ausgewählt " : "selected ")), text);
+                        ? (language == DiagnosticLanguage.DE ? "suche     " : "lookup    ")
+                        : (language == DiagnosticLanguage.DE ? "gewählt   " : "selected  ")), text);
                 if (!lookup) {
                     String from = language == DiagnosticLanguage.DE ? " aus " : " from ";
                     assertTrue(text.contains("(version \\u003e 1\\u000a\\u001b)" + from
