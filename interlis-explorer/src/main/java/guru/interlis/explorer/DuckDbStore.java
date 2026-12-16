@@ -44,7 +44,6 @@ import java.util.Set;
  * fails with IllegalArgumentException. New compiler revisions with the same layout are accepted.
  */
 public final class DuckDbStore implements AutoCloseable {
-    private final String url;
     private final Connection connection;
     private final TransferPlan plan;
     private final StoreCodec codec;
@@ -76,8 +75,7 @@ public final class DuckDbStore implements AutoCloseable {
         }
     }
 
-    private DuckDbStore(String url, Connection connection, TransferPlan plan, Spatial spatial) {
-        this.url = url;
+    private DuckDbStore(Connection connection, TransferPlan plan, Spatial spatial) {
         this.connection = connection;
         this.plan = plan;
         this.spatial = spatial;
@@ -103,9 +101,15 @@ public final class DuckDbStore implements AutoCloseable {
 
     private static DuckDbStore open(Path file, TransferPlan plan, boolean provisionSpatial) throws SQLException {
         Objects.requireNonNull(plan, "plan");
-        String url = "jdbc:duckdb:" + file.toAbsolutePath();
-        var connection = DriverManager.getConnection(url);
-        try (var statement = connection.createStatement()) {
+        var path = file.toAbsolutePath().toString();
+        var connection = DriverManager.getConnection("jdbc:duckdb:");
+        // ROW_GROUP_SIZE is an ATTACH option. Smaller groups let DuckDB write large
+        // object and geometry columns to disk before the import transaction commits.
+        try (var attach = connection.prepareStatement("ATTACH ? AS explorer (ROW_GROUP_SIZE 16384)");
+             var statement = connection.createStatement()) {
+            attach.setString(1, path);
+            attach.execute();
+            connection.setCatalog("explorer");
             Spatial spatial = loadSpatial(connection, provisionSpatial);
             statement.execute("""
                     CREATE TABLE IF NOT EXISTS transfer (
@@ -124,7 +128,7 @@ public final class DuckDbStore implements AutoCloseable {
                         consistency VARCHAR NOT NULL, fields JSON USING COMPRESSION zstd NOT NULL
                     )
                     """);
-            var store = new DuckDbStore(url, connection, plan, spatial);
+            var store = new DuckDbStore(connection, plan, spatial);
             header(connection).ifPresent(store.codec::verify);
             store.prepareProjections();
             return store;
@@ -149,7 +153,7 @@ public final class DuckDbStore implements AutoCloseable {
         var connection = DriverManager.getConnection(url, properties);
         try (var statement = connection.createStatement()) {
             Spatial spatial = loadSpatial(connection, false);
-            var store = new DuckDbStore(url, connection, plan, spatial);
+            var store = new DuckDbStore(connection, plan, spatial);
             store.codec.verify(header(connection).orElseThrow(() -> new SQLException("Missing transfer header")));
             if (!StoreProjection.prepared(connection)) {
                 throw new SQLException("The explorer store needs updated query projections. "
@@ -230,6 +234,22 @@ public final class DuckDbStore implements AutoCloseable {
         return connection.unwrap(DuckDBConnection.class).duplicate();
     }
 
+    Connection duplicateForImport() throws SQLException {
+        requireOpen();
+        if (connection.isReadOnly()) {
+            throw new SQLException("Cannot import into a read-only explorer store");
+        }
+        var duplicate = connection.unwrap(DuckDBConnection.class).duplicate();
+        try {
+            // A duplicate shares the attached file but starts in the in-memory catalog.
+            duplicate.setCatalog(connection.getCatalog());
+            return duplicate;
+        } catch (SQLException | RuntimeException | Error failure) {
+            closeFailedOpen(duplicate, failure);
+            throw failure;
+        }
+    }
+
     TransferPlan queryPlan() {
         return plan;
     }
@@ -308,12 +328,8 @@ public final class DuckDbStore implements AutoCloseable {
             throw new IllegalArgumentException("The transfer reader must use the store's transfer plan");
         }
         cancellation.throwIfCancellationRequested();
-        requireOpen();
-        if (connection.isReadOnly()) {
-            throw new SQLException("Cannot import into a read-only explorer store");
-        }
         // Own this transaction separately so a failed import never affects later reads.
-        try (var transaction = DriverManager.getConnection(url)) {
+        try (var transaction = duplicateForImport()) {
             transaction.setAutoCommit(false);
             try {
                 if (header(transaction).isPresent()) {

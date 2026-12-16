@@ -75,6 +75,14 @@ die von `GeometryProjection` erzeugten WKB-Bytes direkt in die native Spalte
 `projection_error` die Diagnose. Die Geometrien gehören zur selben Transaktion
 wie die übrigen Projektionen.
 
+Beim schreibenden Öffnen bindet der Explorer die Datei mit
+`ROW_GROUP_SIZE 16384` ein. Die eigene Importverbindung verwendet dieselbe
+eingebundene Datenbank. DuckDB kann so grosse Objekt- und Geometriespalten
+bereits während des Imports in kleineren Zeilengruppen auf die Platte schreiben.
+Der Explorer leert die Appender nach jeweils 256 Transferobjekten und am
+Ende des Transfers. Die Anzahl der Tabellenzeilen pro Objekt variiert je
+nach Projektion. Der gesamte Import bleibt eine einzige Transaktion.
+
 Neue Stores verwenden ZSTD für `object.fields`. Beim Anlegen der Projektionen
 setzt der Explorer `geometry_minimum_shredding_size = 0`. Damit kann DuckDB
 auch in kleinen Zeilengruppen mit gleichartigen Geometrien die Koordinaten

@@ -504,10 +504,49 @@ class DuckDbStoreTest {
     }
 
     @Test
+    void splitsImportedObjectsAndProjectionsAfter16384Rows() throws Exception {
+        var file = temp.resolve("explorer's data.duckdb");
+        var plan = compile();
+        // The fixture already contains one object, one scalar and five geometry occurrences.
+        var items = new StringBuilder();
+        for (int i = 1; i <= 16_384; i++) {
+            items.append("<Item i:tid=\"point").append(i).append("\"><required>geo</required>")
+                    .append("<points><g:multicoord><g:coord><g:c1>1</g:c1><g:c2>2</g:c2></g:coord>")
+                    .append("</g:multicoord></points></Item>");
+        }
+        var xml = Files.readString(fixture("geometry.xtf")).replace("</Data>", items + "</Data>");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var connection = store.duplicateForQuery();
+             var statement = connection.createStatement()) {
+            assertEquals(List.of(16_384L, 1L), rowGroupSizes(statement, "object"));
+            assertEquals(List.of(16_384L, 1L), rowGroupSizes(statement, "scalar"));
+            assertEquals(List.of(16_384L, 5L), rowGroupSizes(statement, "geometry"));
+            var last = store.objectAt(16_385).orElseThrow();
+            assertEquals("point16384", last.object().identity().tid().orElseThrow().value());
+        }
+    }
+
+    private static List<Long> rowGroupSizes(Statement statement, String table) throws SQLException {
+        try (var rows = statement.executeQuery("""
+                SELECT sum(count) FROM pragma_storage_info('%s')
+                WHERE column_name IN ('position', 'source_position') AND segment_type = 'BIGINT'
+                GROUP BY row_group_id ORDER BY row_group_id
+                """.formatted(table))) {
+            var sizes = new ArrayList<Long>();
+            while (rows.next()) sizes.add(rows.getLong(1));
+            return sizes;
+        }
+    }
+
+    @Test
     void enablesShreddingForSmallGeometryGroupsOnImportConnections() throws Exception {
         var file = temp.resolve("geometry-storage.duckdb");
         try (var store = DuckDbStore.open(file, compile());
-             var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var connection = store.duplicateForImport();
              var statement = connection.createStatement();
              var rows = statement.executeQuery("SELECT current_setting('geometry_minimum_shredding_size')")) {
             assertFalse(store.hasTransfer());
@@ -822,7 +861,7 @@ class DuckDbStoreTest {
         }
 
         try (var store = DuckDbStore.open(file, plan);
-             var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var connection = store.duplicateForImport();
              var statement = connection.createStatement()) {
             assertEmptyStore(store, statement);
             var missing = xml.replace("i:ref=\"p1\"", "i:ref=\"missing\"").getBytes(StandardCharsets.UTF_8);
@@ -879,6 +918,27 @@ class DuckDbStoreTest {
     }
 
     @Test
+    void reportsTheFirstBatchFailureBeforeReadingObject257() throws Exception {
+        var plan = compile();
+        var parents = new StringBuilder();
+        for (int position = 3; position <= 257; position++) {
+            parents.append("<Parent i:tid=\"p").append(position).append("\"/>");
+        }
+        var xml = Files.readString(fixture("simple.xtf")).replace("</Data>", parents + "</Data>");
+        try (var store = DuckDbStore.open(temp.resolve("batch-failure.duckdb"), plan);
+             var connection = store.duplicateForImport();
+             var statement = connection.createStatement();
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            // Make the first batch fail as soon as the object appender submits its rows.
+            statement.execute("CREATE UNIQUE INDEX one_object_per_basket ON object (basket_position)");
+            assertThrows(SQLException.class, () -> store.importTransfer(reader, RUN));
+            var next = assertInstanceOf(TransferEvent.ObjectEvent.class, reader.readNext(RUN).orElseThrow());
+            assertEquals("p257", next.object().identity().tid().orElseThrow().value());
+            assertEmptyStore(store, statement);
+        }
+    }
+
+    @Test
     void rollsBackWhenFlushingReferencesFails() throws Exception {
         var file = temp.resolve("flush-failure.duckdb");
         var plan = compile();
@@ -890,7 +950,7 @@ class DuckDbStoreTest {
                 </Data>
                 """);
         try (var store = DuckDbStore.open(file, plan);
-             var connection = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var connection = store.duplicateForImport();
              var statement = connection.createStatement();
              var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
             statement.execute("CREATE UNIQUE INDEX one_reference_per_slot ON reference (slot)");
