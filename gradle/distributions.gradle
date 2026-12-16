@@ -105,6 +105,13 @@ def arch = System.getProperty('os.arch')
 def hostTarget = os.startsWith('Windows') && arch == 'amd64' ? 'win32-x64' :
         os.startsWith('Linux') && arch == 'amd64' ? 'linux-x64' :
         os.startsWith('Mac') && arch == 'aarch64' ? 'darwin-arm64' : null
+ext.applicationHostTarget = hostTarget
+evaluationDependsOn(':interlis-compiler-gui')
+def gui = project(':interlis-compiler-gui')
+def guiRuntime = gui.tasks.named('guiRuntime')
+def guiApp = gui.tasks.named('guiApp')
+def guiInstall = gui.tasks.named('installDist', Sync)
+
 def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 def compilerModules = files(compiler.tasks.named('jar'), compiler.configurations.jlinkModules)
 def compilerModule = compiler.application.mainModule.get()
@@ -202,6 +209,41 @@ def aotLogging = '-Xlog:aot=off -Xlog:aot=warning:stderr'
 def compilerAppZip = tasks.named('compilerAppZip', Zip)
 def validatorAppZip = tasks.named('validatorAppZip', Zip)
 
+def guiZip = tasks.register('compilerGuiZip', Zip) {
+    group = 'distribution'
+    archiveBaseName = 'interlis-compiler-gui-bindist'
+    destinationDirectory = layout.buildDirectory.dir('distributions/compiler-gui/bindist')
+    into('gui') { from guiInstall }
+    filesMatching('**/bin/interlis-compiler-gui') { permissions { unix('rwxr-xr-x') } }
+    into('Licenses') { from gui.tasks.named('guiLicenses') }
+    from 'packaging/compiler-gui'
+}
+
+def guiAppDir = layout.buildDirectory.dir("distributions/compiler-gui/${hostTarget}")
+def guiAppZip
+if (hostTarget == 'darwin-arm64') {
+    // Keep the signed bundle's symbolic links, executable bits and directory layout.
+    guiAppZip = tasks.register('compilerGuiAppZip', Exec) {
+        group = 'distribution'
+        def archive = guiAppDir.map { it.file("interlis-compiler-gui-${version}-${hostTarget}.zip") }
+        inputs.files guiApp
+        outputs.file archive
+        doFirst {
+            def bundle = new File(guiApp.get().outputs.files.singleFile, 'INTERLIS Compiler.app')
+            commandLine '/usr/bin/ditto', '-c', '-k', '--keepParent', '--norsrc', bundle, archive.get().asFile
+        }
+    }
+} else {
+    guiAppZip = tasks.register('compilerGuiAppZip', Zip) {
+        group = 'distribution'
+        archiveBaseName = 'interlis-compiler-gui'
+        archiveClassifier = hostTarget ?: 'unsupported'
+        destinationDirectory = guiAppDir
+        from guiApp
+        filesMatching(['**/bin/*', '**/lib/jspawnhelper']) { permissions { unix('rwxr-xr-x') } }
+    }
+}
+
 sourceSets { packageTest }
 configurations {
     sdkExampleRuntime {
@@ -245,14 +287,14 @@ tasks.register('packageTest', Test) {
     }
 }
 
-[compilerZip, compilerAppZip].each { archiveTask ->
+[compilerZip, compilerAppZip, guiZip, guiAppZip].each { archiveTask ->
     tasks.register("${archiveTask.name}Checksum") {
-        def archive = archiveTask.flatMap { it.archiveFile }
-        def sums = archiveTask.flatMap { it.destinationDirectory.file('SHA256SUMS') }
+        def archive = archiveTask.map { it.outputs.files.singleFile }
+        def sums = archive.map { new File(it.parentFile, 'SHA256SUMS') }
         inputs.file archive
         outputs.file sums
         doLast {
-            sums.get().asFile.setText(checksumLine(archive.get().asFile) + '\n', 'US-ASCII')
+            sums.get().setText(checksumLine(archive.get()) + '\n', 'US-ASCII')
         }
     }
 }
@@ -264,6 +306,15 @@ def cliZips = ['linux-x64', 'win32-x64', 'darwin-arm64'].collectEntries { target
 def verifyCompilerCliZips = tasks.register('verifyCompilerCliZips') {
     inputs.files cliZips.values(), cliZips.values().collect { new File(it.parentFile, 'SHA256SUMS') }
     doLast { cliZips.values().each(verifyChecksum) }
+}
+def guiBindist = file("publication/compiler-gui/bindist/interlis-compiler-gui-bindist-${version}.zip")
+def guiZips = cliZips.keySet().collectEntries { target ->
+    [(target): file("publication/compiler-gui/${target}/interlis-compiler-gui-${version}-${target}.zip")]
+}
+def verifyCompilerGuiZips = tasks.register('verifyCompilerGuiZips') {
+    def archives = [guiBindist] + guiZips.values()
+    inputs.files archives, archives.collect { new File(it.parentFile, 'SHA256SUMS') }
+    doLast { archives.each(verifyChecksum) }
 }
 def lspTestRepository = providers.gradleProperty('lspTestRepository')
 def checkedLspZip = file("publication/lsp/interlis-lsp-distribution-${version}.zip")
@@ -281,6 +332,22 @@ publishing {
                 artifactId = 'interlis-compiler-bindist'
                 artifact checkedZip.asFile
                 pom.packaging = 'zip'
+            }
+            compilerGuiBindistSnapshot(MavenPublication) {
+                artifactId = 'interlis-compiler-gui-bindist'
+                artifact(guiBindist) { builtBy verifyCompilerGuiZips }
+                pom.packaging = 'zip'
+            }
+            compilerGuiSnapshot(MavenPublication) {
+                artifactId = 'interlis-compiler-gui'
+                pom.packaging = 'pom'
+                guiZips.each { target, zip ->
+                    artifact(zip) {
+                        classifier = target
+                        extension = 'zip'
+                        builtBy verifyCompilerGuiZips
+                    }
+                }
             }
             compilerCliSnapshot(MavenPublication) {
                 artifactId = 'interlis-compiler-cli'
@@ -308,7 +375,7 @@ publishing {
 }
 
 if (!lspTestRepository.isPresent()) {
-    ['CompilerSnapshot', 'CompilerCliSnapshot', 'LspSnapshot'].each { snapshot ->
+    ['CompilerSnapshot', 'CompilerCliSnapshot', 'CompilerGuiBindistSnapshot', 'CompilerGuiSnapshot', 'LspSnapshot'].each { snapshot ->
         tasks.named("publish${snapshot}PublicationToJvmSnapshotsRepository") {
             doFirst {
                 requireMainSnapshot(project.version.toString())
@@ -319,13 +386,8 @@ if (!lspTestRepository.isPresent()) {
 }
 
 tasks.named('packageTest') {
-    useJUnitPlatform { excludeTags 'gui-image', 'gui-shell', 'gui-app' }
+    useJUnitPlatform { excludeTags 'gui-image', 'gui-shell', 'gui-app', 'gui-bindist' }
 }
-evaluationDependsOn(':interlis-compiler-gui')
-def gui = project(':interlis-compiler-gui')
-def guiRuntime = gui.tasks.named('guiRuntime')
-def guiApp = gui.tasks.named('guiApp')
-def guiInstall = gui.tasks.named('installDist', Sync)
 def windowProbe = tasks.register('compileMacGuiWindowProbe', Exec) {
     def source = file('src/packageTest/native/quit-macos-gui.swift')
     def executable = layout.buildDirectory.file('gui-probes/quit-macos-gui')
@@ -337,25 +399,36 @@ def windowProbe = tasks.register('compileMacGuiWindowProbe', Exec) {
         commandLine '/usr/bin/swiftc', source, '-o', executable.get().asFile
     }
 }
-['guiImageTest': 'gui-image', 'guiShellTest': 'gui-shell', 'guiAppTest': 'gui-app'].each { name, tag ->
+['guiImageTest': 'gui-image', 'guiShellTest': 'gui-shell', 'guiAppTest': 'gui-app', 'guiBindistTest': 'gui-bindist'].each { name, tag ->
     tasks.register(name, Test) {
         group = 'verification'
         useJUnitPlatform { includeTags tag }
         testClassesDirs = sourceSets.packageTest.output.classesDirs
         classpath = sourceSets.packageTest.runtimeClasspath
         javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-        inputs.files guiRuntime, guiInstall
-        if (tag != 'gui-image') dependsOn gui.tasks.named('testClasses')
-        if (tag == 'gui-app') inputs.files guiApp, windowProbe
+        if (tag == 'gui-bindist') inputs.files guiZip
+        else inputs.files guiRuntime, guiInstall
+        if (tag != 'gui-image') inputs.files gui.sourceSets.test.output.classesDirs
+        if (tag == 'gui-app') {
+            inputs.files guiAppZip, guiApp
+            if (hostTarget == 'darwin-arm64') inputs.files windowProbe
+        }
         if (tag != 'gui-image') outputs.upToDateWhen { false }
         systemProperty 'repo.root', projectDir.absolutePath
         doFirst {
-            systemProperty 'gui.runtime', guiRuntime.get().outputs.files.singleFile.absolutePath
-            systemProperty 'gui.libs', new File(guiInstall.get().destinationDir, 'lib').absolutePath
+            if (tag == 'gui-bindist') {
+                systemProperty 'gui.bindist.zip', guiZip.get().archiveFile.get().asFile.absolutePath
+            } else {
+                systemProperty 'gui.runtime', guiRuntime.get().outputs.files.singleFile.absolutePath
+                systemProperty 'gui.libs', new File(guiInstall.get().destinationDir, 'lib').absolutePath
+            }
             systemProperty 'gui.test.classes', gui.sourceSets.test.output.classesDirs.asPath
             if (tag == 'gui-app') {
                 systemProperty 'gui.app', guiApp.get().outputs.files.singleFile.absolutePath
-                systemProperty 'gui.window.probe', windowProbe.get().outputs.files.singleFile.absolutePath
+                systemProperty 'gui.app.zip', guiAppZip.get().outputs.files.singleFile.absolutePath
+                if (hostTarget == 'darwin-arm64') {
+                    systemProperty 'gui.window.probe', windowProbe.get().outputs.files.singleFile.absolutePath
+                }
             }
         }
     }

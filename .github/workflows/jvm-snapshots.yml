@@ -29,6 +29,9 @@ jobs:
           SOGEO_MAVEN_MIRROR_USERNAME: ${{ secrets.SOGEO_MAVEN_MIRROR_USERNAME }}
           SOGEO_MAVEN_MIRROR_PASSWORD: ${{ secrets.SOGEO_MAVEN_MIRROR_PASSWORD }}
         run: ./gradlew --info check packageTest compilerZipChecksum compilerAppZipChecksum
+      - name: Test the extracted GUI and its Java 25 bindist
+        env: *mirrorCredentials
+        run: xvfb-run -a ./gradlew guiImageTest guiAppTest guiBindistTest compilerGuiAppZipChecksum compilerGuiZipChecksum
       - name: Check snapshot verification
         run: node --test tools/release/verify-snapshot.test.cjs
       - name: Run compiler test suite
@@ -75,6 +78,11 @@ jobs:
           path: |
             build/distributions/apps/*.zip
             build/distributions/apps/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compiler-gui-linux-x64
+          path: build/distributions/compiler-gui/
           if-no-files-found: error
 
   portable:
@@ -138,6 +146,9 @@ jobs:
       - name: Check validator CLI and installed packages
         env: *mirrorCredentials
         run: .\gradlew.bat :interlis-validator-cli:test packageTest compilerAppZipChecksum
+      - name: Test the extracted GUI
+        env: *mirrorCredentials
+        run: .\gradlew.bat guiImageTest guiAppTest compilerGuiAppZipChecksum
       - name: Retain native JVM reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -154,6 +165,11 @@ jobs:
             build/distributions/apps/*.zip
             build/distributions/apps/SHA256SUMS
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compiler-gui-win32-x64
+          path: build/distributions/compiler-gui/
+          if-no-files-found: error
 
   macos:
     name: JVM distributions (darwin-arm64)
@@ -165,7 +181,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.3'
-      - run: ./gradlew packageTest compilerAppZipChecksum
+      - run: ./gradlew packageTest compilerAppZipChecksum guiImageTest guiAppTest compilerGuiAppZipChecksum
         env: *mirrorCredentials
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -173,6 +189,11 @@ jobs:
           path: |
             build/distributions/apps/*.zip
             build/distributions/apps/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compiler-gui-darwin-arm64
+          path: build/distributions/compiler-gui/
           if-no-files-found: error
 
   publish:
@@ -204,6 +225,11 @@ jobs:
           path: publication/compiler-cli/darwin-arm64
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
+          pattern: compiler-gui-*
+          merge-multiple: true
+          path: publication/compiler-gui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
           name: lsp-distribution-${{ github.sha }}
           path: publication/lsp
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
@@ -224,10 +250,15 @@ jobs:
             exit 1
           fi
           snapshot_repository_url=$(sed -n 's/^snapshotRepositoryUrl=//p' gradle.properties)
-          ./gradlew verifyCompilerCliZips publishCompilerSnapshotPublicationToJvmSnapshotsRepository
+          ./gradlew verifyCompilerCliZips verifyCompilerGuiZips
+          ./gradlew publishCompilerSnapshotPublicationToJvmSnapshotsRepository
           node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-bindist publication/compiler
           ./gradlew publishCompilerCliSnapshotPublicationToJvmSnapshotsRepository
           node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-cli publication/compiler-cli
+          ./gradlew publishCompilerGuiBindistSnapshotPublicationToJvmSnapshotsRepository
+          node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-gui-bindist publication/compiler-gui/bindist
+          ./gradlew publishCompilerGuiSnapshotPublicationToJvmSnapshotsRepository
+          node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-gui publication/compiler-gui
           ./gradlew publishLspSnapshotPublicationToJvmSnapshotsRepository
           node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-lsp-distribution publication/lsp
           ./gradlew :interlis-model:publishMavenJavaPublicationToJvmSnapshotsRepository

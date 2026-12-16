@@ -43,35 +43,51 @@ test('bindist and LSP require a single unclassified ZIP', () => {
     assert.throws(() => publishedVersion(zip() + zip(), version, ['']), /duplicate ZIP/);
 });
 
-test('CLI downloads match the verified platform bytes before reporting links', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compiler-cli-'));
-    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
-    const artifact = 'interlis-compiler-cli';
-    const repository = path.join(root, 'guru', 'interlis', artifact, version);
-    const summary = path.join(root, 'summary.md');
-    fs.mkdirSync(repository, {recursive: true});
-    fs.writeFileSync(path.join(repository, 'maven-metadata.xml'), '<metadata>' + metadata + '</metadata>');
-    for (const target of platforms) {
-        const directory = path.join(root, target);
-        const zip = `interlis-compiler-${version}-${target}.zip`;
-        const checksum = createHash('sha256').update(target).digest('hex');
-        fs.mkdirSync(directory);
-        fs.writeFileSync(path.join(directory, zip), target);
-        fs.writeFileSync(path.join(directory, 'SHA256SUMS'), checksum + '  ' + zip + '\n');
-        fs.writeFileSync(path.join(repository, `${artifact}-${published}-${target}.zip`), target);
-    }
-    const verify = () => spawnSync(process.execPath, [
-        require.resolve('./verify-snapshot.cjs'), pathToFileURL(root + path.sep).href, artifact, root,
-    ], {encoding: 'utf8', env: {...process.env, GITHUB_STEP_SUMMARY: summary}});
-    const result = verify();
-    assert.equal(result.status, 0, result.stderr);
-    const links = fs.readFileSync(summary, 'utf8');
-    for (const target of platforms) assert(links.includes(`${artifact}-${published}-${target}.zip`));
+for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'interlis-compiler-gui-bindist']) {
+    test(artifact + ' verifies local and downloaded bytes before reporting links', t => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compiler-snapshot-'));
+        t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+        const repository = path.join(root, 'guru', 'interlis', artifact, version);
+        const bundle = path.join(root, 'input');
+        const summary = path.join(root, 'summary.md');
+        const targets = artifact.endsWith('-bindist') ? [''] : platforms;
+        fs.mkdirSync(repository, {recursive: true});
+        fs.writeFileSync(path.join(repository, 'maven-metadata.xml'),
+            '<metadata>' + targets.map(target => zip(target)).join('') + '</metadata>');
+        const downloads = [];
+        for (const target of targets) {
+            const directory = path.join(bundle, target);
+            const suffix = target ? '-' + target : '';
+            const prefix = artifact === 'interlis-compiler-cli' ? 'interlis-compiler' : artifact;
+            const archive = `${prefix}-${version}${suffix}.zip`;
+            const bytes = artifact + suffix;
+            const checksum = createHash('sha256').update(bytes).digest('hex');
+            fs.mkdirSync(directory, {recursive: true});
+            fs.writeFileSync(path.join(directory, archive), bytes);
+            fs.writeFileSync(path.join(directory, 'SHA256SUMS'), checksum + '  ' + archive + '\n');
+            const download = `${artifact}-${published}${suffix}.zip`;
+            fs.writeFileSync(path.join(repository, download), bytes);
+            downloads.push(download);
+        }
+        const verify = () => spawnSync(process.execPath, [
+            require.resolve('./verify-snapshot.cjs'), pathToFileURL(root + path.sep).href, artifact, bundle,
+        ], {encoding: 'utf8', env: {...process.env, GITHUB_STEP_SUMMARY: summary}});
+        const result = verify();
+        assert.equal(result.status, 0, result.stderr);
+        const links = fs.readFileSync(summary, 'utf8');
+        for (const download of downloads) assert(links.includes(download));
 
-    fs.unlinkSync(summary);
-    fs.writeFileSync(path.join(repository, `${artifact}-${published}-darwin-arm64.zip`), 'changed');
-    const changed = verify();
-    assert.equal(changed.status, 1);
-    assert.match(changed.stderr, /Published ZIP checksum mismatch/);
-    assert(!fs.existsSync(summary));
-});
+        fs.unlinkSync(summary);
+        fs.writeFileSync(path.join(repository, downloads.at(-1)), 'changed');
+        const changed = verify();
+        assert.equal(changed.status, 1);
+        assert.match(changed.stderr, /Published ZIP checksum mismatch/);
+        assert(!fs.existsSync(summary));
+
+        fs.writeFileSync(path.join(bundle, targets[0], 'SHA256SUMS'), 'invalid');
+        const mismatch = verify();
+        assert.equal(mismatch.status, 1);
+        assert.match(mismatch.stderr, /Compiler ZIP checksum mismatch/);
+        assert(!fs.existsSync(summary));
+    });
+}

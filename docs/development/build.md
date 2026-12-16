@@ -70,10 +70,18 @@ bleiben separat.
 | `packageTest` | Prozessprüfungen für Compiler, SDK, Validator und LSP. Benötigt Node für LSP. |
 | `:interlis-compiler-gui:run` | Modularer Desktop-Start |
 | `:interlis-compiler-gui:guiRuntime` | Verlinkte Laufzeit unter `interlis-compiler-gui/build/gui/runtime/` |
-| `:interlis-compiler-gui:guiApp` | macOS-ARM64-App unter `interlis-compiler-gui/build/gui/macos-arm64/` |
+| `:interlis-compiler-gui:guiApp` | Natives jpackage-App-Image für den Buildrechner unter `interlis-compiler-gui/build/gui/` |
+| `compilerGuiZip compilerGuiZipChecksum` | Plattformunabhängige GUI mit Startskripten und Prüfsumme unter `build/distributions/compiler-gui/bindist/` |
+| `compilerGuiAppZip compilerGuiAppZipChecksum` | GUI mit Java 25 und Prüfsumme unter `build/distributions/compiler-gui/<classifier>/` |
+
+Die [Desktop-App](../usage/desktop.md) verwendet `jpackage --type app-image`
+mit der verlinkten GUI-Laufzeit. Baue jedes Plattform-ZIP auf dem jeweiligen
+Zielsystem. Auf macOS archiviert `ditto` das signierte Bundle inklusive
+symbolischer Links. Der GUI-Modulpfad enthält den von Gradlex ergänzten
+ANTLR-Deskriptor.
 
 `compilerRuntime` verlinkt die CLI und ihre Abhängigkeiten mit `jlink` direkt
-in die Java-25-Laufzeit. Nur dafür erhält ANTLR einen Moduldeskriptor.
+in die Java-25-Laufzeit. Bei der CLI erhält ANTLR nur dafür einen Moduldeskriptor.
 Damit hängt der Start aus dem entpackten ZIP weder von externen Modulpfaden
 noch von den Änderungszeiten entpackter Anwendungs-JARs ab.
 

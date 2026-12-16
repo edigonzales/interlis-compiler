@@ -6,6 +6,8 @@ in diesem Verzeichnis liefern Pakettexte, Lizenzen und Windows-Launcher.
 | Quelle | Gradle-Aufgabe | Distributionsziel |
 |---|---|---|
 | `compiler/`, `windows/interlis-compiler.bat` | `compilerZip` | Compiler-Snapshot-ZIP mit `cli/` unter `build/distributions/compiler/` |
+| `compiler-gui/`, GUI-Installation und `guiLicenses` | `compilerGuiZip` | GUI-Bindist mit `gui/bin/`, `gui/lib/` und `Licenses/` für Java 25 |
+| `:interlis-compiler-gui:guiApp` | `compilerGuiAppZip` | Installerfreie [Desktop-App](../docs/usage/desktop.md) mit Laufzeit unter `build/distributions/compiler-gui/<classifier>/` |
 | Compiler-Installation und `examples/sdk/` | `sdkZip` | Compiler-SDK unter `build/distributions/sdk/sdk.zip` |
 | Compiler-Installation und `licenses/` | `compilerAppZip` | Compiler-Anwendung mit Laufzeit unter `build/distributions/apps/` |
 | `validator/`, `windows/interlis-validator.bat`, `licenses/` | `:interlis-validator-cli:installDist`, `validatorAppZip` | Lokale Installation und Validator-Anwendung mit Laufzeit unter `build/distributions/apps/` |

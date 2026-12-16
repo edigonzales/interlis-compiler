@@ -7,8 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +18,8 @@ final class GuiImageChecks {
     private static final String MODULE = "guru.interlis.compiler.gui";
     private static final String ENTRY = MODULE + "/guru.interlis.gui.GuiMain";
     private static final String APP_NAME = "INTERLIS Compiler";
+    private static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
+    private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
     private static final Path JDK = Path.of(System.getProperty("java.home"));
 
     @TempDir(cleanup = CleanupMode.ON_SUCCESS) Path output;
@@ -25,7 +27,8 @@ final class GuiImageChecks {
     @Test
     @Tag("gui-shell")
     void modularAndLinkedGuiOpenRealWindows() throws Exception {
-        checkShell(output, JDK, Path.of(System.getProperty("gui.runtime")), System.getProperty("gui.libs"));
+        checkShell(JDK, "module-path", List.of("--module-path", System.getProperty("gui.libs")));
+        checkShell(Path.of(System.getProperty("gui.runtime")), "linked-image", List.of());
     }
 
     @Test
@@ -44,7 +47,9 @@ final class GuiImageChecks {
         try (var flatlaf = new JarFile(Path.of(flatlafLocation).toFile())) {
             var natives = flatlaf.stream().map(java.util.zip.ZipEntry::getName)
                     .filter(name -> name.startsWith("com/formdev/flatlaf/natives/") && !name.endsWith("/")).toList();
-            if (!natives.contains("com/formdev/flatlaf/natives/libflatlaf-macos-arm64.dylib")
+            String nativeLibrary = MAC ? "libflatlaf-macos-arm64.dylib"
+                    : WINDOWS ? "flatlaf-windows-x86_64.dll" : "libflatlaf-linux-x86_64.so";
+            if (!natives.contains("com/formdev/flatlaf/natives/" + nativeLibrary)
                     || !resources.contains("com/formdev/flatlaf/FlatLightLaf.properties")
                     || !natives.stream().allMatch(resources::contains)) {
                 throw new IllegalStateException("FlatLaf resources are incomplete in the linked image");
@@ -53,74 +58,96 @@ final class GuiImageChecks {
     }
 
     @Test
-    @Tag("gui-app")
-    void macAppRetainsTheEmbeddedImageAndOpensRealWindows() throws Exception {
-        var app = Path.of(System.getProperty("gui.app")).resolve(APP_NAME + ".app");
-        var image = Path.of(System.getProperty("gui.runtime"));
-        var launcher = app.resolve("Contents/MacOS").resolve(APP_NAME);
-        var bundledJava = app.resolve("Contents/runtime/Contents/Home");
-        process(output, "mac-launcher", List.of("/usr/bin/file", launcher.toString()));
-        process(output, "mac-signature", List.of("/usr/bin/codesign", "-dv", launcher.toString()));
-        process(output, "modules", List.of(tool(image, "java"), "--list-modules"));
-        process(output, "mac-modules", List.of(tool(bundledJava, "java"), "--list-modules"));
-        if (!Files.readString(output.resolve("mac-launcher.stdout")).strip().endsWith(": Mach-O 64-bit executable arm64")
-                || Files.mismatch(image.resolve("lib/modules"), bundledJava.resolve("lib/modules")) != -1
-                || Files.mismatch(output.resolve("modules.stdout"), output.resolve("mac-modules.stdout")) != -1) {
-            throw new IllegalStateException("The app does not contain the expected ARM64 launcher and runtime");
+    @Tag("gui-bindist")
+    void bindistStartsFromExtractedModulesWithAnExternalJdk() throws Exception {
+        Path outside = unpack("gui.bindist.zip");
+        Path gui = outside.resolve("gui");
+        checkLicenses(outside);
+        if (!Files.isRegularFile(gui.resolve("bin/interlis-compiler-gui.bat"))
+                || !Files.isRegularFile(gui.resolve("bin/interlis-compiler-gui"))) {
+            throw new IllegalStateException("Missing GUI launchers");
         }
-        checkPackage(output, JDK, app);
+        var script = DistributionChecks.launcher(gui, "interlis-compiler-gui");
+        DistributionChecks.run(outside, List.of(script.toString()), Map.of("JAVA_OPTS", "--dry-run"),
+                Duration.ofSeconds(30)).requireExit(0);
+        checkShell(JDK, "bindist", List.of("--module-path", gui.resolve("lib").toString()));
     }
 
-    private static void checkPackage(Path run, Path jdk, Path app) throws Exception {
-        Path outside = Files.createTempDirectory("INTERLIS GUI Smoke ").toRealPath();
+    private Path unpack(String property) throws Exception {
+        Path outside = Files.createDirectory(output.resolve("INTERLIS GUI Smoke")).toRealPath();
         if (outside.startsWith(Path.of(System.getProperty("repo.root")).toRealPath())) {
             throw new IllegalStateException("The packaged smoke needs a temporary directory outside the checkout");
         }
-        try {
-            Path copiedApp = outside.resolve(app.getFileName());
-            process(run, "copy-app", outside, List.of("/usr/bin/ditto", app.toString(), copiedApp.toString()), Map.of());
-            Path launcher = copiedApp.resolve("Contents/MacOS").resolve(APP_NAME);
-            Path configuration = copiedApp.resolve("Contents/app").resolve(APP_NAME + ".cfg");
-            Path javaHome = copiedApp.resolve("Contents/runtime/Contents/Home").toRealPath();
-            checkNativeWindow(run, jdk, outside, launcher, javaHome);
+        DistributionChecks.extractArchive(Path.of(System.getProperty(property)), outside);
+        return outside;
+    }
 
-            Path classes = Path.of(System.getProperty("gui.test.classes"));
-            String production = Files.readString(configuration);
-            if (!production.contains("app.mainmodule=" + ENTRY + "\n")) {
-                throw new IllegalStateException("Native launcher does not name the GUI entry point");
+    private static void checkLicenses(Path root) throws Exception {
+        Path licenses;
+        try (var paths = Files.walk(root)) {
+            licenses = paths.filter(p -> p.endsWith("Licenses")).findFirst().orElseThrow();
+        }
+        for (var name : List.of("INTERLIS.txt", "ANTLR.txt", "ANTLR-NOTICE.txt", "FlatLaf.txt", "UNICODE-LICENSE.txt")) {
+            if (Files.size(licenses.resolve(name)) == 0) throw new IllegalStateException("Empty license: " + name);
+        }
+        if (!Files.readString(licenses.resolve("JetBrainsMono-OFL.txt")).contains("SIL OPEN FONT LICENSE")) {
+            throw new IllegalStateException("Missing font licence");
+        }
+    }
+
+    @Test
+    @Tag("gui-app")
+    void extractedAppRetainsTheEmbeddedImageAndOpensRealWindows() throws Exception {
+        Path outside = unpack("gui.app.zip");
+        Path app = outside.resolve(MAC ? APP_NAME + ".app" : APP_NAME);
+        Path image = Path.of(System.getProperty("gui.runtime"));
+        Path launcher = app.resolve(MAC ? "Contents/MacOS/" + APP_NAME
+                : WINDOWS ? APP_NAME + ".exe" : "bin/" + APP_NAME);
+        Path javaHome = app.resolve(MAC ? "Contents/runtime/Contents/Home" : WINDOWS ? "runtime" : "lib/runtime").toRealPath();
+        Path configuration = app.resolve(MAC ? "Contents/app" : WINDOWS ? "app" : "lib/app").resolve(APP_NAME + ".cfg");
+        checkLicenses(app);
+        process(output, "modules", List.of(tool(image, "java"), "--list-modules"));
+        process(output, "bundled-modules", List.of(tool(javaHome, "java"), "--list-modules"));
+        Path original = Path.of(System.getProperty("gui.app")).resolve(outside.relativize(launcher));
+        if (!Files.isRegularFile(javaHome.resolve("legal/java.base/LICENSE"))
+                || Files.mismatch(original, launcher) != -1
+                || Files.mismatch(image.resolve("lib/modules"), javaHome.resolve("lib/modules")) != -1
+                || Files.mismatch(output.resolve("modules.stdout"), output.resolve("bundled-modules.stdout")) != -1) {
+            throw new IllegalStateException("The app does not contain the expected launcher and runtime");
+        }
+        if (MAC) {
+            process(output, "mac-launcher", List.of("/usr/bin/file", launcher.toString()));
+            process(output, "mac-signature", List.of("/usr/bin/codesign", "--verify", "--deep", "--strict", app.toString()));
+            if (!Files.readString(output.resolve("mac-launcher.stdout")).strip().endsWith(": Mach-O 64-bit executable arm64")) {
+                throw new IllegalStateException("Missing ARM64 launcher");
             }
-            Files.writeString(run.resolve("packaged-production.cfg"), production);
-            String driver = production.replace("app.mainmodule=" + ENTRY + "\n",
-                    "app.mainmodule=" + MODULE + "/guru.interlis.gui.GuiPackagedProbe\n")
-                    + "java-options=--patch-module=" + MODULE + "=" + classes + "\n"
-                    + "java-options=-Dinterlis.smoke.directory=" + outside + "\n"
-                    + "java-options=-Dinterlis.gui.settingsDir=" + outside.resolve("Test Settings") + "\n";
-            Files.writeString(configuration, driver);
-            Files.writeString(run.resolve("packaged-probe.cfg"), driver);
-            if (Files.mismatch(app.resolve("Contents/MacOS").resolve(APP_NAME), launcher) != -1
-                    || Files.mismatch(app.resolve("Contents/runtime/Contents/Home/lib/modules"), javaHome.resolve("lib/modules")) != -1) {
-                throw new IllegalStateException("Packaged driver must use the original native launcher and linked modules");
-            }
-            process(run, "interactive-packaged", outside, List.of(launcher.toString()), Map.of("PATH", "/usr/bin:/bin"));
-            String report = Files.readString(run.resolve("interactive-packaged.stdout"));
-            if (!report.contains("GUI_PACKAGED_PASS")) {
-                throw new IllegalStateException("The packaged interaction produced no assertions");
-            }
-            process(run, "revision", Path.of(System.getProperty("repo.root")),
-                    List.of("git", "rev-parse", "--verify", "HEAD"), Map.of());
-            String revision = Files.readString(run.resolve("revision.stdout")).strip();
-            if (report.lines().noneMatch(line -> line.equals("Git SHA " + revision))) {
-                throw new IllegalStateException("The About dialog does not identify the built commit");
-            }
-            for (String area : List.of("check", "success")) {
-                Files.copy(outside.resolve(area + ".png"), run.resolve("packaged-" + area + ".png"));
-            }
-        } finally {
-            try (var paths = Files.walk(outside)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                    Files.delete(path);
-                }
-            }
+            checkNativeWindow(output, JDK, outside, launcher, javaHome);
+        }
+
+        // Only the extracted test copy gets the interaction driver. Keep the native launcher and image intact.
+        String production = Files.readString(configuration).replace("\r\n", "\n");
+        String entry = "app.mainmodule=" + ENTRY + "\n";
+        if (!production.contains(entry) || !production.contains("java-options=--enable-native-access=com.formdev.flatlaf")) {
+            throw new IllegalStateException("Missing GUI entry point or FlatLaf native access");
+        }
+        String driver = production.replace(entry, "app.mainmodule=" + MODULE + "/guru.interlis.gui.GuiPackagedProbe\n")
+                + "\njava-options=--patch-module=" + MODULE + "=" + System.getProperty("gui.test.classes") + "\n"
+                + "java-options=-Dinterlis.smoke.directory=" + outside + "\n"
+                + "java-options=-Dinterlis.smoke.home=" + javaHome + "\n"
+                + "java-options=-Dinterlis.gui.settingsDir=" + outside.resolve("Test Settings") + "\n";
+        Files.writeString(configuration, driver);
+        String path = WINDOWS ? Path.of(System.getenv("SystemRoot"), "System32").toString() : "/usr/bin:/bin";
+        process(output, "interactive-packaged", outside, List.of(launcher.toString()), Map.of("PATH", path));
+        // The Windows GUI launcher has no console.
+        String report = Files.readString(outside.resolve("about.txt"));
+        process(output, "revision", Path.of(System.getProperty("repo.root")),
+                List.of("git", "rev-parse", "--verify", "HEAD"), Map.of());
+        String revision = Files.readString(output.resolve("revision.stdout")).strip();
+        if (report.lines().noneMatch(line -> line.equals("Git SHA " + revision))) {
+            throw new IllegalStateException("The About dialog does not identify the built commit");
+        }
+        for (String area : List.of("check", "success")) {
+            Files.copy(outside.resolve(area + ".png"), output.resolve("packaged-" + area + ".png"));
         }
     }
 
@@ -162,25 +189,21 @@ final class GuiImageChecks {
         }
     }
 
-    private static void checkShell(Path run, Path jdk, Path image, String jars) throws Exception {
-        Path classes = Path.of(System.getProperty("gui.test.classes"));
-        for (String variant : List.of("module-path", "linked-image")) {
-            Path executable = variant.equals("module-path") ? jdk : image;
-            var args = new ArrayList<>(List.of(tool(executable, "java"), "-Djava.awt.headless=false",
-                    "-Dinterlis.gui.settingsDir=" + run.resolve("settings-" + variant), "-Xlog:library=info", "--patch-module", MODULE + "=" + classes));
-            if (variant.equals("module-path")) {
-                args.addAll(List.of("--module-path", jars));
-            }
-            args.addAll(List.of("--module", MODULE + "/guru.interlis.gui.GuiShellProbe", run.resolve(variant + ".png").toString()));
-            process(run, variant, args);
-            String stdout = Files.readString(run.resolve(variant + ".stdout"));
-            if (!stdout.contains("GUI_SHELL_PASS") || !Files.isRegularFile(run.resolve(variant + ".png"))) {
-                throw new IllegalStateException("Missing shell assertions or screenshot: " + variant);
-            }
-            if (System.getProperty("os.name").startsWith("Mac") && System.getProperty("os.arch").equals("aarch64")
-                    && !stdout.lines().anyMatch(line -> line.contains("Loaded library") && line.contains("flatlaf"))) {
-                throw new IllegalStateException("FlatLaf native load is missing: " + variant);
-            }
+    private void checkShell(Path home, String variant, List<String> modulePath) throws Exception {
+        Path screenshot = output.resolve(variant + ".png");
+        var args = new ArrayList<>(List.of(tool(home, "java"), "--enable-native-access=com.formdev.flatlaf",
+                "-Djava.awt.headless=false", "-Dinterlis.gui.settingsDir=" + output.resolve("settings-" + variant),
+                "-Xlog:library=info", "--patch-module", MODULE + "=" + System.getProperty("gui.test.classes")));
+        args.addAll(modulePath);
+        args.addAll(List.of("--module", MODULE + "/guru.interlis.gui.GuiShellProbe", screenshot.toString()));
+        process(output, variant, args);
+        String stdout = Files.readString(output.resolve(variant + ".stdout"));
+        if (!stdout.contains("GUI_SHELL_PASS") || !Files.isRegularFile(screenshot)) {
+            throw new IllegalStateException("Missing shell assertions or screenshot: " + variant);
+        }
+        if (MAC && System.getProperty("os.arch").equals("aarch64")
+                && !stdout.lines().anyMatch(line -> line.contains("Loaded library") && line.contains("flatlaf"))) {
+            throw new IllegalStateException("FlatLaf native load is missing: " + variant);
         }
     }
 

@@ -41,10 +41,11 @@ async function downloadChecksum(url) {
 
 async function verify(repository, artifactId, bundle) {
     const cli = artifactId === 'interlis-compiler-cli';
-    const bindist = artifactId === 'interlis-compiler-bindist';
-    assert(repository && (cli || bindist || artifactId === 'interlis-lsp-distribution') && bundle && process.argv.length === 5,
+    const gui = artifactId === 'interlis-compiler-gui';
+    const bindist = artifactId === 'interlis-compiler-bindist' || artifactId === 'interlis-compiler-gui-bindist';
+    assert(repository && (cli || gui || bindist || artifactId === 'interlis-lsp-distribution') && bundle && process.argv.length === 5,
         'Supply the Maven repository URL, artifact ID, and verified snapshot ZIP directory');
-    const classifiers = cli ? platforms : [''];
+    const classifiers = cli || gui ? platforms : [''];
     const archives = [];
     let version;
     for (const classifier of classifiers) {
@@ -60,11 +61,11 @@ async function verify(repository, artifactId, bundle) {
         version ??= localVersion;
         assert.equal(localVersion, version, 'Different local ZIP versions');
         const checksum = await sha256(fs.createReadStream(path.join(directory, zip)));
-        if (bindist || cli) {
+        if (bindist || cli || gui) {
             assert.equal(fs.readFileSync(path.join(directory, 'SHA256SUMS'), 'utf8').trim(), checksum + '  ' + zip,
                 'Compiler ZIP checksum mismatch: ' + zip);
         }
-        if (!cli) assert.equal(files.length, bindist ? 2 : 1, 'Expected only the verified snapshot files');
+        if (!cli) assert.equal(files.length, bindist || gui ? 2 : 1, 'Expected only the verified snapshot files');
         archives.push({suffix, checksum});
     }
 

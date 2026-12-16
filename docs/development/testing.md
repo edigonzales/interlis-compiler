@@ -46,8 +46,24 @@ prüfen tatsächliche Schreibverbote des Betriebssystems.
   und schreibt Fensteraufnahmen für 1000 × 690 und 640 × 470 unter
   `interlis-compiler-gui/build/gui/probes/diagnostics/`. Das Profil
   `-PguiProbe=lifecycle` prüft Tastaturbedienung, Einstellungen und Schliessen
-  während eines laufenden Auftrags. `./gradlew guiAppTest` prüft die paketierte
-  App auf macOS ARM64 mit Fenstern, gebündelter Schrift und realen Modellprüfungen.
+  während eines laufenden Auftrags.
+- `./gradlew guiBindistTest` entpackt die GUI-Bindist, prüft den Start über
+  das plattformeigene Skript mit `--dry-run` und öffnet das Hauptfenster
+  mit den entpackten Modulen und einem externen JDK 25.
+- `./gradlew guiAppTest` entpackt das native ZIP ausserhalb des Checkouts.
+  Der Test vergleicht Launcher und Laufzeit mit dem Build und prüft die
+  Lizenzen. Über den nativen Launcher einer temporären Testkopie prüft er
+  Fenster, About-Dialog samt Git-SHA, Schrift, Fehlerstelle, Modellimport
+  und reguläres Schliessen. Auf macOS ARM64 prüft er zusätzlich Signatur,
+  Fenster und Beenden der unveränderten App mit Swift. Fensterprüfungen
+  brauchen einen Desktop. Unter Linux genügt
+  `xvfb-run -a ./gradlew guiBindistTest guiAppTest`.
+- Für die Desktop-Abnahme auf jedem Zielsystem das heruntergeladene
+  [Plattform-ZIP](../usage/desktop.md#herunterladen-und-starten) vollständig
+  entpacken und den Launcher aus dem Dateimanager doppelklicken. Prüfe auf
+  einem Rechner ohne System-Java, dass das Hauptfenster ohne Terminal oder
+  Installer erscheint und sich regulär schliessen lässt. Halte Betriebssystem,
+  Dateimanager, Commit und allfällige Startbeschränkungen fest.
 
 - Die [Buildanleitung](build.md#portable-backends) zeigt die Node-Smokes für die
   erzeugten JS-/WasmGC-Artefakte. Der Portable-CI-Job führt `browserSmoke`

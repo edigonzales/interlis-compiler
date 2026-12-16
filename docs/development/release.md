@@ -28,6 +28,14 @@ und `compilerAppZipChecksum` aus. Sie laden die geprüften Compiler- und
 Validator-Anwendungen inklusive Laufzeit sowie die SHA-256-Prüfsumme des
 Compiler-ZIPs als Workflow-Artefakte hoch.
 
+Alle drei Jobs prüfen zusätzlich die Compiler-GUI mit `guiImageTest` und
+`guiAppTest` und erzeugen mit `compilerGuiAppZipChecksum` die Prüfsumme
+des getesteten ZIPs. Linux führt auch `guiBindistTest` und
+`compilerGuiZipChecksum` aus. Die Fensterprüfungen laufen dort unter Xvfb.
+Die GUI-Archive und ihre Prüfsummen liegen in separaten Workflow-Artefakten.
+Die [Desktop-Abnahme](testing.md#direkte-prüfungen) prüft den Doppelklick
+im jeweiligen Dateimanager.
+
 Linux führt zusätzlich `check`, `compilerZipChecksum`, die
 [Tests der Snapshot-Prüfung](testing.md#direkte-prüfungen), die Compiler Test
 Suite und die Validator Test Suite aus. Windows prüft gezielt CLI, Repository
@@ -50,8 +58,9 @@ wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
 ohne Veröffentlichung.
 
 Der Publish-Job übernimmt die ZIPs desselben Workflow-Laufs ohne Neubau.
-Vor dem ersten Upload prüft `verifyCompilerCliZips` die Dateinamen und
-SHA-256-Prüfsummen aller drei Compiler-Anwendungen. Der Job veröffentlicht
+Vor dem ersten Upload prüfen `verifyCompilerCliZips` und `verifyCompilerGuiZips`
+die Dateinamen und SHA-256-Prüfsummen der drei CLI-ZIPs, der drei GUI-ZIPs
+und der GUI-Bindist. Der Job veröffentlicht
 zuerst die plattformunabhängige Bindist unter
 `guru.interlis:interlis-compiler-bindist` im
 [SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/). Das Paket enthält
@@ -68,6 +77,14 @@ Danach veröffentlicht Gradle mit
 `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`. Eine Maven-Publikation
 enthält ein gemeinsames POM und je ein ZIP für `linux-x64`, `win32-x64`
 und `darwin-arm64`. Die Validator-ZIPs bleiben Workflow-Artefakte.
+
+Die [Compiler-GUI](../usage/desktop.md) folgt mit zwei Maven-Publikationen.
+
+- `guru.interlis:interlis-compiler-gui-bindist:0.2.0-SNAPSHOT` enthält ein
+  ZIP ohne Classifier mit den Modulen und Startskripten für Java 25.
+- `guru.interlis:interlis-compiler-gui:0.2.0-SNAPSHOT` enthält ein gemeinsames
+  POM und je ein ZIP mit Laufzeit für `linux-x64`, `win32-x64` und
+  `darwin-arm64`.
 
 `tools/release/verify-snapshot.cjs` liest die Maven-Metadaten und verlangt
 für jeden Classifier genau ein ZIP mit demselben Zeitstempel und derselben

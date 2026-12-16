@@ -1,8 +1,42 @@
 # INTERLIS Compiler für den Desktop
 
-Die Desktop-App prüft lokale INTERLIS-2.3- und -2.4-Modelle. Öffne auf
-einem Mac mit Apple Silicon `INTERLIS Compiler.app` im Finder. Die App
-enthält die Java-Laufzeit und die Schrift für die Quellansicht.
+Die Desktop-App prüft lokale INTERLIS-2.3- und -2.4-Modelle. Die
+Plattform-ZIPs enthalten Java 25 und die Schrift für die Quellansicht.
+
+## Herunterladen und starten
+
+Wähle im [Snapshot-Repository](https://jars.sogeo.services/snapshots/guru/interlis/interlis-compiler-gui/0.2.0-SNAPSHOT/)
+das ZIP für deinen Rechner. Die Zusammenfassung des erfolgreichen
+[Publish-Jobs](https://github.com/edigonzales/interlis-java/actions/workflows/jvm-snapshots.yml)
+enthält direkte Downloadlinks und die SHA-256-Prüfsummen.
+
+Entpacke das gesamte ZIP. Öffne die Anwendung per Doppelklick. Du brauchst
+weder einen Installer noch eine separate Java-Installation. Verschiebe
+die Anwendung immer mit dem gesamten entpackten Ordner.
+
+| Plattform | Dateiende | Doppelklick nach dem Entpacken |
+|---|---|---|
+| Windows x64 | `-win32-x64.zip` | `INTERLIS Compiler\INTERLIS Compiler.exe` |
+| macOS mit Apple Silicon | `-darwin-arm64.zip` | `INTERLIS Compiler.app` |
+| Linux x64 | `-linux-x64.zip` | `INTERLIS Compiler/bin/INTERLIS Compiler` |
+
+Die Windows-Anwendung ist unsigniert. Die Mac-App ist ad hoc signiert und
+nicht notarisiert. Das Betriebssystem kann beim ersten Start warnen oder
+die Ausführung blockieren. Prüfe Herkunft und Prüfsumme des Downloads.
+Unter Linux hängen die Startmöglichkeiten vom Dateimanager und den
+Ausführungsrechten ab. Falls der Dateimanager keine Programme startet,
+öffne im entpackten Ordner `INTERLIS Compiler` ein Terminal und verwende
+`./bin/"INTERLIS Compiler"`.
+
+### Bindist mit eigenem Java 25
+
+Die [plattformunabhängige Bindist](https://jars.sogeo.services/snapshots/guru/interlis/interlis-compiler-gui-bindist/0.2.0-SNAPSHOT/)
+enthält einzelne JARs und zwei Startskripte. Setze `JAVA_HOME` auf dein
+JDK 25 oder stelle Java 25 im `PATH` bereit. Starte nach dem Entpacken
+`./gui/bin/interlis-compiler-gui` auf macOS oder Linux und
+`.\gui\bin\interlis-compiler-gui.bat` auf Windows.
+
+## Version prüfen
 
 **Help → About INTERLIS Compiler** zeigt die Compilerversion und, sofern
 beim Build verfügbar, die vollständige Git-SHA wie `interlis-compiler version`.
@@ -68,25 +102,17 @@ Installation verwendet die App den CLI-Cache `~/.interlis-cache`.
 
 ## Lokal bauen und prüfen
 
-Verwende den Gradle-Wrapper mit einem JDK 25. Für die Fensterprüfung auf
-macOS ARM64 brauchst du einen angemeldeten Desktop und Swift.
+Verwende den Gradle-Wrapper mit einem JDK 25 auf der Zielplattform.
 
 ```sh
 ./gradlew :interlis-compiler-gui:run
-./gradlew :interlis-compiler-gui:guiRuntime
-./gradlew :interlis-compiler-gui:guiApp
-./gradlew guiAppTest
+./gradlew compilerGuiZipChecksum compilerGuiAppZipChecksum
+./gradlew guiImageTest guiBindistTest guiAppTest
 ```
 
-Die App liegt unter `interlis-compiler-gui/build/gui/macos-arm64/`. Das
-jlink-Image enthält die für die GUI benötigten Module. Gradlex ergänzt den
-expliziten ANTLR-Deskriptor. Unter `Contents/Licenses` liegen die INTERLIS-,
-ANTLR- und FlatLaf-Lizenztexte sowie die SIL Open Font License 1.1 für
-JetBrains Mono Regular 2.304 (14 pt). Die JDK-Lizenzen liegen in
-`Contents/runtime/Contents/Home/legal`. Die sichtbare macOS-Bundleversion ist
-`1`, da jpackage keine führende Null zulässt.
-
-Das Paket verwendet eine lokale Ad-hoc-Signatur. Der Pakettest prüft den
-Start, die Laufzeit, die native FlatLaf-Bibliothek, die mitgelieferte
-Schrift, die Navigation zur Fehlerstelle, eine Prüfung mit Import und das
-reguläre Beenden. Siehe auch die [Testanleitung](../development/testing.md).
+Die ZIPs und ihre `SHA256SUMS` liegen unter `build/distributions/compiler-gui/`
+in `bindist/` und im Verzeichnis der jeweiligen Plattform. Die App enthält
+die Lizenzen unter `Licenses` und die JDK-Lizenzen im Laufzeitverzeichnis
+unter `legal`. Die sichtbare macOS-Bundleversion ist `1`, da jpackage keine
+führende Null zulässt. Für Fensterprüfungen siehe die
+[Testanleitung](../development/testing.md#direkte-prüfungen).

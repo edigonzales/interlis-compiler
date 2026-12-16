@@ -32,11 +32,12 @@ import static guru.interlis.gui.GuiCompileProbe.require;
 public final class GuiPackagedProbe {
     public static void main(String[] args) throws Exception {
         Path workspace = Path.of(System.getProperty("interlis.smoke.directory")).toRealPath();
-        Path expectedHome = workspace.resolve("INTERLIS Compiler.app/Contents/runtime/Contents/Home").toRealPath();
+        Path expectedHome = Path.of(System.getProperty("interlis.smoke.home")).toRealPath();
         Path javaHome = Path.of(System.getProperty("java.home")).toRealPath();
         require(expectedHome.equals(javaHome), "embedded java.home: " + javaHome);
         require(System.getenv("JAVA_HOME") == null && System.getenv("CLASSPATH") == null, "isolated launcher environment");
-        require("aarch64".equals(System.getProperty("os.arch")), "ARM64 runtime");
+        String architecture = System.getProperty("os.name").startsWith("Mac") ? "aarch64" : "amd64";
+        require(architecture.equals(System.getProperty("os.arch")), "runtime architecture " + architecture);
         Path repository = Files.createDirectory(workspace.resolve("Local Repository"));
         Files.writeString(repository.resolve("ilimodels.xml"), """
                 <TRANSFER>
@@ -52,8 +53,7 @@ public final class GuiPackagedProbe {
                 "INTERLIS 2.4; MODEL SharedModel AT \"x\" VERSION \"1\" = DOMAIN TextValue = TEXT*20; END SharedModel.");
         Path invalid = Files.writeString(workspace.resolve("Invalid Local.ili"),
                 "!! ä 🦊\r\nINTERLIS 2.4; MODEL InvalidLocal AT \"x\" VERSION \"1\" = TOPIC T = CLASS C = value : MissingModel; END C; END T; END InvalidLocal.");
-        require(Files.readString(workspace.resolve("INTERLIS Compiler.app/Contents/Licenses/JetBrainsMono-OFL.txt"))
-                .contains("SIL OPEN FONT LICENSE"), "packaged font licence");
+        var aboutText = new AtomicReference<String>();
         GuiMain.main(new String[0]);
         MainFrame frame = waitFor(() -> Arrays.stream(Window.getWindows()).filter(MainFrame.class::isInstance)
                 .map(MainFrame.class::cast).filter(MainFrame::isShowing).findFirst().orElse(null));
@@ -64,7 +64,7 @@ public final class GuiPackagedProbe {
                 var text = (JTextArea) about.getMessage();
                 require(!text.isEditable() && text.getText().contains("Version " + VersionManifest.current().toolVersion()),
                         "compiler version in About");
-                System.out.println(text.getText());
+                aboutText.set(text.getText());
                 about.setValue(JOptionPane.OK_OPTION);
             });
             SwingUtilities.invokeAndWait(() -> drop(frame, invalid));
@@ -114,8 +114,7 @@ public final class GuiPackagedProbe {
             SwingUtilities.invokeAndWait(() -> frame.dispatchEvent(new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
         }
         require(!frame.isDisplayable(), "normal window close");
-        System.out.println("GUI_PACKAGED_PASS checkProblems=true sourceMarkVisible=true bundledFont=true resolvedImport=true nativeWindowClosed=true"
-                + " java.home=" + javaHome + " user.dir=" + System.getProperty("user.dir"));
+        Files.writeString(workspace.resolve("about.txt"), aboutText.get());
     }
 
     private static void requireMarkVisible(JTextPane source, String token) {

@@ -36,6 +36,9 @@ application {
     applicationDefaultJvmArgs = ['--enable-native-access=com.formdev.flatlaf']
 }
 
+tasks.named('distZip') { enabled = false }
+tasks.named('distTar') { enabled = false }
+
 def guiModule = application.mainModule
 def guiEntry = guiModule.map { it + '/guru.interlis.gui.GuiMain' }
 def jdk = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
@@ -63,6 +66,7 @@ def image = tasks.register('guiRuntime', Exec) {
 def notices = tasks.register('guiLicenses', Sync) {
     def libs = install.map { fileTree(new File(it.destinationDir, 'lib')) }
     from('src/main/resources/guru/interlis/gui/JetBrainsMono-OFL.txt')
+    from(rootProject.file('testdata/reference/unicode/17.0.0/UNICODE-LICENSE.txt'))
     from(rootProject.file('LICENSE')) { rename { 'INTERLIS.txt' } }
     from(rootProject.file('interlis-compiler/src/main/antlr/LICENSE')) { rename { 'ANTLR.txt' } }
     from(rootProject.file('interlis-compiler/src/main/antlr/NOTICE')) { rename { 'ANTLR-NOTICE.txt' } }
@@ -78,18 +82,20 @@ def notices = tasks.register('guiLicenses', Sync) {
 
 tasks.register('guiApp', Exec) {
     group = 'distribution'
-    def output = layout.buildDirectory.dir('gui/macos-arm64')
+    def target = rootProject.ext.applicationHostTarget
+    def mac = target == 'darwin-arm64'
+    def output = layout.buildDirectory.dir("gui/${mac ? 'macos-arm64' : target}")
+    inputs.property 'target', target ?: 'unsupported'
     inputs.files image, notices
     outputs.dir output
     doFirst {
-        if (!System.getProperty('os.name').startsWith('Mac') || System.getProperty('os.arch') != 'aarch64') {
-            throw new GradleException('The GUI app package requires macOS on ARM64')
-        }
+        if (target == null) throw new GradleException('Unsupported GUI application platform')
         delete output
         commandLine executable('jpackage'), '--type', 'app-image', '--name', 'INTERLIS Compiler',
-                '--mac-package-name', 'INTERLIS', '--mac-package-identifier', guiModule.get(), '--app-version', '1',
+                '--app-version', '1',
                 '--module', guiEntry.get(), '--runtime-image', runtime.get().asFile, '--dest', output.get().asFile,
                 '--java-options', '--enable-native-access=com.formdev.flatlaf', '--app-content', notices.get().destinationDir
+        if (mac) args '--mac-package-name', 'INTERLIS', '--mac-package-identifier', guiModule.get()
     }
 }
 
