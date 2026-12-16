@@ -21,11 +21,22 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static guru.interlis.gui.GuiCompileProbe.await;
 import static guru.interlis.gui.GuiCompileProbe.component;
+import static guru.interlis.gui.GuiCompileProbe.documentOffset;
 import static guru.interlis.gui.GuiCompileProbe.drop;
 import static guru.interlis.gui.GuiCompileProbe.require;
 
 public final class GuiDiagnosticsProbe {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        try {
+            run();
+        } catch (Exception | AssertionError failure) {
+            failure.printStackTrace();
+            // A remaining Swing window can otherwise keep the failed probe alive until timeout.
+            System.exit(1);
+        }
+    }
+
+    private static void run() throws Exception {
         Path cwd = Path.of("").toAbsolutePath();
         Path dir = Files.createTempDirectory(cwd, "diagnostic-fixtures-");
         String originalSource = "!! Gebäude und Büros in Zürich, Sektor 𝐀\r\nINTERLIS 2.4;\r\nMODEL Registry AT \"https://example.invalid\" VERSION \"1\" =\r\n"
@@ -87,13 +98,17 @@ public final class GuiDiagnosticsProbe {
                 var span = highlight(preview);
                 int start = original.substring(0, range.startOffset()).replace("\r\n", "\n").length();
                 int end = original.substring(0, range.endOffset()).replace("\r\n", "\n").length();
-                require(span.getStartOffset() == start && span.getEndOffset() == end, "primary range follows sorted row");
+                require(span.getStartOffset() == start && span.getEndOffset() == end,
+                        "Expected primary range after sorting [" + start + ", " + end + "), saw ["
+                                + span.getStartOffset() + ", " + span.getEndOffset() + ")");
                 requirePaintedRange(preview, start);
                 var related = component(window, "related-location", JButton.class);
                 require(related.isVisible(), "related location offered");
                 related.doClick();
-                require(highlight(preview).getStartOffset() == preview.getText().indexOf("Office"), "related exact range");
-                requirePaintedRange(preview, highlight(preview).getStartOffset());
+                int expected = documentOffset(preview, "Office");
+                int actual = highlight(preview).getStartOffset();
+                require(actual == expected, "Expected related location at " + expected + ", saw " + actual);
+                requirePaintedRange(preview, actual);
                 related.doClick();
                 require(highlight(preview).getStartOffset() == start, "return to primary range");
                 table.getActionMap().get("copy-message").actionPerformed(null);
@@ -167,7 +182,7 @@ public final class GuiDiagnosticsProbe {
                     require(font.getFamily().equals("JetBrains Mono") && font.getSize() == 14 && font.isPlain(),
                             "styled text uses the bundled font, got " + font + " for " + preview.getFont());
                     try {
-                        int first = preview.getText().indexOf("INTERLIS");
+                        int first = documentOffset(preview, "INTERLIS");
                         double left = preview.modelToView2D(first).getX();
                         double middle = preview.modelToView2D(first + 1).getX();
                         double right = preview.modelToView2D(first + 2).getX();

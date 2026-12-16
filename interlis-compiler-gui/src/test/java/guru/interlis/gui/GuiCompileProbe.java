@@ -9,6 +9,7 @@ import javax.swing.JList;
 import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
+import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.datatransfer.DataFlavor;
@@ -158,6 +159,18 @@ public final class GuiCompileProbe {
             }
         }
         return null;
+    }
+
+    static int documentOffset(JTextPane preview, String token) {
+        // JTextPane.getText() can expand LF to CRLF, while Swing highlights use document offsets.
+        var document = preview.getDocument();
+        try {
+            int offset = document.getText(0, document.getLength()).indexOf(token);
+            require(offset >= 0, "Missing source token " + token);
+            return offset;
+        } catch (BadLocationException impossible) {
+            throw new AssertionError(impossible);
+        }
     }
 
     static void require(boolean condition, String label) {

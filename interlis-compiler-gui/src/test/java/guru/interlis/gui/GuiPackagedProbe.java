@@ -25,12 +25,23 @@ import java.util.function.Supplier;
 
 import static guru.interlis.gui.GuiCompileProbe.await;
 import static guru.interlis.gui.GuiCompileProbe.component;
+import static guru.interlis.gui.GuiCompileProbe.documentOffset;
 import static guru.interlis.gui.GuiCompileProbe.drop;
 import static guru.interlis.gui.GuiCompileProbe.require;
 
 /** In-process test driver reached through the jpackage native launcher. */
 public final class GuiPackagedProbe {
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
+        try {
+            run();
+        } catch (Exception | AssertionError failure) {
+            failure.printStackTrace();
+            // A remaining Swing window can otherwise keep the failed probe alive until timeout.
+            System.exit(1);
+        }
+    }
+
+    private static void run() throws Exception {
         Path workspace = Path.of(System.getProperty("interlis.smoke.directory")).toRealPath();
         Path expectedHome = Path.of(System.getProperty("interlis.smoke.home")).toRealPath();
         Path javaHome = Path.of(System.getProperty("java.home")).toRealPath();
@@ -122,8 +133,11 @@ public final class GuiPackagedProbe {
     private static void requireMarkVisible(JTextPane source, String token) {
         var mark = Arrays.stream(source.getHighlighter().getHighlights())
                 .filter(span -> span.getEndOffset() > span.getStartOffset()).findFirst().orElseThrow();
-        int offset = source.getText().indexOf(token);
-        require(mark.getStartOffset() == offset && mark.getEndOffset() == offset + token.length(), "exact source mark");
+        int offset = documentOffset(source, token);
+        int end = offset + token.length();
+        require(mark.getStartOffset() == offset && mark.getEndOffset() == end,
+                "Expected " + token + " at [" + offset + ", " + end + "), saw ["
+                        + mark.getStartOffset() + ", " + mark.getEndOffset() + ")");
         try {
             var first = source.modelToView2D(mark.getStartOffset()).getBounds();
             var last = source.modelToView2D(mark.getEndOffset()).getBounds();
