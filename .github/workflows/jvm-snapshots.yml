@@ -157,7 +157,7 @@ jobs:
 
   macos:
     name: JVM distributions (darwin-arm64)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
