@@ -13,6 +13,11 @@ in diesem Verzeichnis liefern Pakettexte, Lizenzen und Windows-Launcher.
 | `validator/`, `windows/interlis-validator.bat`, `licenses/` | `:interlis-validator-cli:installDist`, `validatorAppZip` | Lokale Installation und Validator-Anwendung mit Laufzeit unter `build/distributions/apps/` |
 | `lsp/`, `windows/interlis-lsp.bat`, `licenses/` | `:interlis-lsp:distZip` | Plattformunabhängiges LSP-ZIP unter `interlis-lsp/build/distributions/` |
 
+Die [GUI-Icons](../interlis-compiler-gui/src/main/icons/) enthalten die
+SVG-Vorlage und die fertigen Formate. `jpackage` verwendet ICNS auf macOS,
+ICO auf Windows und PNG auf Linux. Dasselbe PNG liegt als Fenster- und
+Dock-Icon im GUI-Modul. Bei einem Iconwechsel alle Formate zusammen ersetzen.
+
 `compilerAppZip` verwendet die Plattform des Buildrechners als Classifier.
 Die [Snapshot-Publikation](../docs/development/release.md#veröffentlichung)
 übernimmt die ZIPs für `linux-x64`, `win32-x64` und `darwin-arm64` unverändert

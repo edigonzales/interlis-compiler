@@ -28,6 +28,8 @@ public final class GuiShellProbe {
                 frame.set(window);
                 require(UIManager.getLookAndFeel().getClass().getName().equals("com.formdev.flatlaf.FlatLightLaf"), "FlatLaf");
                 require(window.getName().equals("compiler-window"), "window identity");
+                require(window.getIconImage() != null && window.getIconImage().getWidth(window) == 256,
+                        "compiler window icon");
                 require(components(window.getContentPane()).noneMatch(JTabbedPane.class::isInstance), "single view");
                 var table = GuiCompileProbe.component(window, "problems", javax.swing.JTable.class);
                 var expected = new String[]{"Severity", "Code", "Message", "File", "Line", "Column"};

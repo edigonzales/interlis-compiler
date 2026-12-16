@@ -20,6 +20,10 @@ die Anwendung immer mit dem gesamten entpackten Ordner.
 | macOS mit Apple Silicon | `-darwin-arm64.zip` | `INTERLIS Compiler.app` |
 | Linux x64 | `-linux-x64.zip` | `INTERLIS Compiler/bin/INTERLIS Compiler` |
 
+Auf dem Mac kannst du `INTERLIS Compiler.app` in den Ordner **Programme**
+verschieben und von dort in den App-Bereich des Docks ziehen. Die App
+bleibt im Ordner **Programme**. Das Dock legt eine Verknüpfung an.
+
 Die Windows-Anwendung ist unsigniert. Die Mac-App ist ad hoc signiert und
 nicht notarisiert. Das Betriebssystem kann beim ersten Start warnen oder
 die Ausführung blockieren. Prüfe Herkunft und Prüfsumme des Downloads.

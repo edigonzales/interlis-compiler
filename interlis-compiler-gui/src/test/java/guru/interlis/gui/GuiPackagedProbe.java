@@ -61,6 +61,8 @@ public final class GuiPackagedProbe {
             SwingUtilities.invokeLater(() -> frame.getJMenuBar().getMenu(1).getItem(0).doClick());
             var about = waitForDialog(frame, "About");
             SwingUtilities.invokeAndWait(() -> {
+                require(frame.getIconImage() != null && frame.getIconImage().getWidth(frame) == 256,
+                        "application icon from the embedded runtime");
                 var text = (JTextArea) about.getMessage();
                 require(!text.isEditable() && text.getText().contains("Version " + VersionManifest.current().toolVersion()),
                         "compiler version in About");

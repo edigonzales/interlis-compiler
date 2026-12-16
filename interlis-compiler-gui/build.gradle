@@ -16,6 +16,7 @@ dependencies {
 }
 
 tasks.named('processResources') {
+    from('src/main/icons/interlis-compiler.png') { into 'guru/interlis/gui' }
     from(rootProject.tasks.named('writeBuildRevision')) { into 'guru/interlis/gui' }
 }
 
@@ -84,6 +85,9 @@ tasks.register('guiApp', Exec) {
     group = 'distribution'
     def target = rootProject.ext.applicationHostTarget
     def mac = target == 'darwin-arm64'
+    def iconFormat = mac ? 'icns' : target == 'win32-x64' ? 'ico' : 'png'
+    def icon = file("src/main/icons/interlis-compiler.${iconFormat}")
+    inputs.file icon
     def output = layout.buildDirectory.dir("gui/${mac ? 'macos-arm64' : target}")
     inputs.property 'target', target ?: 'unsupported'
     inputs.files image, notices
@@ -92,7 +96,7 @@ tasks.register('guiApp', Exec) {
         if (target == null) throw new GradleException('Unsupported GUI application platform')
         delete output
         commandLine executable('jpackage'), '--type', 'app-image', '--name', 'INTERLIS Compiler',
-                '--app-version', '1',
+                '--app-version', '1', '--icon', icon,
                 '--module', guiEntry.get(), '--runtime-image', runtime.get().asFile, '--dest', output.get().asFile,
                 '--java-options', '--enable-native-access=com.formdev.flatlaf', '--app-content', notices.get().destinationDir
         if (mac) args '--mac-package-name', 'INTERLIS', '--mac-package-identifier', guiModule.get()

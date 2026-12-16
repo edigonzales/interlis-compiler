@@ -106,6 +106,15 @@ final class GuiImageChecks {
         Path javaHome = app.resolve(MAC ? "Contents/runtime/Contents/Home" : WINDOWS ? "runtime" : "lib/runtime").toRealPath();
         Path configuration = app.resolve(MAC ? "Contents/app" : WINDOWS ? "app" : "lib/app").resolve(APP_NAME + ".cfg");
         checkLicenses(app);
+        Path iconSource = Path.of(System.getProperty("repo.root"), "interlis-compiler-gui/src/main/icons");
+        if (MAC && Files.mismatch(iconSource.resolve("interlis-compiler.icns"),
+                app.resolve("Contents/Resources/" + APP_NAME + ".icns")) != -1) {
+            throw new IllegalStateException("Unexpected macOS bundle icon");
+        }
+        if (!MAC && !WINDOWS && Files.mismatch(iconSource.resolve("interlis-compiler.png"),
+                app.resolve("lib/" + APP_NAME + ".png")) != -1) {
+            throw new IllegalStateException("Unexpected Linux application icon");
+        }
         process(output, "modules", List.of(tool(image, "java"), "--list-modules"));
         process(output, "bundled-modules", List.of(tool(javaHome, "java"), "--list-modules"));
         Path original = Path.of(System.getProperty("gui.app")).resolve(outside.relativize(launcher));

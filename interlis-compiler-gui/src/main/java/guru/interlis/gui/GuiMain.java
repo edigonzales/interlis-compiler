@@ -4,10 +4,14 @@ import guru.interlis.gui.application.CompileService;
 import guru.interlis.gui.infrastructure.GuiSettingsStore;
 
 import java.awt.GraphicsEnvironment;
+import java.awt.Image;
+import java.awt.Taskbar;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.nio.file.Path;
 import java.util.Optional;
+import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
 import javax.swing.SwingUtilities;
 
 /** Entry point for the modular Swing compiler application. */
@@ -26,6 +30,8 @@ public final class GuiMain {
         var defaultSettings = Path.of(System.getProperty("user.home"), ".interlis", "gui");
         var store = new GuiSettingsStore(Path.of(System.getProperty("interlis.gui.settingsDir", defaultSettings.toString())));
         var settings = store.load();
+        var icon = ImageIO.read(GuiMain.class.getResource("interlis-compiler.png"));
+        var windowIcon = new ImageIcon(icon.getScaledInstance(256, 256, Image.SCALE_SMOOTH));
         var backend = new CompileService();
         SwingUtilities.invokeAndWait(() -> {
             if (!MainFrame.setupTheme(settings.settings().theme())) {
@@ -34,6 +40,10 @@ public final class GuiMain {
             var frame = new MainFrame(directory, backend::compile, backend::inspect,
                     text -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text), null),
                     settings.settings(), settings.writable() ? Optional.of(store) : Optional.empty(), settings.warning());
+            frame.setIconImage(windowIcon.getImage());
+            if (Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_IMAGE)) {
+                Taskbar.getTaskbar().setIconImage(icon);
+            }
             frame.setVisible(true);
         });
     }
