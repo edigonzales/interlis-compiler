@@ -42,6 +42,7 @@ final class DistributionChecks {
             verifyBundledRuntime(app, "licenses/NOTICE");
             String launcher = launcher(app, "interlis-compiler").toString();
             Map<String, String> environment = withoutJava(folder);
+            verifyCompilerVersion(ROOT, runBundled(folder, List.of(launcher, "version", "--json"), environment));
             Path cache = app.resolve("runtime/lib/compiler.aot");
             require(Files.size(cache) > 0 && !Files.exists(app.resolve("lib")), "Expected linked compiler and AOT cache");
             var required = new HashMap<>(environment);
@@ -156,6 +157,17 @@ final class DistributionChecks {
         }
     }
 
+    private static Map<?, ?> verifyCompilerVersion(Path root, Result version) throws Exception {
+        version.requireExit(0);
+        var info = JSON.fromJson(version.stdout(), Map.class);
+        require(version.stderr().isEmpty() && "interlis-compiler".equals(info.get("tool"))
+                && System.getProperty("product.version").equals(info.get("version")), "Wrong compiler version");
+        var revision = run(root, List.of("git", "rev-parse", "--verify", "HEAD"));
+        revision.requireExit(0);
+        require(revision.stdout().strip().equals(info.get("gitCommit")), "Compiler version does not identify the built commit");
+        return info;
+    }
+
     static void checkArchive(Path root, Path installation, Path archive, boolean sdk) throws Exception {
         boolean windows = System.getProperty("os.name").startsWith("Windows");
         Path folder = Files.createTempDirectory("interlis SDK ä ");
@@ -167,14 +179,7 @@ final class DistributionChecks {
             require(Files.isRegularFile(cli.resolve("bin/interlis-compiler"))
                     && Files.isRegularFile(cli.resolve("bin/interlis-compiler.bat"))
                     && (windows || Files.isExecutable(launcher)), "Missing or non-executable compiler launcher");
-            var version = run(folder, List.of(launcher.toString(), "version", "--json"));
-            version.requireExit(0);
-            var info = (Map<?, ?>) JSON.fromJson(version.stdout(), Map.class);
-            require(version.stderr().isEmpty() && "interlis-compiler".equals(info.get("tool"))
-                    && System.getProperty("product.version").equals(info.get("version")), "Wrong compiler version");
-            var revision = run(root, List.of("git", "rev-parse", "--verify", "HEAD"));
-            revision.requireExit(0);
-            require(revision.stdout().strip().equals(info.get("gitCommit")), "Compiler version does not identify the built commit");
+            var info = verifyCompilerVersion(root, run(folder, List.of(launcher.toString(), "version", "--json")));
             Files.copy(root.resolve("testdata/models/base24.ili"), folder.resolve("-Gültig & [x]!.ili"));
             run(folder, List.of(launcher.toString(), "check", "--offline", "--", "-Gültig & [x]!.ili")).requireExit(0);
             if (!sdk) {

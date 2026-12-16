@@ -16,7 +16,11 @@ prüfen tatsächliche Schreibverbote des Betriebssystems.
   JUnit-Klasse. `--tests '*SyntaxContractTest.rejectsTrailingContentAndUnsupportedVersion'`
   wählt eine Methode.
 - `./gradlew packageTest` prüft die entpackten CLI- und SDK-Pakete, die
-  SDK-Beispiele und den installierten LSP-Prozess. Der LSP-Check braucht Node.
+  SDK-Beispiele und den installierten LSP-Prozess. Die Compiler-Anwendung
+  muss ohne System-Java die erwartete Version und den Git-Commit melden.
+  Der LSP-Check braucht Node.
+- `node --test tools/release/verify-snapshot.test.cjs` prüft die Zuordnung
+  der Maven-Classifiers und die gemeinsame Snapshot-Version der ZIPs.
 - `./gradlew compilerTestSuite` führt die gepinnte Compiler Test Suite für
   INTERLIS 2.3 und 2.4. Der Build prüft die SHA-256 des Archivs vom GitHub-Spiegel.
   `-PcompilerTestSuiteFilter='^ili23\.Class23Test\.classComplete$'` wählt einen Fall.

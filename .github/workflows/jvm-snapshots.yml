@@ -28,7 +28,9 @@ jobs:
         env: &mirrorCredentials
           SOGEO_MAVEN_MIRROR_USERNAME: ${{ secrets.SOGEO_MAVEN_MIRROR_USERNAME }}
           SOGEO_MAVEN_MIRROR_PASSWORD: ${{ secrets.SOGEO_MAVEN_MIRROR_PASSWORD }}
-        run: ./gradlew --info check packageTest compilerZipChecksum
+        run: ./gradlew --info check packageTest compilerZipChecksum compilerAppZipChecksum
+      - name: Check snapshot verification
+        run: node --test tools/release/verify-snapshot.test.cjs
       - name: Run compiler test suite
         env: *mirrorCredentials
         run: ./gradlew compilerTestSuite
@@ -70,7 +72,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: applications-linux-x64
-          path: build/distributions/apps/*.zip
+          path: |
+            build/distributions/apps/*.zip
+            build/distributions/apps/SHA256SUMS
           if-no-files-found: error
 
   portable:
@@ -133,7 +137,7 @@ jobs:
         run: .\gradlew.bat :interlis-repository:test --tests '*FileSourceLoaderTest' --tests '*HttpSourceLoaderTest' --tests '*HttpRedirectFailureTest' --tests '*HttpNetworkPolicyTest' --tests '*HttpIdentityCacheTest'
       - name: Check validator CLI and installed packages
         env: *mirrorCredentials
-        run: .\gradlew.bat :interlis-validator-cli:test packageTest
+        run: .\gradlew.bat :interlis-validator-cli:test packageTest compilerAppZipChecksum
       - name: Retain native JVM reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -146,13 +150,13 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: applications-win32-x64
-          path: build/distributions/apps/*.zip
+          path: |
+            build/distributions/apps/*.zip
+            build/distributions/apps/SHA256SUMS
           if-no-files-found: error
 
   macos:
     name: JVM distributions (darwin-arm64)
-    # Hosted macOS ARM64 capacity is temporarily unavailable.
-    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -161,17 +165,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.3'
-      - run: ./gradlew packageTest
+      - run: ./gradlew packageTest compilerAppZipChecksum
         env: *mirrorCredentials
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: applications-darwin-arm64
-          path: build/distributions/apps/*.zip
+          path: |
+            build/distributions/apps/*.zip
+            build/distributions/apps/SHA256SUMS
           if-no-files-found: error
 
   publish:
     name: Publish JVM snapshots
-    needs: [linux, portable, windows]
+    needs: [linux, portable, windows, macos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -184,6 +190,18 @@ jobs:
         with:
           name: compiler-bindist-${{ github.sha }}
           path: publication/compiler
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: applications-linux-x64
+          path: publication/compiler-cli/linux-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: applications-win32-x64
+          path: publication/compiler-cli/win32-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: applications-darwin-arm64
+          path: publication/compiler-cli/darwin-arm64
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: lsp-distribution-${{ github.sha }}
@@ -206,8 +224,10 @@ jobs:
             exit 1
           fi
           snapshot_repository_url=$(sed -n 's/^snapshotRepositoryUrl=//p' gradle.properties)
-          ./gradlew publishCompilerSnapshotPublicationToJvmSnapshotsRepository
+          ./gradlew verifyCompilerCliZips publishCompilerSnapshotPublicationToJvmSnapshotsRepository
           node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-bindist publication/compiler
+          ./gradlew publishCompilerCliSnapshotPublicationToJvmSnapshotsRepository
+          node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-compiler-cli publication/compiler-cli
           ./gradlew publishLspSnapshotPublicationToJvmSnapshotsRepository
           node tools/release/verify-snapshot.cjs "$snapshot_repository_url" interlis-lsp-distribution publication/lsp
           ./gradlew :interlis-model:publishMavenJavaPublicationToJvmSnapshotsRepository

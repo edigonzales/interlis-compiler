@@ -22,14 +22,16 @@ bewertet die Kompatibilität anhand der Verträge und ihrer Verbraucher.
 
 ## Plattformen und Ablauf
 
-Der [Workflow](../../.github/workflows/compiler-platforms.yml) verwendet Java
-25.0.3. Unter Linux führt er `./gradlew check packageTest compilerZipChecksum`
-aus. Danach folgen die Compiler Test Suite und die Validator Test Suite.
-Windows führt gezielte CLI-, Repository- und Validator-Tests und dieselben
-Paketprüfungen aus. Der macOS-ARM64-Job für Paketprüfungen und
-Plattformartefakte ist vorübergehend pausiert. Die aktiven Plattformjobs
-laden die geprüften Compiler- und Validator-Anwendungen inklusive Laufzeit
-als Workflow-Artefakte hoch.
+Der [Workflow](../../.github/workflows/jvm-snapshots.yml) verwendet Temurin
+25.0.3. Linux x64, Windows x64 und macOS ARM64 führen jeweils `packageTest`
+und `compilerAppZipChecksum` aus. Sie laden die geprüften Compiler- und
+Validator-Anwendungen inklusive Laufzeit sowie die SHA-256-Prüfsumme des
+Compiler-ZIPs als Workflow-Artefakte hoch.
+
+Linux führt zusätzlich `check`, `compilerZipChecksum`, die
+[Tests der Snapshot-Prüfung](testing.md#direkte-prüfungen), die Compiler Test
+Suite und die Validator Test Suite aus. Windows prüft gezielt CLI, Repository
+und Validator.
 
 Der Portable-Job prüft die erzeugten TeaVM-JS- und WasmGC-Artefakte mit Node
 und Chromium. Dazu gehören Client, Worker, Diagrammprojektion und der
@@ -42,16 +44,37 @@ Compiler- und LSP-Artefakte werden ausschliesslich als Maven-Snapshots über die
 CI auf `main` veröffentlicht. Dafür werden keine GitHub-Releases oder
 Versionstags erstellt.
 
-Nach einem Push auf `main` und erfolgreichen Pflichtjobs veröffentlicht der
-Workflow das geprüfte Compiler-ZIP unter
+Nur ein Push auf `main` mit erfolgreichen Jobs für Linux, Windows, macOS
+und die portablen Backends löst die Veröffentlichung aus. Fehlt ein Runner,
+wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
+ohne Veröffentlichung.
+
+Der Publish-Job übernimmt die ZIPs desselben Workflow-Laufs ohne Neubau.
+Vor dem ersten Upload prüft `verifyCompilerCliZips` die Dateinamen und
+SHA-256-Prüfsummen aller drei Compiler-Anwendungen. Der Job veröffentlicht
+zuerst die plattformunabhängige Bindist unter
 `guru.interlis:interlis-compiler-bindist` im
 [SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/). Das Paket enthält
-POSIX- und Windows-Launcher und setzt Java 25 voraus. Gradle Maven Publish übernimmt
-das ZIP und seine Prüfsumme aus demselben Workflow und prüft nach dem Upload
-die heruntergeladenen Bytes. Im GitHub-Actions-Environment
+POSIX- und Windows-Launcher und setzt Java 25 voraus. Der Workflow prüft
+auch die Bindist vor und nach dem Upload anhand ihrer Prüfsumme.
+Im GitHub-Actions-Environment
 `jvm-snapshots` liegen `SOGEO_MAVEN_USERNAME` und
 `SOGEO_MAVEN_PASSWORD` für das SOGEO-Konto mit Schreibrechten im
 Snapshot-Repository.
+
+Danach veröffentlicht Gradle mit
+`publishCompilerCliSnapshotPublicationToJvmSnapshotsRepository` die
+[Compiler-CLI mit Laufzeit](../usage/compiler.md#starten) unter
+`guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`. Eine Maven-Publikation
+enthält ein gemeinsames POM und je ein ZIP für `linux-x64`, `win32-x64`
+und `darwin-arm64`. Die Validator-ZIPs bleiben Workflow-Artefakte.
+
+`tools/release/verify-snapshot.cjs` liest die Maven-Metadaten und verlangt
+für jeden Classifier genau ein ZIP mit demselben Zeitstempel und derselben
+Buildnummer. Es lädt die ZIPs erneut herunter, vergleicht die SHA-256-Werte
+mit den geprüften Eingaben und schreibt Downloadlinks und Prüfsummen in die
+Jobzusammenfassung. Bei einem Fehler bricht der Job ab. Bereits hochgeladene
+Dateien können im Repository verbleiben.
 
 Das plattformunabhängige LSP-ZIP wird aus demselben Workflow unter
 `guru.interlis:interlis-lsp-distribution:0.2.0-SNAPSHOT@zip` veröffentlicht.

@@ -11,6 +11,11 @@ in diesem Verzeichnis liefern Pakettexte, Lizenzen und Windows-Launcher.
 | `validator/`, `windows/interlis-validator.bat`, `licenses/` | `:interlis-validator-cli:installDist`, `validatorAppZip` | Lokale Installation und Validator-Anwendung mit Laufzeit unter `build/distributions/apps/` |
 | `lsp/`, `windows/interlis-lsp.bat`, `licenses/` | `:interlis-lsp:distZip` | Plattformunabhängiges LSP-ZIP unter `interlis-lsp/build/distributions/` |
 
+`compilerAppZip` verwendet die Plattform des Buildrechners als Classifier.
+Die [Snapshot-Publikation](../docs/development/release.md#veröffentlichung)
+übernimmt die ZIPs für `linux-x64`, `win32-x64` und `darwin-arm64` unverändert
+unter der Maven-Artifact-ID `interlis-compiler-cli`.
+
 Die Validator-Pakete beziehen `licenses/Grammar-NOTICE.txt` aus der
 [Grammatik-Notice](../interlis-compiler/src/main/antlr/NOTICE).
 Buildaufgaben und Plattformen sind in der [Buildanleitung](../docs/development/build.md)

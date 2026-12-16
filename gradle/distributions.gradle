@@ -79,8 +79,18 @@ tasks.register('sdkZip', Zip) {
     into('version') { from compilerVersion }
 }
 
-def sha256 = { byte[] bytes ->
-    java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance('SHA-256').digest(bytes))
+def checksumLine = { File zip ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    zip.withInputStream { input ->
+        new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+    }
+    java.util.HexFormat.of().formatHex(digest.digest()) + '  ' + zip.name
+}
+def verifyChecksum = { File zip ->
+    def sums = new File(zip.parentFile, 'SHA256SUMS')
+    if (!zip.isFile() || !sums.isFile() || sums.getText('US-ASCII').trim() != checksumLine(zip)) {
+        throw new GradleException("Missing or mismatched compiler snapshot: ${zip}")
+    }
 }
 
 evaluationDependsOn(':interlis-validator-cli')
@@ -235,18 +245,26 @@ tasks.register('packageTest', Test) {
     }
 }
 
-def checksum = tasks.register('compilerZipChecksum') {
-    def archive = compilerZip.flatMap { it.archiveFile }
-    def sums = layout.buildDirectory.file('distributions/compiler/SHA256SUMS')
-    inputs.file archive
-    outputs.file sums
-    doLast {
-        def zip = archive.get().asFile
-        sums.get().asFile.setText(sha256(zip.bytes) + '  ' + zip.name + '\n', 'US-ASCII')
+[compilerZip, compilerAppZip].each { archiveTask ->
+    tasks.register("${archiveTask.name}Checksum") {
+        def archive = archiveTask.flatMap { it.archiveFile }
+        def sums = archiveTask.flatMap { it.destinationDirectory.file('SHA256SUMS') }
+        inputs.file archive
+        outputs.file sums
+        doLast {
+            sums.get().asFile.setText(checksumLine(archive.get().asFile) + '\n', 'US-ASCII')
+        }
     }
 }
 
 def checkedZip = layout.projectDirectory.file("publication/compiler/interlis-compiler-bindist-${version}.zip")
+def cliZips = ['linux-x64', 'win32-x64', 'darwin-arm64'].collectEntries { target ->
+    [(target): file("publication/compiler-cli/${target}/interlis-compiler-${version}-${target}.zip")]
+}
+def verifyCompilerCliZips = tasks.register('verifyCompilerCliZips') {
+    inputs.files cliZips.values(), cliZips.values().collect { new File(it.parentFile, 'SHA256SUMS') }
+    doLast { cliZips.values().each(verifyChecksum) }
+}
 def lspTestRepository = providers.gradleProperty('lspTestRepository')
 def checkedLspZip = file("publication/lsp/interlis-lsp-distribution-${version}.zip")
 
@@ -264,6 +282,17 @@ publishing {
                 artifact checkedZip.asFile
                 pom.packaging = 'zip'
             }
+            compilerCliSnapshot(MavenPublication) {
+                artifactId = 'interlis-compiler-cli'
+                pom.packaging = 'pom'
+                cliZips.each { target, zip ->
+                    artifact(zip) {
+                        classifier = target
+                        extension = 'zip'
+                        builtBy verifyCompilerCliZips
+                    }
+                }
+            }
         }
     }
     repositories {
@@ -279,17 +308,11 @@ publishing {
 }
 
 if (!lspTestRepository.isPresent()) {
-    ['CompilerSnapshot', 'LspSnapshot'].each { snapshot ->
+    ['CompilerSnapshot', 'CompilerCliSnapshot', 'LspSnapshot'].each { snapshot ->
         tasks.named("publish${snapshot}PublicationToJvmSnapshotsRepository") {
             doFirst {
                 requireMainSnapshot(project.version.toString())
-                if (snapshot == 'CompilerSnapshot') {
-                    def zip = checkedZip.asFile
-                    def sums = new File(zip.parentFile, 'SHA256SUMS')
-                    if (sums.getText('US-ASCII').trim() != sha256(zip.bytes) + '  ' + zip.name) {
-                        throw new GradleException('Compiler snapshot differs from the verified workflow ZIP')
-                    }
-                }
+                if (snapshot == 'CompilerSnapshot') verifyChecksum(checkedZip.asFile)
             }
         }
     }

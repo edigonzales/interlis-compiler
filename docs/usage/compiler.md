@@ -7,12 +7,26 @@ bevor du es weitergibst oder als Grundlage für andere Werkzeuge verwendest.
 
 ## Starten
 
-Mit `./gradlew compilerAppZip` entsteht unter `build/distributions/apps/`
-das Compiler-ZIP für die Plattform des Buildrechners. Entpacke es und starte
-`interlis-compiler/bin/interlis-compiler` bzw. unter Windows die `.bat`-Datei.
-Dieses Paket enthält Java 25 mit eingebettetem Compiler. Eine Installation
-oder ein separates JDK ist nicht nötig. Die einzelnen JARs sind in der
-plattformunabhängigen Bindist und im SDK verfügbar.
+Das plattformspezifische Compiler-ZIP enthält Java 25. Du kannst es ohne
+separate Java-Installation verwenden. Die Zusammenfassung des erfolgreichen
+Publish-Jobs in GitHub Actions enthält direkte Downloadlinks und die
+SHA-256-Prüfsummen. Im [SOGEO-Snapshot-Repository](https://jars.sogeo.services/snapshots/guru/interlis/interlis-compiler-cli/0.2.0-SNAPSHOT/)
+findest du die ZIPs unter `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`.
+
+| Plattform | Dateiende | Launcher nach dem Entpacken |
+|---|---|---|
+| Linux x64 | `-linux-x64.zip` | `./interlis-compiler/bin/interlis-compiler` |
+| Windows x64 | `-win32-x64.zip` | `.\interlis-compiler\bin\interlis-compiler.bat` |
+| macOS ARM64 (Apple Silicon) | `-darwin-arm64.zip` | `./interlis-compiler/bin/interlis-compiler` |
+
+Entpacke das ganze ZIP und rufe den Launcher mit `version --json` auf,
+um Version und Git-Commit zu sehen. Mit `check Modell.ili` prüfst du ein Modell.
+
+Für einen lokalen Build erzeugt `./gradlew compilerAppZip` das ZIP für die
+Plattform des Buildrechners unter `build/distributions/apps/`. Die einzelnen
+JARs sind in der plattformunabhängigen Bindist und im SDK verfügbar.
+
+## Beispiele mit einer lokalen Installation
 
 Führe die Beispiele in einer Shell im Wurzelverzeichnis dieses Git-Repositories
 aus. Baue den Compiler mit einem Java-25-JDK und speichere den Pfad zum

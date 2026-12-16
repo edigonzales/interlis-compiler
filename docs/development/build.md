@@ -62,7 +62,8 @@ bleiben separat.
 |---|---|
 | `:interlis-compiler-cli:installDist` | `interlis-compiler-cli/build/install/interlis-compiler/` |
 | `compilerZip compilerZipChecksum` | Compiler-ZIP und Prüfsumme unter `build/distributions/compiler/` |
-| `compilerAppZip validatorAppZip` | Anwendungen mit Java-Laufzeit unter `build/distributions/apps/` |
+| `compilerAppZip compilerAppZipChecksum` | Compiler mit Java-Laufzeit und zugehörige `SHA256SUMS` unter `build/distributions/apps/` |
+| `validatorAppZip` | Validator mit Java-Laufzeit unter `build/distributions/apps/` |
 | `sdkZip` | `build/distributions/sdk/sdk.zip` als Compiler-SDK mit CLI und Compilerbeispielen |
 | `:interlis-lsp:installDist` | Modularer Launcher unter `interlis-lsp/build/install/interlis-lsp/` |
 | `:interlis-lsp:distZip` | Plattformunabhängiges LSP-ZIP mit Modulpfad, Wire-Dateien und Lizenzen |
