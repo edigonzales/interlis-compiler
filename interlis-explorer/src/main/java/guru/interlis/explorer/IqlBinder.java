@@ -27,7 +27,7 @@ final class IqlBinder {
         boolean scalar() { return kind != Kind.GEOMETRY && kind != Kind.OBJECT && kind != Kind.VALUE; }
     }
 
-    record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex) {
+    record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex, Map<Integer, PathIndex> indices) {
         BoundPath { steps = List.copyOf(steps); }
     }
 
@@ -35,10 +35,13 @@ final class IqlBinder {
     record Key(String function, BoundPath path, List<?> arguments) {}
     record Ordering(Expression expression, int projection, boolean descending) {}
     record Projection(Selection selection, Type type, boolean geometry) {}
+    record Correlation(ObjectDescriptor source, Path outer, Path inner, boolean reverse,
+                       String operation, Expression local) {}
     record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
                  Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
                  Map<Literal, List<String>> branches,
                  Map<ClassTest, List<ObjectDescriptor>> classes,
+                 Map<SpatialExists, Correlation> correlations,
                  List<Expression> groups, Expression having, List<Ordering> order, boolean aggregate, boolean navigable) {
         Bound {
             columns = List.copyOf(columns);
@@ -46,6 +49,7 @@ final class IqlBinder {
             literals = Map.copyOf(literals);
             branches = Map.copyOf(branches);
             classes = Map.copyOf(classes);
+            correlations = Map.copyOf(correlations);
             groups = List.copyOf(groups);
             order = List.copyOf(order);
         }
@@ -59,6 +63,7 @@ final class IqlBinder {
         }
     }
 
+    private final Map<SpatialExists, Correlation> correlations = new HashMap<>();
     private final Map<ClassTest, List<ObjectDescriptor>> classes = new HashMap<>();
     private final Map<Literal, List<String>> branches = new HashMap<>();
     private final Map<Literal, LiteralValue> literals = new HashMap<>();
@@ -67,19 +72,26 @@ final class IqlBinder {
 
     IqlBinder(IqlModel model) { this.model = model; }
 
-    Bound bind(Query query) {
-        var matches = model.matchingSources(query.source().name());
-        if (matches.isEmpty()) throw query.source().first().error("Unknown class or association " + query.source().name());
+    private ObjectDescriptor source(Path path) {
+        var matches = model.matchingSources(path.name());
+        if (matches.isEmpty() && model.unsupportedView(path.name())) {
+            throw path.first().error("Unsupported INTERLIS view " + path.name());
+        }
+        if (matches.isEmpty()) throw path.first().error("Unknown class or association " + path.name());
         if (matches.size() != 1) {
             var names = matches.stream().map(t -> t.name().declared().toString()).sorted().collect(Collectors.joining(", "));
-            throw query.source().first().error("Ambiguous class or association " + query.source().name() + ": " + names);
+            throw path.first().error("Ambiguous class or association " + path.name() + ": " + names);
         }
-        var source = matches.getFirst();
-        var root = query.alias() == null ? query.source().last() : query.alias();
+        return matches.getFirst();
+    }
+
+    private record Input(Scope scope, boolean navigable) {}
+
+    private Input input(ObjectDescriptor source, Token root, List<Expansion> expansions) {
         var scope = new Scope(Map.of(root.text(), Type.object(source)), root.text());
-        boolean navigable = source.kind() == SymbolKind.CLASS;
+        boolean navigable = source.kind() != SymbolKind.ASSOCIATION;
         Token previous = null;
-        for (var expansion : query.expansions()) {
+        for (var expansion : expansions) {
             if (previous != null && !expansion.path().first().text().equals(previous.text())) {
                 throw expansion.path().first().error("A following EXPAND must start at " + previous.text());
             }
@@ -88,6 +100,15 @@ final class IqlBinder {
             var name = expansion.alias();
             if (scope.aliases().containsKey(name.text())) throw name.error("Duplicate EXPAND alias");
             scope = scope.with(name, element, false);
+            if (expansion.via() != null) {
+                var via = expansion.via();
+                if (field.role() == null || !model.matchingSources(via.name()).equals(List.of(field.role().association()))) {
+                    throw via.last().error("VIA requires the association of the expanded role");
+                }
+                var link = expansion.link();
+                if (scope.aliases().containsKey(link.text())) throw link.error("Duplicate VIA alias");
+                scope = scope.with(link, Type.object(field.role().association()), false);
+            }
             if (field.role() != null) navigable = element.row().kind() == SymbolKind.CLASS;
             if (expansion.position() != null) {
                 var pos = expansion.position();
@@ -100,6 +121,15 @@ final class IqlBinder {
             }
             previous = name;
         }
+        return new Input(scope, navigable);
+    }
+
+    Bound bind(Query query) {
+        var source = source(query.source());
+        var root = query.alias() == null ? query.source().last() : query.alias();
+        var input = input(source, root, query.expansions());
+        var scope = input.scope();
+        boolean navigable = input.navigable();
         boolean grouped = !query.group().isEmpty();
         var selections = new ArrayList<Selection>();
         if (query.selections().isEmpty()) selections.addAll(star(source, query.source().last(), root));
@@ -126,7 +156,12 @@ final class IqlBinder {
             if (aggregate && !grouped && !containsAggregate(selection.expression())) throw token.error("Expected a grouping key");
             columns.add(new Projection(selection, type, geometry));
         }
-        if (query.filter() != null) predicate(scope, query.filter());
+        if (query.filter() != null) {
+            var filter = where(scope, query.filter(), columns);
+            predicate(scope, filter);
+            query = new Query(query.selections(), query.source(), query.alias(), query.expansions(), filter,
+                    query.group(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
+        }
         var groups = new LinkedHashMap<Key, Expression>();
         for (var group : query.group()) {
             // An existing model path takes precedence over a projection alias in GROUP BY.
@@ -167,13 +202,44 @@ final class IqlBinder {
             }
             order.add(new Ordering(expression, match, sort.descending()));
         }
-        return new Bound(query, source, root, columns, paths, literals, branches, classes, List.copyOf(groups.values()), having, order,
+        return new Bound(query, source, root, columns, paths, literals, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
+    }
+
+    // Substitute once, in scalar positions of the outer WHERE only. Nested scopes bind independently.
+    private Expression where(Scope scope, Expression e, List<Projection> columns) {
+        return switch (e) {
+            case Junction j -> new Junction(where(scope, j.left(), columns), j.operator(), where(scope, j.right(), columns));
+            case Not n -> new Not(where(scope, n.operand(), columns));
+            case Comparison c -> new Comparison(where(scope, c.left(), columns), c.operator(), where(scope, c.right(), columns));
+            case In i -> new In(where(scope, i.value(), columns), i.options(), i.negated());
+            case Branch i -> new Branch(where(scope, i.value(), columns), i.node(), i.negated());
+            case Between b -> new Between(where(scope, b.value(), columns), b.lower(), b.upper(), b.negated());
+            case Arithmetic a -> new Arithmetic(a.operator(), where(scope, a.left(), columns),
+                    a.right() == null ? null : where(scope, a.right(), columns), a.scale());
+            case Call c -> new Call(c.name(), c.arguments().stream().map(arg -> where(scope, arg, columns)).toList());
+            case Path p -> {
+                if (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
+                        || model.member(scope.aliases().get(scope.implicit()).row(), p.name()).isPresent()) yield p;
+                int index = aliasIndex(columns, p);
+                if (index < 0) yield p;
+                var column = columns.get(index);
+                var value = column.selection().expression();
+                if (containsAggregate(value)) throw p.last().error("Use aggregate aliases in HAVING");
+                if (!column.type().scalar()) throw p.last().error("WHERE requires a scalar alias");
+                yield value;
+            }
+            default -> e;
+        };
     }
 
     private void requireGrouped(Expression expression, Map<Key, Expression> groups) {
         if (expression instanceof AggregateCall || expression instanceof Literal) return;
         if (!containsAggregate(expression) && groups.containsKey(key(expression))) return;
+        if (expression instanceof Call call) {
+            call.arguments().forEach(arg -> requireGrouped(arg, groups));
+            return;
+        }
         if (expression instanceof Arithmetic a) {
             requireGrouped(a.left(), groups);
             if (a.right() != null) requireGrouped(a.right(), groups);
@@ -183,7 +249,7 @@ final class IqlBinder {
     }
 
     private static int aliasIndex(List<Projection> columns, Expression expression) {
-        if (!(expression instanceof Path p) || p.segments().size() != 1) return -1;
+        if (!(expression instanceof Path p) || p.indexed() || p.segments().size() != 1) return -1;
         int match = -1;
         for (int i = 0; i < columns.size(); i++) {
             var alias = columns.get(i).selection().alias();
@@ -210,13 +276,19 @@ final class IqlBinder {
             case TextSearch t -> new TextSearch(groupedPath(scope, t.path(), columns, groups), t.text(), t.prefix());
             case Literal l -> l;
             case Arithmetic a -> {
-                var resolved = arithmeticAliases(a, columns);
+                var resolved = scalarAliases(a, columns);
                 checkScalar(scope, resolved);
                 requireGrouped(resolved, groups);
                 yield resolved;
             }
             case AggregateCall call -> call;
             case Path p -> groupedValue(scope, p, columns, groups);
+            case Call c -> {
+                var resolved = scalarAliases(c, columns);
+                checkScalar(scope, resolved);
+                requireGrouped(resolved, groups);
+                yield resolved;
+            }
             case Function f -> groupedValue(scope, f, columns, groups);
             case Measurement m -> groupedValue(scope, m, columns, groups);
             default -> throw new IllegalStateException("Unexpected row predicate in HAVING");
@@ -225,10 +297,13 @@ final class IqlBinder {
 
     // Validate the complete expression after substitution. It may itself be
     // the grouping key even when its individual operands are not.
-    private static Expression arithmeticAliases(Expression expression, List<Projection> columns) {
+    private static Expression scalarAliases(Expression expression, List<Projection> columns) {
+        if (expression instanceof Call c) {
+            return new Call(c.name(), c.arguments().stream().map(arg -> scalarAliases(arg, columns)).toList());
+        }
         if (expression instanceof Arithmetic a) {
-            return new Arithmetic(a.operator(), arithmeticAliases(a.left(), columns),
-                    a.right() == null ? null : arithmeticAliases(a.right(), columns), a.scale());
+            return new Arithmetic(a.operator(), scalarAliases(a.left(), columns),
+                    a.right() == null ? null : scalarAliases(a.right(), columns), a.scale());
         }
         int index = aliasIndex(columns, expression);
         return index < 0 ? expression : columns.get(index).selection().expression();
@@ -253,6 +328,8 @@ final class IqlBinder {
     }
 
     static Key key(Expression expression, Map<Path, BoundPath> paths) {
+        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT), null,
+                c.arguments().stream().map(arg -> key(arg, paths)).toList());
         if (expression instanceof Literal l) return new Key("literal", null, List.of(l.value()));
         if (expression instanceof Arithmetic a) {
             return new Key(a.operator().text().toUpperCase(Locale.ROOT), null, a.right() == null
@@ -276,6 +353,8 @@ final class IqlBinder {
     private Type path(Scope scope, Path path, boolean aggregateElements) {
         int expansionIndex = -1;
         boolean explicit = scope.aliases().containsKey(path.first().text());
+        if (explicit && path.indices().containsKey(0)) throw path.first().error("Cannot index an alias");
+        var indices = new HashMap<Integer, PathIndex>();
         String root = explicit ? path.first().text() : scope.implicit();
         Type type = scope.aliases().get(root);
         var steps = new ArrayList<IqlModel.Member>();
@@ -298,6 +377,14 @@ final class IqlBinder {
                 case IqlModel.Attribute a -> Type.attribute(a.type());
                 case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
+            if (path.indices().containsKey(i)) {
+                boolean ordered = type.role() == null ? type.value() instanceof CollectionType collection
+                        && collection.collectionKind() == CollectionKind.LIST
+                        : type.role().multiple() && type.role().target().role().ordered();
+                if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role");
+                indices.put(steps.size() - 1, path.indices().get(i));
+                type = element(type, token, false);
+            }
             if (aggregateElements && (type.value() instanceof CollectionType
                     || type.role() != null && type.role().multiple())) {
                 if (expansionIndex >= 0) throw token.error("An element aggregate requires exactly one collection step");
@@ -306,7 +393,7 @@ final class IqlBinder {
             }
         }
         if (aggregateElements && expansionIndex < 0) throw path.last().error("Expected a LIST, BAG or multi-valued role");
-        paths.put(path, new BoundPath(root, steps, type, expansionIndex));
+        paths.put(path, new BoundPath(root, steps, type, expansionIndex, Map.copyOf(indices)));
         return type;
     }
 
@@ -321,6 +408,32 @@ final class IqlBinder {
     }
 
     private Type expression(Scope scope, Expression expression) {
+        if (expression instanceof Call c) {
+            if (!c.name().is("COALESCE")) {
+                if (c.arguments().size() != 1) throw c.name().error("Expected one temporal argument");
+                var type = checkScalar(scope, c.arguments().getFirst());
+                if (type.kind() != Kind.DATE && type.kind() != Kind.DATETIME) throw c.name().error("Expected a date or datetime");
+                return Type.computed(c.name().is("DATE") ? Kind.DATE : Kind.NUMBER);
+            }
+            if (c.arguments().size() < 2) throw c.name().error("COALESCE requires at least two arguments");
+            Type result = null;
+            for (var arg : c.arguments()) {
+                if (arg instanceof Literal) continue;
+                var type = checkScalar(scope, arg);
+                if (result == null) result = type;
+                else {
+                    if (result.kind() != type.kind()) throw anchor(arg).error("Incompatible COALESCE types");
+                    validateComparison(result, type, anchor(arg));
+                }
+            }
+            if (result == null) {
+                var first = (Literal) c.arguments().getFirst();
+                if (first.kind() == IqlSyntax.LiteralKind.ENUMERATION) throw first.token().error("Expected a model enumeration");
+                result = Type.computed(bindLiteral(first, null));
+            }
+            for (var arg : c.arguments()) if (arg instanceof Literal l) bindLiteral(l, result);
+            return result;
+        }
         if (expression instanceof Literal l) throw l.token().error("Expected an attribute or function");
         if (expression instanceof Arithmetic a) {
             var left = numeric(scope, a.left());
@@ -358,7 +471,7 @@ final class IqlBinder {
             return Type.computed(Kind.TEXT);
         }
         if (fn.name().is("STATE")) {
-            if (type.row() != null) throw fn.path().last().error("STATE requires an attribute, role or position");
+            if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");
             return Type.computed(Kind.TEXT);
         }
         if (fn.name().is("ELEMENT_COUNT")) {
@@ -381,7 +494,7 @@ final class IqlBinder {
 
     private static Type aggregateType(Aggregate operation, Type input, Token token) {
         boolean extrema = operation == Aggregate.MIN || operation == Aggregate.MAX;
-        if (input.kind() != Kind.NUMBER && !(extrema && input.kind() == Kind.DATE)) {
+        if (input.kind() != Kind.NUMBER && !(extrema && temporal(input.kind()))) {
             throw token.error(extrema ? "Expected a number or date" : "Expected a numeric aggregate operand");
         }
         return input;
@@ -403,6 +516,47 @@ final class IqlBinder {
 
     private void bindFilter(Scope scope, Type type, ElementFilter filter) {
         predicate(scope.with(filter.alias(), type, type.row() != null), filter.condition());
+    }
+
+    private void correlate(Scope outer, SpatialExists exists) {
+        var source = source(exists.source());
+        if (source.kind() == SymbolKind.ASSOCIATION) throw exists.source().last().error("Expected a class or projection view");
+        var inner = input(source, exists.alias(), exists.expansions()).scope();
+        for (String name : inner.aliases().keySet()) {
+            if (outer.aliases().containsKey(name)) throw exists.alias().error("Outer and inner aliases must differ");
+        }
+        var terms = new ArrayList<Expression>();
+        conjuncts(exists.filter(), terms);
+        Expression local = null;
+        SpatialRelation relation = null;
+        for (var term : terms) {
+            if (term instanceof SpatialRelation r) {
+                if (relation != null || r.operation().equals("DISJOINT")) {
+                    throw r.path().last().error("Expected one correlated INTERSECTS or WITHIN");
+                }
+                relation = r;
+            } else {
+                predicate(inner, term);
+                local = local == null ? term : new Junction(local, "AND", term);
+            }
+        }
+        if (relation == null) throw exists.alias().error("Expected a correlated INTERSECTS or WITHIN joined by AND");
+        boolean reverse = outer.aliases().containsKey(relation.other().first().text());
+        var left = reverse ? relation.other() : relation.path();
+        var right = reverse ? relation.path() : relation.other();
+        if (!outer.aliases().containsKey(left.first().text()) || !inner.aliases().containsKey(right.first().text())) {
+            throw left.first().error("Qualify one geometry with an outer alias and one with an inner alias");
+        }
+        geometry(outer, left);
+        geometry(inner, right);
+        correlations.put(exists, new Correlation(source, left, right, reverse, relation.operation(), local));
+    }
+
+    private static void conjuncts(Expression expr, List<Expression> terms) {
+        if (expr instanceof Junction j && j.operator().equals("AND")) {
+            conjuncts(j.left(), terms);
+            conjuncts(j.right(), terms);
+        } else terms.add(expr);
     }
 
     private void predicate(Scope scope, Expression filter) {
@@ -433,7 +587,7 @@ final class IqlBinder {
             }
             case Test t -> {
                 var field = path(scope, t.path());
-                if (field.row() != null) {
+                if (field.row() != null && !t.path().indexed()) {
                     throw t.path().last().error("Expected an attribute, role or position");
                 }
                 if ((t.state() == State.UNRESOLVED || t.state() == State.INCOMPATIBLE)
@@ -469,7 +623,7 @@ final class IqlBinder {
             }
             case Between between -> {
                 var type = checkScalar(scope, between.value());
-                if (type.kind() != Kind.NUMBER && type.kind() != Kind.DATE) {
+                if (type.kind() != Kind.NUMBER && !temporal(type.kind())) {
                     throw anchor(between.value()).error("BETWEEN requires a number or ISO date");
                 }
                 bindLiteral(between.lower(), type);
@@ -478,6 +632,7 @@ final class IqlBinder {
             case TextSearch search -> {
                 if (!(path(scope, search.path()).value() instanceof TextType)) throw search.path().last().error("Expected text");
             }
+            case SpatialExists exists -> correlate(scope, exists);
             case Exists exists -> {
                 var type = element(path(scope, exists.path()), exists.path().last(), true);
                 if (exists.filter() != null) bindFilter(scope, type, exists.filter());
@@ -496,6 +651,9 @@ final class IqlBinder {
                 if (l.kind() != IqlSyntax.LiteralKind.BOOLEAN) throw l.token().error("Expected a Boolean expression");
             }
             case Arithmetic a -> throw a.operator().error("Expected a comparison with the arithmetic expression");
+            case Call call -> {
+                if (expression(scope, call).kind() != Kind.BOOLEAN) throw call.name().error("Expected a Boolean expression");
+            }
             case Function fn -> throw fn.name().error("Expected a Boolean expression");
             case AggregateCall call -> throw call.name().error("Expected a comparison with the aggregate");
         }
@@ -511,7 +669,9 @@ final class IqlBinder {
     private Kind bindLiteral(Literal literal, Type expected) {
         var token = literal.token();
         Kind kind = switch (literal.kind()) {
-            case TEXT -> expected != null && expected.kind() == Kind.DATE ? Kind.DATE : Kind.TEXT;
+            case TEXT -> expected != null && temporal(expected.kind()) ? expected.kind() : Kind.TEXT;
+            case TIME -> Kind.TIME;
+            case DATETIME -> Kind.DATETIME;
             case NUMBER -> Kind.NUMBER;
             case BOOLEAN -> Kind.BOOLEAN;
             case ENUMERATION -> Kind.ENUMERATION;
@@ -521,7 +681,13 @@ final class IqlBinder {
         try {
             if (kind == Kind.NUMBER) value = IqlNumbers.plain((java.math.BigDecimal) value);
             if (kind == Kind.DATE) java.time.LocalDate.parse(value.toString());
+            if (kind == Kind.TIME || kind == Kind.DATETIME) {
+                var time = kind == Kind.TIME ? java.time.LocalTime.parse(value.toString())
+                        : java.time.LocalDateTime.parse(value.toString()).toLocalTime();
+                if (time.getNano() % 1_000_000 != 0) throw token.error("Temporal precision exceeds milliseconds");
+            }
         } catch (java.time.format.DateTimeParseException ex) {
+            if (kind != Kind.DATE) throw token.error("Expected a local ISO time or datetime without zone");
             throw token.error("Expected an ISO date such as '2026-01-15'");
         } catch (ArithmeticException ex) {
             throw new Iql.QueryException(Iql.Code.PRECISION, ex.getMessage(), token.start(), token.end());
@@ -543,6 +709,7 @@ final class IqlBinder {
     static IqlSyntax.Token anchor(IqlSyntax.Expression expression) {
         return switch (expression) {
             case IqlSyntax.Path path -> path.last();
+            case Call c -> c.name();
             case IqlSyntax.Function function -> function.name();
             case Arithmetic a -> a.operator();
             case Measurement m -> m.name();
@@ -607,12 +774,21 @@ final class IqlBinder {
         }
     }
 
+    static boolean temporal(Kind kind) {
+        return kind == Kind.DATE || kind == Kind.TIME || kind == Kind.DATETIME;
+    }
+
     static Kind kindOf(TypeDescriptor type) {
         return switch (type) {
             case TextType ignored -> Kind.TEXT;
             case OidType ignored -> Kind.TEXT;
             case AlignmentType ignored -> Kind.TEXT;
-            case FormattedType format -> format.predefined().orElse(null) == TemporalKind.DATE ? Kind.DATE : Kind.TEXT;
+            case FormattedType format -> switch (format.predefined().orElse(null)) {
+                case DATE -> Kind.DATE;
+                case TIMEOFDAY -> Kind.TIME;
+                case DATETIME -> Kind.DATETIME;
+                case null -> Kind.TEXT;
+            };
             case BooleanType ignored -> Kind.BOOLEAN;
             case EnumerationType ignored -> Kind.ENUMERATION;
             case NumericType ignored -> Kind.NUMBER;

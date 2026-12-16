@@ -43,8 +43,8 @@ Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
 query       = SELECT [DISTINCT] ("*" | column {"," column})
-              FROM [ONLY] path [[AS] name]
-              {[LEFT] EXPAND path AS name [AT name]}
+              FROM [ONLY] qualifiedName [[AS] name]
+              {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
               [GROUP BY value {"," value}] [HAVING predicate]
               [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
@@ -55,25 +55,32 @@ sort        = value [ASC | DESC]
 value       = term {("+" | "-") term}
 term        = path | aggregate | number | ":" name | "(" value ")"
               | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
+              | COALESCE "(" operand "," operand {"," operand} ")"
+              | (DATE | YEAR | MONTH | DAY) "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE | ENUM_ROOT) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
-path        = name {"." name}
+qualifiedName = name {"." name}
+path        = name [index] {"." name [index]}
+index       = "[" (positiveInteger | FIRST | LAST) "]"
 predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
 condition   = NOT condition | "(" predicate ")" | operand
               | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
-              | path IS [NOT] OF [ONLY] path
-              | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
+              | path IS [NOT] OF [ONLY] qualifiedName
+              | path IS [NOT] (DEFINED | MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
               | value [NOT] IN "(" literal {"," literal} ")"
               | value [NOT] IN ("#" path | ":" name)
               | value [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
               | EXISTS "(" path [elementFilter] ")"
+              | EXISTS "(" FROM [ONLY] qualifiedName [AS] name
+                {EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
+                WHERE predicate ")"
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
@@ -98,7 +105,7 @@ sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
 
 ## Quellen, Identität und Reihenfolge
 
-- Die Quelle ist eine Klasse oder Assoziation. Bei mehrdeutigen Kurznamen
+- Die Quelle ist eine Klasse, Assoziation oder einfache Projektionsview. Bei mehrdeutigen Kurznamen
   verwende den deklarierten Pfad wie `RelationsDemo.Data.Item`.
   `FROM Item` schliesst Unterklassen ein. `FROM ONLY Item` beschränkt die
   Quelle auf genau diese Deklaration.
@@ -206,7 +213,81 @@ FROM Grundstueck g
 WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
 ```
 
+### Projektionsviews
+
+```sql
+SELECT TID(g), g.Nummer, g.EGRID
+FROM Grundstueck_Gueltig g
+WHERE IS_DUPLICATE(g.EGRID)
+```
+
+IQL verwendet die gebundene INTERLIS-View im selben Modell. Unterstützt sind
+`PROJECTION OF` über einer Klasse, `ALL OF` und benannte Ableitungen über
+einwertige Pfade zu Attributen. Für die Selektion sind `DEFINED`, `NOT`,
+`AND` und `OR` zulässig. Mehrere Selektionen gelten gemeinsam. Die Selektion
+erfolgt vor EXPAND, Duplikatprüfung, WHERE, Gruppierung und LIMIT.
+Modellconstraints wie UNIQUE bleiben Aufgabe der Validierung.
+
+Die Reihenfolge und die sichtbaren Spalten folgen der View. Ein Attribut
+oder eine Rolle der Basisklasse ist nur über eine entsprechende Projektion
+erreichbar. TID, OID, BID, CLASSNAME und Zeileninspektion beziehen sich auf
+das konkrete Basisobjekt. Eine Zelle verweist auf das tatsächlich gelesene
+Attribut, auch bei Navigation zu einem anderen Objekt. ONLY beschränkt die
+Basis auf den exakten Typ. Andere Formationen, View-Vererbung, erweiterte
+Basen und komplexere Ausdrücke führen zu einem Bindungsfehler.
+
+### Positionen und Linkattribute
+
+```sql
+SELECT i.details[FIRST].label, i.details[2].label, i.details[LAST].label
+FROM Item i
+```
+
+Positionen beginnen bei 1. Bei LIST zählt die Transferreihenfolge, bei
+mehrwertigen ORDERED-Rollen die übertragene Position der navigierbaren
+Links. FIRST und LAST verwenden die kleinste und grösste gültige Position.
+Lücken bleiben bestehen. Ein fehlendes Element ist MISSING, eine mehrfach
+belegte Rollenposition INVALID. Die Auswahl vervielfacht keine Zeilen.
+Bei BAG und ungeordneten Rollen lehnt der Binder den Index ab.
+
+```sql
+SELECT TID(p), TID(i), TID(r), r.remark
+FROM Parent p LEFT EXPAND p.subject AS i VIA Review AS r
+```
+
+VIA bindet das zum jeweiligen Ziel gehörende Assoziationsvorkommen.
+Mehrere Links zu demselben Ziel bleiben unterscheidbar. Auch eingebettete
+Links stellen ihre Attribute bereit. Der Assoziationsname muss zur Rolle
+passen. Bei geordneten Rollen folgt `AT pos` nach dem Linkalias.
+Ohne Treffer erhält LEFT EXPAND den Besitzer und lässt beide Aliase leer.
+
+### Berechnete Spalten im Filter
+
+```sql
+SELECT TID(l), ABS(AREA(l.Geometrie) - l.Flaechenmass) AS Differenz
+FROM Liegenschaft_Gueltig l
+WHERE Differenz > 1
+ORDER BY Differenz DESC
+```
+
+Im äusseren WHERE dürfen skalare Ausdrücke eindeutige SELECT-Aliase verwenden.
+Objektaliase und Modellpfade haben Vorrang. Die Auflösung geschieht einmal.
+Aliase anderer SELECT-Spalten sind im SELECT selbst unsichtbar. Gruppenaggregate
+werden erst in HAVING verfügbar. Ein Alias erzeugt kein neues Modellattribut.
+
+`COALESCE(count, 0)` liefert den ersten von SQL-NULL verschiedenen Skalar.
+Mindestens zwei Argumente müssen typkompatibel sein. Es gelten die
+Einheits- und Aufzählungsregeln des Vergleichs. Sind alle Argumente NULL,
+ist auch das Ergebnis NULL. Die berechnete Spalte hat kein eigenes
+Transfervorkommen. Für die Ursache eines NULL verwende STATE am Originalpfad.
+
 ## Wertzustände
+
+`IS DEFINED` prüft den ganzen Pfad. Ein fehlendes oder explizit undefiniertes
+Glied und ein leerer TEXT ergeben FALSE. Ein fehlerhafter Wert oder ein
+unauflösbarer oder typfremder Verweis ergibt unbekannt. `IS NOT DEFINED`
+negiert diese Prüfung dreiwertig. Die folgenden fünf Tests beziehen sich
+jeweils auf den letzten Schritt.
 
 | Prädikat | Bedeutung am letzten Pfadschritt |
 |---|---|
@@ -249,7 +330,19 @@ Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 
 Textsuche ist literal und berücksichtigt die Schreibweise. Für INTERLIS-Daten
 des Typs XMLDate gilt das ISO-Kalenderformat wie `'2026-02-28'`.
-BETWEEN schliesst beide Grenzen ein und unterstützt Zahlen und Daten.
+TIMEOFDAY bzw. XMLTime und DATETIME bzw. XMLDateTime sind lokale Werte
+ohne Zeitzone. Literale verwenden ISO-Schreibweise wie '09:08:07.125'
+oder '2024-02-29T09:08:07.125'. Die Auflösung beträgt eine Millisekunde.
+Auch die kürzeren Transferformate von INTERLIS 2.3 sind lesbar. Bei
+unmöglichen Kalenderwerten bleiben der Zustand INVALID und das Lexem
+erhalten. BETWEEN schliesst beide Grenzen ein und unterstützt Zahlen und
+alle drei Zeittypen. DATE extrahiert das Datum, YEAR, MONTH und DAY die
+entsprechende Zahl aus einem Datum oder Zeitstempel.
+
+```sql
+SELECT DATE(stamp) AS Tag, MIN(clock), MAX(clock)
+FROM Item WHERE YEAR(stamp) = 2024 GROUP BY Tag ORDER BY Tag
+```
 Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
 Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
 Zwei Aufzählungstypen müssen vergleichbar sein.
@@ -304,7 +397,7 @@ ORDER BY n DESC
   beispielsweise `5.1` und `5.10` zusammen nur einmal. Alle drei liefern bei
   leerer Eingabe 0 und lassen sich kombinieren. Mit COUNT(STATE(path))
   zählen auch die als Text dargestellten Fehlerzustände.
-- MIN und MAX akzeptieren Zahlen und Daten. SUM und AVG arbeiten auf Zahlen.
+- MIN und MAX akzeptieren Zahlen, Daten, Uhrzeiten und Zeitstempel. SUM und AVG arbeiten auf Zahlen.
   Diese vier Aggregate ignorieren NULL und ergeben bei leerer Eingabe NULL.
   MIN und MAX behalten die exakte Dezimaldarstellung. SUM und AVG verlangen
   DECIMAL(38,18) für die Operanden und die Summe. Zu hohe Genauigkeit
@@ -370,12 +463,37 @@ FROM ZIP z
 WHERE DISJOINT(z.Geometry, z.Locality.Geometry)
 ```
 
+### Räumliche Beziehungen zwischen unabhängigen Objekten
+
+```sql
+SELECT TID(b), b.Bodenbedeckungsart
+FROM Bodenbedeckung b
+WHERE EXISTS(
+    FROM Grundstueck g EXPAND g.Liegenschaft AS l
+    WHERE g.Nummer = '320' AND INTERSECTS(b.Geometrie, l.Geometrie)
+)
+```
+
+Beide Quellen gehören zur selben Lieferung. Die innere Quelle ist eine
+Klasse oder unterstützte View mit eigenem Alias. Ein oder mehrere EXPAND
+sind möglich. Genau ein INTERSECTS oder WITHIN verbindet zwei explizit
+qualifizierte Geometrien, eine je Seite. Die Argumentreihenfolge von WITHIN
+bleibt massgeblich. Zusätzliche lokale Filter werden mit AND verbunden.
+Ein weiteres verschachteltes FROM, DISJOINT als Korrelation oder ein OR
+über die Korrelation sind ausgeschlossen.
+
+Ein Treffer reicht aus. Mehrere Treffer vervielfachen die äussere Zeile
+nicht. Ohne Geometriepaar ist EXISTS falsch und NOT EXISTS wahr.
+Bei vorhandenen Paaren müssen die beteiligten Geometrien projizierbar
+sein und dasselbe bekannte CRS haben. Die Vorprüfung berücksichtigt
+die Einschränkungen der beiden Seiten und bildet keine Paartabelle.
+
 ### Flächen vergleichen
 
 ```sql
 SELECT TID(l), ABS(AREA(l.Geometrie) - l.Flaechenmass) AS Differenz
 FROM Liegenschaft l
-WHERE ABS(AREA(l.Geometrie) - l.Flaechenmass) > 1
+WHERE Differenz > 1
 ORDER BY Differenz DESC
 ```
 

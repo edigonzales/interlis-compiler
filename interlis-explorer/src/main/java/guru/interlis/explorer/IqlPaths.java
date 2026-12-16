@@ -1,0 +1,364 @@
+package guru.interlis.explorer;
+
+import guru.interlis.model.CollectionType;
+import guru.interlis.model.PathIndex;
+import guru.interlis.model.ReferenceType;
+import guru.interlis.model.StructureValueType;
+import guru.interlis.model.SymbolKind;
+import guru.interlis.model.TypeDescriptor;
+import guru.interlis.transfer.ObjectDescriptor;
+import guru.interlis.transfer.RoleSlot;
+import guru.interlis.transfer.TransferSlot;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+
+import static guru.interlis.explorer.IqlModel.shortName;
+import static guru.interlis.explorer.IqlSql.*;
+
+final class IqlPaths {
+    private final IqlSql sql;
+
+    IqlPaths(IqlSql sql) { this.sql = sql; }
+
+    Identity identity(Scope scope, IqlSyntax.Path path) {
+        var binding = resolve(scope, path);
+        if (binding instanceof Value field) {
+            var roots = field.role() == null ? ((ReferenceType) field.type()).targetRoots()
+                    : field.role().target().role().targetRoots();
+            if (sql.model.commonTarget(roots).isEmpty()) {
+                // ANYCLASS and unrelated roots have identity even without common attributes.
+                String link = field.role() == null ? reference(scope, field) : endpoint(scope, field);
+                String table = scope.identityObjects.computeIfAbsent(link, ignored -> {
+                    String target = sql.alias();
+                    String allowed = roots.isEmpty() ? "" : " AND " + target + ".type_name IN " + typeNames(sql.model.allowedTargets(roots));
+                    scope.pathJoin(" LEFT JOIN object " + target + " ON " + target + ".position = " + link + ".target_position" + allowed);
+                    return target;
+                });
+                return new Identity(table + ".type_name", table, null);
+            }
+            binding = traverse(scope, field);
+        }
+        var row = (Row) binding;
+        String table = row.objectTable();
+        if (table == null) {
+            table = scope.identityObjects.computeIfAbsent(row.position(), position -> {
+                String object = sql.alias();
+                scope.pathJoin(" LEFT JOIN object " + object + " ON " + object + ".position = " + position);
+                return object;
+            });
+        }
+        return new Identity(row.typeName(), table, row.type().kind() == SymbolKind.ASSOCIATION ? row.valuePath().sql() : null);
+    }
+
+    Binding resolve(Scope scope, IqlSyntax.Path path) {
+        var pathBinding = sql.bound.paths().get(path);
+        Binding binding = scope.alias(pathBinding.root());
+        int index = path.segments().size() - pathBinding.steps().size();
+        for (int i = 0; i < pathBinding.steps().size(); i++) {
+            Row row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
+            var field = member(scope, row, path.segments().get(index++), pathBinding.steps().get(i));
+            binding = indexed(scope, field, pathBinding.indices().get(i));
+        }
+        return binding;
+    }
+
+    record IndexKey(Row owner, SqlText path, IqlModel.Role role, PathIndex index) {}
+
+    Binding indexed(Scope scope, Value field, PathIndex index) {
+        if (index == null) return field;
+        var key = new IndexKey(field.owner(), field.path(), field.role(), index);
+        return scope.indexed.computeIfAbsent(key, ignored -> field.role() == null
+                ? listElement(scope, field, index) : orderedTarget(scope, field, index));
+    }
+
+    private Binding listElement(Scope scope, Value field, PathIndex index) {
+        var table = sql.alias();
+        var rows = collectionRows(field, (CollectionType) field.type(), field.token(), table);
+        if (index.kind() == PathIndex.Kind.LAST) {
+            scope.pathJoin(" LEFT JOIN LATERAL (SELECT * FROM " + rows.from() + " WHERE " + rows.restriction()
+                    + " ORDER BY " + table + ".element_index DESC LIMIT 1) " + table + " ON TRUE");
+        } else {
+            var offset = index.position().orElse(java.math.BigInteger.ONE).subtract(java.math.BigInteger.ONE);
+            String match = offset.bitLength() > 63 ? "FALSE" : table + ".element_index = " + offset;
+            scope.pathJoin(" LEFT JOIN " + rows.from() + " ON " + rows.restriction() + " AND " + match);
+        }
+        String state = sql.state(scope, field);
+        String itemState = sql.state(scope, rows.element());
+        scope.indexedStates.put(rows.element(), "CASE WHEN " + table + ".source_position IS NULL THEN coalesce(("
+                + state + "), 'MISSING') ELSE " + itemState + " END");
+        return rows.element();
+    }
+
+    private Row orderedTarget(Scope scope, Value field, PathIndex index) {
+        var rows = roleRows(field);
+        var result = sql.alias();
+        var end = rows.endpoint();
+        String position = end + ".order_position";
+        String match = index.position().map(n -> " AND " + position + " = " + quote(n.toString())).orElse("");
+        String order = index.kind() == PathIndex.Kind.LAST ? " DESC" : " ASC";
+        // Only navigable links with supplied positions participate. Never choose between ties.
+        scope.pathJoin(" LEFT JOIN LATERAL (SELECT min(" + rows.target().position() + ") AS target, count(*) AS n"
+                + " FROM " + rows.from() + " WHERE " + rows.restriction() + " AND NOT " + end + ".invalid AND "
+                + position + " IS NOT NULL" + match + " GROUP BY " + position
+                + " ORDER BY " + IqlNumbers.key(position) + order + " LIMIT 1) " + result + " ON TRUE");
+        var table = sql.alias();
+        scope.pathJoin(" LEFT JOIN object " + table + " ON " + result + ".n = 1 AND " + table + ".position = " + result + ".target");
+        var target = targetRow(scope, rows.target().type(), table);
+        scope.indexedStates.put(target, "CASE WHEN " + field.position() + " IS NULL THEN 'UNKNOWN' WHEN "
+                + result + ".n IS NULL THEN 'MISSING' WHEN " + result + ".n > 1 THEN 'INVALID' END");
+        return target;
+    }
+
+    Value follow(Scope scope, Row row, IqlSyntax.Token token, List<IqlModel.Member> steps) {
+        Value result = null;
+        for (var step : steps) {
+            if (result != null) row = traverse(scope, result);
+            var name = shortName(step instanceof IqlModel.Attribute a ? a.slot() : ((IqlModel.Role) step).target());
+            result = member(scope, row, new IqlSyntax.Token(IqlSyntax.Kind.WORD, name, token.start(), token.end()), step);
+        }
+        return result;
+    }
+
+    Value member(Scope scope, Row row, IqlSyntax.Token member, IqlModel.Member field) {
+        if (row.type().kind() == SymbolKind.VIEW) {
+            var view = sql.model.view(row.type());
+            return follow(scope, objectRow(view.base(), row.objectTable()), member, view.columns().get(member.text()));
+        }
+        if (field instanceof IqlModel.Role role) {
+            return new Value(null, null, row.position(), null, member, role, row);
+        }
+        var attribute = (IqlModel.Attribute) field;
+        var slot = attribute.slot();
+        var qualified = effectiveSlot(row.type(), row.typeName(), slot,
+                actual -> sql.model.attribute(actual, member.text()).orElse(null));
+        return new Value(attribute.type(), extract(row.fields(), "'$.\"' || " + qualified.sql() + " || '\"'"),
+                row.position(), row.valuePath().child(qualified), member, null, row);
+    }
+
+    SqlText effectiveSlot(ObjectDescriptor owner, String typeName, TransferSlot declared,
+                                  Function<ObjectDescriptor, TransferSlot> lookup) {
+        var base = SqlText.literal(declared.name().declared().toString());
+        var alternatives = new ArrayList<String>();
+        for (var actual : sql.model.descendants(owner)) {
+            var effective = lookup.apply(actual);
+            if (effective != null && !effective.name().declared().equals(declared.name().declared())) {
+                alternatives.add(" WHEN " + quote(name(actual)) + " THEN " + quote(effective.name().declared().toString()));
+            }
+        }
+        return alternatives.isEmpty() ? base
+                : SqlText.dynamic("(CASE " + typeName + String.join("", alternatives) + " ELSE " + base.sql() + " END)");
+    }
+
+    Row traverse(Scope scope, Value value) {
+        var target = value.role() != null ? roleTarget(scope, value) : switch (value.type()) {
+            case StructureValueType structure -> new Row(requiredTarget(structure, value), extract(value.raw(), "'$[2]'"),
+                    structureName(value), value.position(), value.path(), null, "NULL", null, inspectable(value));
+            case ReferenceType reference -> referenceTarget(scope, value, reference);
+            case CollectionType ignored -> throw value.token().error("Use EXISTS or EXPAND to navigate a LIST or BAG");
+            default -> throw value.token().error("This value has no nested members");
+        };
+        scope.predecessors.putIfAbsent(target, value);
+        return target;
+    }
+
+    ObjectDescriptor requiredTarget(TypeDescriptor type, Value value) {
+        return sql.model.target(type).orElseThrow(() -> value.token().error("No common model type is known for this path"));
+    }
+
+    String reference(Scope scope, Value value) {
+        return scope.references.computeIfAbsent(new Occurrence(value.position(), value.path()), ignored -> {
+            String reference = sql.alias();
+            scope.pathJoin(" LEFT JOIN reference " + reference + " ON " + projectionKey(reference, value));
+            return reference;
+        });
+    }
+
+    Row referenceTarget(Scope scope, Value value, ReferenceType type) {
+        var reference = reference(scope, value);
+        return scope.navigations.computeIfAbsent(reference, ignored -> joinTarget(scope, requiredTarget(type, value),
+                sql.model.allowedTargets(type.targetRoots()), reference + ".target_position"));
+    }
+
+    Row roleTarget(Scope scope, Value value) {
+        String end = endpoint(scope, value);
+        var roots = value.role().target().role().targetRoots();
+        return scope.navigations.computeIfAbsent(end, ignored -> joinTarget(scope,
+                sql.model.commonTarget(roots).orElseThrow(), sql.model.allowedTargets(roots), end + ".target_position"));
+    }
+
+    // Resolve a single link end once, keeping the supplied key independent of navigability.
+    String endpoint(Scope scope, Value value) {
+        String key = value.owner().position() + ":" + value.owner().associationId() + ":" + value.token().text();
+        return scope.endpoints.computeIfAbsent(key, ignored -> {
+            String end = sql.alias();
+            scope.pathJoin(" LEFT JOIN LATERAL (SELECT count(*) AS n, bool_or(e.invalid) AS invalid,"
+                    + " CASE WHEN count(*) = 1 THEN min(e.target_position) END AS target_position,"
+                    + " CASE WHEN count(*) = 1 THEN min(COALESCE(e.supplied_key,t.tid,t.oid,t.position::VARCHAR)) END AS identity_key,"
+                    + " min(t.type_name) AS actual_type, min(a.source_position) AS source_position,"
+                    + " CASE WHEN count(*) = 1 THEN min(e.reference_path) END AS reference_path"
+                    + " FROM (" + roles(value) + ") e JOIN association a ON a.id = e.association_id"
+                    + " LEFT JOIN object t ON e.target_position = t.position) " + end + " ON TRUE");
+            return end;
+        });
+    }
+
+    Row joinTarget(Scope scope, ObjectDescriptor type, List<ObjectDescriptor> allowed, String position) {
+        String joined = sql.alias();
+        scope.pathJoin(" LEFT JOIN object " + joined + " ON " + joined + ".position = " + position
+                + " AND " + joined + ".type_name IN " + typeNames(allowed));
+        return targetRow(scope, type, joined);
+    }
+
+    Row targetRow(Scope scope, ObjectDescriptor type, String joined) {
+        Row object = objectRow(type, joined);
+        if (type.kind() != SymbolKind.ASSOCIATION) return object;
+        String association = sql.alias();
+        scope.pathJoin(" LEFT JOIN association " + association + " ON " + association + ".source_position = " + object.position()
+                + " AND " + association + ".value_path = '' AND " + association + ".type_name = " + object.typeName());
+        return new Row(type, object.fields(), object.typeName(), object.position(), SqlText.literal(""), association + ".id",
+                object.identity(), joined, false);
+    }
+
+    String roles(Value value) {
+        var role = value.role();
+        Row owner = value.owner();
+        String end = sql.alias();
+        String endpoint = "SELECT " + end + ".target_position, " + end + ".order_position, " + end
+                + ".supplied_key, " + end + ".invalid, " + end + ".association_id, "
+                + end + ".reference_path";
+        if (role.source() == null) {
+            return endpoint + " FROM association_role " + end
+                    + " WHERE " + end + ".association_id = " + owner.associationId() + " AND " + end + ".slot = "
+                    + roleSlot(role.association(), owner.typeName(), role.target());
+        }
+        String record = sql.alias();
+        String source = sql.alias();
+        return endpoint + " FROM association " + record
+                + " JOIN association_role " + source + " ON " + source + ".association_id = " + record + ".id"
+                + " JOIN association_role " + end + " ON " + end + ".association_id = " + record + ".id"
+                + " WHERE " + source + ".target_position = " + owner.position()
+                + " AND " + record + ".type_name IN " + typeNames(sql.model.descendants(role.association()))
+                + " AND " + source + ".slot = " + roleSlot(role.association(), record + ".type_name", role.source())
+                + " AND " + end + ".slot = " + roleSlot(role.association(), record + ".type_name", role.target());
+    }
+
+    String roleSlot(ObjectDescriptor type, String actual, RoleSlot slot) {
+        return effectiveSlot(type, actual, slot, association -> sql.model.roleSlots(association).stream()
+                .filter(member -> shortName(member).equals(shortName(slot))).findFirst().orElse(null)).sql();
+    }
+
+    String roleCount(Scope scope, Value value) {
+        var key = new RoleKey(value.owner().position(), value.role());
+        return scope.roleCounts.computeIfAbsent(key, ignored -> {
+            var rows = roleRows(value);
+            String count = sql.alias();
+            scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + rows.from()
+                    + " WHERE " + rows.restriction() + ") " + count + " ON TRUE");
+            return count + ".n";
+        });
+    }
+
+    ExpandedScope expand(Scope parent, IqlSyntax.Expansion expansion) {
+        var field = value(resolve(parent, expansion.path()), expansion.path().last());
+        var name = expansion.alias();
+        var positionName = expansion.position();
+        if (field.role() != null && field.role().multiple()) {
+            var rows = roleRows(field);
+            if (expansion.optional()) {
+                // Resolve and type-check inside the lateral relation. An unmatched link
+                // must not remove the owner or produce extra placeholder rows.
+                String table = sql.alias();
+                String end = rows.endpoint();
+                String from = "LATERAL (SELECT " + rows.target().objectTable() + ".*, "
+                        + end + ".order_position, " + end + ".invalid, " + end + ".association_id FROM "
+                        + rows.from() + " WHERE " + rows.restriction() + ") " + table + " ON TRUE";
+                rows = new RoleRows(from, "TRUE", objectRow(rows.target().type(), table), table);
+            }
+            var target = rows.target();
+            var scope = new Scope(parent, rows.from(), rows.restriction(), name.text(), target);
+            scope.optional = expansion.optional();
+            if (expansion.link() != null) {
+                String link = sql.alias();
+                scope.pathJoin(" LEFT JOIN association " + link + " ON " + link + ".id = " + rows.endpoint() + ".association_id");
+                scope.bindings.put(expansion.link().text(), associationRow(field.role().association(), link));
+            }
+            var occurrence = target.inspectable() ? new Occurrence(target.position(), target.valuePath()) : null;
+            String position = rows.endpoint() + ".order_position";
+            if (positionName != null) {
+                scope.bindings.put(positionName.text(), new Position(position, "CASE WHEN " + target.position()
+                        + " IS NULL THEN 'UNKNOWN' WHEN " + rows.endpoint() + ".invalid THEN 'INVALID' WHEN " + position + " IS NULL THEN 'MISSING' END"));
+            }
+            String order = (field.role().target().role().ordered() ? IqlNumbers.key(position) + " NULLS LAST, " : "")
+                    + target.position() + ", " + rows.endpoint() + ".association_id";
+            return new ExpandedScope(scope, order, occurrence);
+        }
+        var rows = collectionRows(field, (CollectionType) field.type(), name);
+        var scope = expansion.optional()
+                ? new Scope(parent, rows.from() + " ON " + rows.restriction(), "TRUE", name.text(), rows.element())
+                : new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
+        scope.optional = expansion.optional();
+        if (positionName != null) {
+            var index = rows.position();
+            if (expansion.optional()) index = new Position(index.sql(),
+                    "CASE WHEN " + index.sql() + " IS NULL THEN 'UNKNOWN' END");
+            scope.bindings.put(positionName.text(), index);
+        }
+        var path = switch (rows.element()) {
+            case Row row -> row.valuePath();
+            case Value element -> element.path();
+            default -> throw new IllegalStateException("Expected a collection element");
+        };
+        String position = rows.element() instanceof Row row ? row.position() : ((Value) rows.element()).position();
+        var occurrence = inspectable(field) ? new Occurrence(position, path) : null;
+        return new ExpandedScope(scope, rows.position().sql(), occurrence);
+    }
+
+    static boolean inspectable(Value value) {
+        return value.owner() != null && value.owner().inspectable();
+    }
+
+    Scope collectionScope(Scope parent, Value value, IqlSyntax.Token name) {
+        var rows = collectionRows(value, (CollectionType) value.type(), name);
+        return new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
+    }
+
+    CollectionRows collectionRows(Value value, CollectionType type, IqlSyntax.Token name) {
+        return collectionRows(value, type, name, sql.alias());
+    }
+
+    private CollectionRows collectionRows(Value value, CollectionType type, IqlSyntax.Token name, String item) {
+        String from = "collection_element " + item;
+        String restriction = item + ".source_position = " + value.position()
+                + " AND " + item + ".collection_path = " + value.path().sql();
+        String index = item + ".element_index";
+        var position = new Position("(" + index + " + 1)");
+        String raw = extract(value.raw(), "'$[2][' || " + index + " || ']'");
+        var element = new Value(sql.model.type(type.elementType()), raw, item + ".source_position",
+                SqlText.dynamic(item + ".collection_path || '/' || " + index), name, null, null);
+        if (element.type() instanceof StructureValueType structure) {
+            String typeName = item + ".type_name";
+            var row = new Row(requiredTarget(structure, element), extract(element.raw(), "'$[2]'"),
+                    typeName, element.position(), element.path(), null, typeName, null, inspectable(value));
+            return new CollectionRows(from, restriction, row, position);
+        }
+        return new CollectionRows(from, restriction, element, position);
+    }
+
+    Scope roleScope(Scope parent, Value value, IqlSyntax.Token name) {
+        var rows = roleRows(value);
+        return new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.target());
+    }
+
+    RoleRows roleRows(Value value) {
+        var roots = value.role().target().role().targetRoots();
+        var type = sql.model.commonTarget(roots).orElseThrow(() -> value.token().error("No common target class for this role"));
+        String role = sql.alias();
+        String target = sql.alias();
+        String from = "LATERAL (" + roles(value) + ") " + role + " JOIN object " + target
+                + " ON " + target + ".position = " + role + ".target_position";
+        var row = objectRow(type, target);
+        return new RoleRows(from, target + ".type_name IN " + typeNames(sql.model.allowedTargets(roots)), row, role);
+    }
+}

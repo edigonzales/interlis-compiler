@@ -54,6 +54,155 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void selectsListPositionsWithoutMultiplyingTheSource() throws Exception {
+        var plan = plan("Reference24");
+        var file = load(plan, "structures-and-link.xtf");
+        assertEquals(List.of("second"), values(file, plan, "SELECT details[1].label FROM Item"));
+        assertEquals(List.of("first"), values(file, plan, "SELECT details[LAST].label FROM Item WHERE details[FIRST].label = 'second'"));
+        assertEquals(List.of("MISSING"), values(file, plan, "SELECT STATE(details[3]) FROM Item"));
+        assertEquals(List.of("label"), completionTexts(plan, "SELECT i.details[1].|x FROM Item i"));
+        assertEquals(List.of("FIRST", "LAST"), completionTexts(plan, "SELECT i.details[|] FROM Item i"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT details[0] FROM Item", 10));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT items[1] FROM Parent", 10));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("SELECT details[LAST].label FROM Item", QueryOptions.defaults(), RUN)) {
+            assertTrue(rows.next());
+            assertTrue(rows.occurrence(0).orElseThrow().valuePath().contains("/1/"));
+        }
+    }
+
+    @Test
+    void expandsTheExactAssociationOccurrenceIncludingEmbeddedLinks() throws Exception {
+        var plan = plan("RelationsDemo");
+        var file = loadText(plan, Files.readString(fixture("relations-demo.xtf")).replace("</Data>", """
+                <Parent i:tid="p2"/>
+                <Review i:tid="r2"><subject i:ref="i1"/><reviewer i:ref="p1"/><remark>again</remark></Review>
+                </Data>"""));
+        var expand = " FROM Parent p LEFT EXPAND p.subject AS i VIA Review AS r";
+        assertEquals(java.util.Arrays.asList("reviewed", "again", null), values(file, plan, "SELECT r.remark" + expand));
+        assertEquals(List.of("r1", "r2"), values(file, plan, "SELECT TID(r)" + expand + " WHERE TID(i) = 'i1'"));
+        assertEquals(List.of("linked"), values(file, plan, "SELECT l.note FROM Parent p EXPAND p.items AS i VIA Link AS l"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT r.remark" + expand.replace("Review", "Link"), 10));
+        assertTrue(completionTexts(plan, "SELECT r.|x" + expand).contains("remark"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p.subject AS i VIA Re|").contains("Review"));
+    }
+
+    @Test
+    void keepsLocalTimePrecisionAndRejectsInvalidCalendarValues() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili")).replace("    END Item;",
+                "      clock : TIMEOFDAY; stamp : DATETIME; END Item;"));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Item>", """
+                <clock>09:08:07.125</clock><stamp>2024-02-29T23:59:59.123</stamp></Item>
+                <Item i:tid="bad"><clock>24:01:02</clock><stamp>2023-02-29T12:00:00</stamp></Item>"""));
+        var time = java.time.LocalTime.parse("09:08:07.125");
+        var stamp = java.time.LocalDateTime.parse("2024-02-29T23:59:59.123");
+        assertEquals(List.of("bad"), values(file, plan, "SELECT TID(Item) FROM Item WHERE clock IS INVALID AND stamp IS INVALID"));
+        assertEquals(List.of("2024"), values(file, plan, "SELECT YEAR(stamp) AS y FROM Item WHERE y > 2020 GROUP BY y"));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("""
+                     SELECT MIN(clock), MAX(stamp), DATE(MAX(stamp)), MONTH(MAX(stamp)), DAY(MAX(stamp))
+                     FROM Item WHERE clock IN (:time) AND stamp BETWEEN '2024-01-01T00:00:00' AND :stamp
+                     """, QueryOptions.defaults().withParameters(Map.of("time", time, "stamp", stamp)), RUN)) {
+            assertTrue(rows.next());
+            assertEquals(time, rows.getTime(0));
+            assertEquals(stamp, rows.getDateTime(1));
+            assertEquals(stamp.toLocalDate(), rows.getDate(2));
+            assertEquals(new BigDecimal("2"), rows.getDecimal(3));
+            assertEquals(new BigDecimal("29"), rows.getDecimal(4));
+        }
+    }
+
+    @Test
+    void bindsScalarWhereAliasesOnceWithModelPrecedence() throws Exception {
+        var plan = plan("Reference24");
+        var file = load(plan, "simple.xtf");
+        var sql = "SELECT count + 1 AS total, count + 10 AS count FROM Item WHERE total - 1 = count";
+        assertEquals(List.of("4"), values(file, plan, sql));
+        assertTrue(completionTexts(plan, "SELECT count + 1 AS total FROM Item WHERE tot|").contains("total"));
+        for (var invalid : List.of("SELECT SUM(count) AS total FROM Item WHERE total > 1",
+                "SELECT count AS a, required AS a FROM Item WHERE a = 1")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, invalid, 10));
+        }
+    }
+
+    @Test
+    void distinguishesDefinedFromTypedFallback() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>",
+                "<Item i:tid='missing'/></Data>"));
+        assertEquals(List.of("missing"), values(file, plan, "SELECT TID(Item) FROM Item WHERE count IS NOT DEFINED"));
+        assertEquals(List.of("3"), values(file, plan, "SELECT count FROM Item WHERE count IS DEFINED"));
+        assertEquals(List.of("3"), values(file, plan,
+                "SELECT COALESCE(MAX(count), 0) AS n FROM Item HAVING COALESCE(MAX(count), 0) > 0"));
+        assertEquals(List.of("0", "3"), values(file, plan,
+                "SELECT COALESCE(count, 0) AS n FROM Item GROUP BY n ORDER BY n"));
+        assertEquals(List.of("fallback"), values(file, plan,
+                "SELECT COALESCE(required, 'fallback') AS label FROM Item WHERE label = 'fallback'"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT COALESCE(count, required) FROM Item", 10));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT COALESCE(count) FROM Item", 10));
+    }
+
+    @Test
+    void projectsInheritedSlotsAndSingleRolePathsBeforeExpansionAndLimit() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili")).replace("  END Data;", """
+                    CLASS Special EXTENDS Item = extra : TEXT; END Special;
+                    VIEW Linked PROJECTION OF i~Item;
+                      WHERE DEFINED(i->parent->title);
+                      = ALL OF i; ownerName := i->parent->title;
+                    END Linked;
+                    VIEW Unlinked PROJECTION OF i~Item;
+                      WHERE NOT (DEFINED(i->parent->title));
+                      = ALL OF i;
+                    END Unlinked;
+                  END Data;"""));
+        var xml = Files.readString(fixture("structures-and-link.xtf"))
+                .replace("<Item i:tid=\"i1\">", "<Item i:tid='missing'/><Special i:tid='i1'>")
+                .replace("</Item>\n    </Data>", "</Special>\n    </Data>");
+        var file = loadText(plan, xml);
+        assertEquals(List.of("missing"), values(file, plan, "SELECT TID(u) FROM Unlinked u"));
+        assertEquals(List.of("Parent"), values(file, plan, "SELECT ownerName FROM Linked LIMIT 1"));
+        assertEquals(List.of("0"), values(file, plan, "SELECT COUNT(*) FROM ONLY Linked"));
+        assertEquals(List.of("second", "first"), values(file, plan, "SELECT d.label FROM Linked l EXPAND l.details AS d"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT parent FROM Linked", 10));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("SELECT CLASSNAME(l), ownerName FROM Linked l", QueryOptions.defaults(), RUN)) {
+            assertTrue(rows.next());
+            assertEquals("Reference24.Data.Special", rows.getString(0));
+            assertTrue(rows.occurrence(1).orElseThrow().valuePath().endsWith("Parent.title"));
+            assertTrue(rows.occurrence().orElseThrow().sourcePosition() != rows.occurrence(1).orElseThrow().sourcePosition());
+        }
+    }
+
+    @Test
+    void selectsProjectedMembersAndInspectsTheBaseOccurrence() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili")).replace("  END Data;", """
+                    VIEW Selected PROJECTION OF i~Item;
+                      WHERE DEFINED(i->count) AND (NOT (DEFINED(i->parent)) OR DEFINED(i->parent->title));
+                      = amount := i->count; label := i->required;
+                    END Selected;
+                    VIEW Calculated PROJECTION OF i~Item; = doubled := i->count + i->count; END Calculated;
+                  END Data;"""));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>",
+                "<Item i:tid='other'><required>yes</required></Item></Data>"));
+        assertEquals(List.of("i1"), values(file, plan, "SELECT TID(s) FROM Reference24.Data.Selected s"));
+        assertEquals(List.of("0"), values(file, plan, "SELECT COUNT(*) FROM Selected WHERE IS_DUPLICATE(label)"));
+        assertEquals(List.of("amount", "label"), completionTexts(plan, "SELECT s.|x FROM Selected s"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count FROM Selected", 10));
+        assertTrue(assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT * FROM Calculated", 10))
+                .getMessage().contains("Unsupported"));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("SELECT s.*, CLASSNAME(s), BID(s) FROM Selected s LIMIT 1", QueryOptions.defaults(), RUN)) {
+            assertTrue(rows.next());
+            assertEquals(new BigDecimal("3"), rows.getDecimal(0));
+            assertEquals("yes", rows.getString(1));
+            assertEquals("Reference24.Data.Item", rows.getString(2));
+            assertEquals("b1", rows.getString(3));
+            assertTrue(rows.occurrence().isPresent());
+            assertTrue(rows.sourceValue(0).isPresent());
+        }
+    }
+
+    @Test
     void filtersEffectiveEnumerationBranchesAndGroupsByRoot() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("    P = COORD", """
@@ -434,6 +583,42 @@ class IqlTest {
             assertEquals(Iql.Code.PARAMETER, assertThrows(Iql.QueryException.class, () ->
                     store.query("SELECT count FROM Item WHERE count = :missing", options, RUN)).code());
         }
+    }
+
+    @Test
+    void queriesVariableWidthXtf23TimesAndPreservesTheOriginalLexeme() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili"))
+                .replace("      UNIQUE code;", "      stamp : INTERLIS.XMLDateTime; UNIQUE code;"));
+        var xml = Files.readString(dir.resolve("identity.xtf")).replace("<parent REF=",
+                "<stamp>2024-2-9T09:3:2.1</stamp><parent REF=");
+        var file = directory.resolve("dates23.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("SELECT stamp FROM Item WHERE stamp IS DEFINED", QueryOptions.defaults(), RUN)) {
+            assertTrue(rows.next());
+            assertEquals(java.time.LocalDateTime.parse("2024-02-09T09:03:02.100"), rows.getDateTime(0));
+            assertEquals("2024-2-9T09:3:2.1", assertInstanceOf(TransferValue.Text.class, rows.sourceValue(0).orElseThrow()).value());
+            assertFalse(rows.next());
+        }
+    }
+
+    @Test
+    void duplicateOrderPositionsAreInvalidAndRemainInspectableThroughExpand() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("subject --", "subject (ORDERED) --"));
+        var xml = Files.readString(fixture("relations-demo.xtf"))
+                .replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"9\"/>")
+                .replace("</Data>", """
+                        <Review i:tid="r2"><subject i:ref="i2" i:order_pos="9"/><reviewer i:ref="p1"/></Review>
+                        </Data>""");
+        var file = loadText(plan, xml);
+        assertEquals(List.of("INVALID"), values(file, plan,
+                "SELECT STATE(subject[FIRST]) FROM Parent WHERE subject[9] IS INVALID"));
+        assertEquals(List.of("9", "9"), values(file, plan, "SELECT pos FROM Parent EXPAND subject AS s AT pos"));
     }
 
     @Test
@@ -1152,6 +1337,11 @@ class IqlTest {
                     "SELECT subject, reviewer, reviewer.title FROM Review r WHERE TID(r) = 'r1'").rows());
             assertEquals(List.of(List.of("i2", "1"), List.of("i1", "2")), execute(queries,
                     "SELECT TID(s), pos FROM Parent p EXPAND p.subject AS s AT pos").rows());
+            assertEquals(List.of(List.of("i2", "i1", "i1", "MISSING")), execute(queries, """
+                    SELECT TID(p.subject[FIRST]), TID(p.subject[LAST]), TID(p.subject[2]), STATE(p.subject[3])
+                    FROM Parent p""").rows());
+            assertEquals(List.of(List.of("r2", "1"), List.of("r1", "2")), execute(queries,
+                    "SELECT TID(r), pos FROM Parent p EXPAND p.subject AS s VIA Review AS r AT pos").rows());
             assertEquals(List.of(List.of("2")), execute(queries, "SELECT p.subject FROM Parent p").rows());
             assertEquals(List.of(List.of("r3", "lost")), execute(queries,
                     "SELECT TID(r), subject FROM Review r WHERE subject IS UNRESOLVED").rows());

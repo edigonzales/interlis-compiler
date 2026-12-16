@@ -6,6 +6,8 @@ import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
 import guru.interlis.model.Origin;
+import guru.interlis.model.QualifiedName;
+import guru.interlis.model.ViewSymbol;
 import guru.interlis.model.UnitSymbol;
 import guru.interlis.model.ReferenceType;
 import guru.interlis.model.RelationDecision;
@@ -25,6 +27,8 @@ import guru.interlis.transfer.TransferSlot;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 
@@ -68,6 +72,20 @@ final class IqlModel {
     private final TransferPlan plan;
     private final TypeRelations types;
     private final List<ObjectDescriptor> associations;
+    private final Map<SymbolRef, Optional<IqlView>> views = new HashMap<>();
+    private final List<QualifiedName> unsupported = new ArrayList<>();
+
+    IqlView view(ObjectDescriptor type) {
+        return type.kind() == SymbolKind.VIEW ? views.get(type.symbol()).orElseThrow() : null;
+    }
+
+    ObjectDescriptor base(ObjectDescriptor type) {
+        return type.kind() == SymbolKind.VIEW ? view(type).base() : type;
+    }
+
+    boolean unsupportedView(String name) {
+        return unsupported.stream().anyMatch(v -> matches(v, name));
+    }
 
     IqlModel(TransferPlan plan) {
         this.plan = plan;
@@ -75,22 +93,42 @@ final class IqlModel {
         associations = plan.objects().stream().filter(type -> type.kind() == SymbolKind.ASSOCIATION).toList();
     }
 
-    List<ObjectDescriptor> sources() {
-        return plan.objects().stream().filter(type -> type.topic().isPresent()
-                && (type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.ASSOCIATION)).toList();
+    List<ObjectDescriptor> sources() { return matchingSources(null); }
+
+    private static boolean matches(QualifiedName name, String requested) {
+        return requested == null || (requested.indexOf('.') < 0 ? name.last().equals(requested)
+                : requested.endsWith(name.last()) && name.toString().equals(requested));
     }
 
-    List<ObjectDescriptor> matchingSources(String name) {
-        return sources().stream().filter(type -> name.indexOf('.') < 0
-                        ? type.name().declared().last().equals(name)
-                        : type.name().declared().toString().equals(name))
-                .toList();
+    private java.util.stream.Stream<ObjectDescriptor> objects() {
+        return plan.objects().stream().filter(type -> type.topic().isPresent()
+                && (type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.ASSOCIATION));
+    }
+
+    // Resolving one class must not bind every view in a large model closure.
+    List<ObjectDescriptor> matchingSources(String requested) {
+        var result = new ArrayList<ObjectDescriptor>();
+        objects().filter(type -> matches(type.name().declared(), requested)).forEach(result::add);
+        var graph = plan.schema().semanticGraph();
+        graph.qualifiedNames().forEach((name, ids) -> {
+            if (!matches(name, requested)) return;
+            for (var id : ids) {
+                if (!(graph.symbol(id).orElseThrow() instanceof ViewSymbol view)) continue;
+                var bound = views.computeIfAbsent(ref(id), key -> {
+                    var descriptor = IqlView.bind(plan, this, name, view);
+                    if (descriptor.isEmpty()) unsupported.add(name);
+                    return descriptor;
+                });
+                bound.ifPresent(v -> result.add(v.shape()));
+            }
+        });
+        return List.copyOf(result);
     }
 
     List<ObjectDescriptor> relatedSources(ObjectDescriptor type) {
-        if (type == null) return sources();
-        return sources().stream().filter(candidate -> derives(candidate, type.symbol())
-                || derives(type, candidate.symbol())).toList();
+        var owner = type == null ? null : base(type);
+        return objects().filter(candidate -> owner == null || derives(candidate, owner.symbol())
+                || derives(owner, candidate.symbol())).toList();
     }
 
     static boolean validEnumerationValue(EnumerationType type, String name) {
@@ -130,7 +168,7 @@ final class IqlModel {
                 .filter(slot -> !slot.attribute().transientAttribute() && shortName(slot).equals(name)).findFirst();
     }
 
-    private final java.util.Map<SymbolRef, List<Role>> byOwner = new java.util.HashMap<>();
+    private final Map<SymbolRef, List<Role>> byOwner = new HashMap<>();
 
     List<Role> roles(ObjectDescriptor owner) {
         return byOwner.computeIfAbsent(owner.symbol(), ignored -> computeRoles(owner));

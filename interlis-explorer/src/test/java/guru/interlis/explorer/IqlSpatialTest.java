@@ -42,6 +42,40 @@ class IqlSpatialTest {
     @TempDir Path directory;
 
     @Test
+    void correlatesOneSpatialPairAndFiltersTheIndependentSideBeforeCheckingCrs() throws Exception {
+        var plan = plan("EPSG:2056");
+        var file = load(plan, "correlation.duckdb");
+        String condition = "EXISTS(FROM Item j WHERE j.required = :label AND WITHIN(j.traces, i.shape))";
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            if (store.spatialAvailable()) {
+                for (var label : List.of("geo", "none")) {
+                    var options = QueryOptions.defaults().withParameters(Map.of("label", label));
+                    try (var rows = store.query(SOURCE + condition, options, RUN)) {
+                        assertTrue(rows.next());
+                        assertEquals(label.equals("geo") ? BigDecimal.ONE : BigDecimal.ZERO, rows.getDecimal(0));
+                    }
+                    try (var rows = store.query(SOURCE + "NOT " + condition, options, RUN)) {
+                        assertTrue(rows.next());
+                        assertEquals(label.equals("geo") ? BigDecimal.ZERO : BigDecimal.ONE, rows.getDecimal(0));
+                    }
+                }
+            }
+        }
+        for (var invalid : List.of("FROM Item i WHERE INTERSECTS(i.shape, i.shape)",
+                "FROM Item j WHERE INTERSECTS(j.shape, j.shape)", "FROM Item j WHERE j.required = 'geo'",
+                "FROM Item j WHERE DISJOINT(i.shape, j.shape)", "FROM Item j WHERE INTERSECTS(j.shape, i.shape) OR TRUE")) {
+            assertEquals(Iql.Code.BINDING, assertThrows(Iql.QueryException.class,
+                    () -> Iql.compile(plan, SOURCE + "EXISTS(" + invalid + ")", 10)).code());
+        }
+        String query = SOURCE + "EXISTS(FROM Item j WHERE INTERSECTS(i.shape, j.sh";
+        assertTrue(Iql.complete(plan, query, query.length()).stream().anyMatch(s -> s.text().equals("shape")));
+        var unknown = plan(null);
+        var other = load(unknown, "unknown-correlation.duckdb");
+        assertNull(preflight(other, Iql.compile(unknown, SOURCE + condition, 10, Map.of("label", "none"))));
+        assertTrue(preflight(other, Iql.compile(unknown, SOURCE + condition, 10, Map.of("label", "geo"))).contains("unknown"));
+    }
+
+    @Test
     void bindsAnIndexedNativeSearchAndChecksTheCrsOnlyOnRelevantOccurrences() throws Exception {
         var lv95 = plan("EPSG:2056");
         var lv03 = plan("EPSG:21781");

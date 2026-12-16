@@ -43,7 +43,7 @@ in beiden Modi wirksam. Die fachliche Prüfung erfolgt separat gemäss
 
 ## Persistenz und Kompatibilität
 
-Das interne Speicherformat verwendet Projektionsversion **3**. Ein neuer
+Das interne Speicherformat verwendet Projektionsversion **4**. Ein neuer
 Header enthält die ursprünglichen Transferangaben, die optionale XTF-Kodierung,
 einen SHA-256-Fingerabdruck und die deklarierten Slotnamen für Diagnosen.
 Der Fingerabdruck berücksichtigt Modell- und Transfernamen, Versionen,
@@ -63,7 +63,7 @@ Gültigkeit oder Authentizität einer fremden Datei.
 | transfer, basket | Kopf, Topics, Reihenfolge, Konsistenz, generische Bindungen und Basketidentität |
 | object | Position des Vorkommens, Basket, konkreter Typ, TID/OID, Identität, Konsistenz und vollständige getaggte JSON-Felder |
 | reference | Originalverweis, Pfad, Schlüsselart und gegebenenfalls eindeutige Zielposition |
-| scalar | Text, Wahrheitswert, Datum, Zahl und normalisierte exakte Dezimalschreibweise |
+| scalar | Text, Wahrheitswert, Datum, Uhrzeit, Zeitstempel, Zahl und normalisierte exakte Dezimalschreibweise |
 | value_state | Nur explizit undefinierte und fehlerhaft dargestellte Werte einschliesslich ungültiger Referenzpositionen |
 | collection_element | Ein Eintrag je LIST- oder BAG-Element mit Objektposition, Sammlungspfad, nullbasiertem Index und gegebenenfalls konkretem Strukturtyp |
 | geometry | Vorkommen, CRS, native Geometrie oder Projektionsdiagnose |
@@ -130,7 +130,10 @@ Die ursprüngliche Kurve bleibt im Transferwert.
 Typen, Kardinalitäten, Literale, Gruppen, Sortierschlüssel und Projektionen.
 Die Vervollständigung verwendet dasselbe Modell. Die gebundene Abfrage ist
 unveränderlich. `IqlSql` erzeugt pro Gültigkeitsbereich die benötigten
-Joins, SQL-Parameter und räumlichen Vorprüfungen. DuckDB plant die
+Joins, SQL-Parameter und räumlichen Vorprüfungen. `IqlPaths` bindet die
+physischen Vorkommen, `IqlScalars` rendert Berechnungen und Vergleiche,
+`IqlSpatial` die Raumoperationen und `IqlResults` die sichtbaren Spalten
+und die Cursor-Metadaten. DuckDB plant die
 Ausführung. Bei einfachen Klassenabfragen in Transferreihenfolge ohne
 Filter, EXPAND, Gruppierung, Aggregation oder DISTINCT begrenzt der
 Generator die Quellobjekte vor den Projektionsjoins. Das Hostlimit
@@ -171,7 +174,21 @@ Die Cursor- und Navigationsmethoden erweitern die Java-API des lokalen
 Explorer-Moduls. Die bisherigen Einstiegspunkte und Preview-Records bleiben
 erhalten. Verhaltensänderungen betreffen die beschriebenen IQL-Korrekturen,
 die ausdrückliche Exportbindung und die Ablehnung alter Store-Dateien.
-Die interne Projektionsversion steigt von 2 auf 3. Die öffentliche Java-API
-und die IQL-Syntax bleiben kompatibel. Das Modul ist kein
+
+`IqlView` bildet einfache Projektionsviews aus dem gebundenen semantischen
+Graphen auf ihre Basisklasse ab. Der Store materialisiert keine View-Zeilen.
+Sichtbare Attribute, Selektionen und die Herkunft ihrer Werte stammen aus
+derselben Revision. Modellconstraints werden beim Abfragen nicht validiert.
+Für räumliches EXISTS verknüpft DuckDB die beiden Geometriemengen und prüft
+die Zugehörigkeit der äusseren Vorkommen. Die Vorprüfung liest CRS und
+Projektionsfehler für beide Mengen getrennt.
+
+Die interne Projektionsversion steigt von 3 auf 4. `scalar.time_value` und
+`scalar.datetime_value` sind lokale TIME- bzw. TIMESTAMP-Werte. Das Original
+bleibt in `text_value` und im Objekt erhalten. Der reguläre Neuaufbau beim
+schreibenden Öffnen erzeugt auch diese Spalten aus dem Original.
+`QueryCursor.Kind` erhält TIME und DATETIME. Bisher als TEXT gelieferte
+Zeitwerte haben nun Java-Zeittypen. Aufrufer mit vollständigen Enum-Switches
+müssen diese Fälle ergänzen. Die IQL-Syntax wird erweitert. Das Modul ist kein
 Bestandteil der veröffentlichten Compiler-API. Deren Vertragsversion sowie
 die Versionen von Diagnosekatalog und Bridge bleiben unverändert.

@@ -1,5 +1,7 @@
 package guru.interlis.explorer;
 
+import guru.interlis.model.PathIndex;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -25,17 +27,23 @@ final class IqlSyntax {
         }
     }
 
-    sealed interface Expression permits Path, Function, AggregateCall, Literal, Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
-            Arithmetic, Measurement, SpatialRelation, TextSearch, Junction, Exists, Intersects, WithinDistance {}
+    sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
+            Arithmetic, Measurement, SpatialRelation, TextSearch, Junction, Exists, SpatialExists, Intersects, WithinDistance {}
 
-    enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION }
-    enum State { MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
+    enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
+    enum State { DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
-    record Path(List<Token> segments) implements Expression {
-        Path { segments = List.copyOf(segments); }
+    record Path(List<Token> segments, Map<Integer, PathIndex> indices) implements Expression {
+        Path { segments = List.copyOf(segments); indices = Map.copyOf(indices); }
+        Path(List<Token> segments) { this(segments, Map.of()); }
+        boolean indexed() { return indices.containsKey(segments.size() - 1); }
         Token first() { return segments.getFirst(); }
         Token last() { return segments.getLast(); }
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
+    }
+
+    record Call(Token name, List<Expression> arguments) implements Expression {
+        Call { arguments = List.copyOf(arguments); }
     }
 
     record Function(Token name, Path path, ElementFilter filter) implements Expression {
@@ -60,6 +68,8 @@ final class IqlSyntax {
     record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
     record Junction(Expression left, String operator, Expression right) implements Expression {}
     record Exists(Path path, ElementFilter filter) implements Expression {}
+    record SpatialExists(Path source, boolean only, Token alias, List<Expansion> expansions,
+                         Expression filter) implements Expression {}
     record Intersects(Path path, List<Double> box, String operation) implements Expression {}
     record SpatialRelation(Path path, Path other, String operation) implements Expression {}
     record Point(double x, double y) {}
@@ -69,7 +79,8 @@ final class IqlSyntax {
     record Arithmetic(Token operator, Expression left, Expression right, int scale) implements Expression {}
 
     static boolean containsAggregate(Expression value) {
-        return value instanceof AggregateCall || value instanceof Arithmetic a
+        return value instanceof AggregateCall || value instanceof Call c && c.arguments().stream().anyMatch(IqlSyntax::containsAggregate)
+                || value instanceof Arithmetic a
                 && (containsAggregate(a.left()) || containsAggregate(a.right()));
     }
 
@@ -79,12 +90,12 @@ final class IqlSyntax {
         Aggregate aggregate() { return expression instanceof AggregateCall call ? call.operation() : null; }
     }
     record Having(Token keyword, Expression condition) {}
-    record Expansion(Path path, Token alias, Token position, boolean optional) {}
+    record Expansion(Path path, Token alias, Token position, boolean optional, Path via, Token link) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  List<Expression> group, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> VALUE_FUNCTIONS = List.of("ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
+    static final List<String> VALUE_FUNCTIONS = List.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
             "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "ENUM_ROOT", "AREA", "LENGTH", "DISTANCE");
 
     private static final Pattern NUMBER = Pattern.compile("(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
@@ -193,7 +204,7 @@ final class IqlSyntax {
         }
         require("FROM");
         boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
-        Path source = path();
+        Path source = qualifiedName();
         Token alias = take("AS") || hasImplicitSourceAlias() ? word() : null;
         var expansions = new ArrayList<Expansion>();
         while (peek().is("EXPAND") || peek().is("LEFT")) {
@@ -257,7 +268,10 @@ final class IqlSyntax {
         Path path = path();
         require("AS");
         Token alias = word();
-        return new Expansion(path, alias, take("AT") ? word() : null, optional);
+        Path via = take("VIA") ? qualifiedName() : null;
+        if (via != null) require("AS");
+        Token link = via == null ? null : word();
+        return new Expansion(path, alias, take("AT") ? word() : null, optional, via, link);
     }
 
     static boolean startsExpansion(List<Token> tokens, int index) {
@@ -352,14 +366,15 @@ final class IqlSyntax {
         if (take("OF")) {
             if (inHaving) throw peek().error("Use class tests in WHERE before grouping");
             boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
-            return new ClassTest(path, path(), only, negate);
+            return new ClassTest(path, qualifiedName(), only, negate);
         }
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
+        if (take("DEFINED")) return new Test(path, State.DEFINED, negate);
         if (take("UNDEFINED")) return new Test(path, State.UNDEFINED, negate);
         if (take("UNRESOLVED")) return new Test(path, State.UNRESOLVED, negate);
         if (take("INCOMPATIBLE")) return new Test(path, State.INCOMPATIBLE, negate);
         if (take("INVALID")) return new Test(path, State.INVALID, negate);
-        throw peek().error("Expected OF, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
+        throw peek().error("Expected OF, DEFINED, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
     }
 
     private Expression in(Expression value, boolean negated) {
@@ -380,7 +395,23 @@ final class IqlSyntax {
         return new TextSearch(path, text, prefix);
     }
 
-    private Exists exists() {
+    private Expression exists() {
+        if (peek().is("FROM") && tokens.get(index + 1).kind() == Kind.WORD && !tokens.get(index + 1).is("AS")) {
+            if (inElementFilter) throw peek().error("Nested FROM is unavailable inside EXISTS");
+            index++;
+            boolean only = take("ONLY");
+            Path source = qualifiedName();
+            take("AS");
+            Token alias = word();
+            var expansions = new ArrayList<Expansion>();
+            while (take("EXPAND")) expansions.add(expansion(false));
+            require("WHERE");
+            inElementFilter = true;
+            Expression condition = condition();
+            inElementFilter = false;
+            require(")");
+            return new SpatialExists(source, only, alias, List.copyOf(expansions), condition);
+        }
         Path path = path();
         ElementFilter filter = elementFilter();
         require(")");
@@ -486,6 +517,14 @@ final class IqlSyntax {
         var literal = literal();
         if (literal != null) return literal;
         Token name = peek();
+        if (takeCall("COALESCE") || takeCall("YEAR") || takeCall("MONTH") || takeCall("DAY") || takeCall("DATE")) {
+            if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");
+            var arguments = new ArrayList<Expression>();
+            do { arguments.add(arithmetic(aggregates)); } while (take(","));
+            require(")");
+            depth--;
+            return new Call(name, arguments);
+        }
         if (take("(") || takeCall("ABS") || takeCall("ROUND")) {
             if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");
             Expression argument = arithmetic(aggregates);
@@ -533,6 +572,8 @@ final class IqlSyntax {
             return switch (value) {
                 case String s -> new Literal(range, LiteralKind.TEXT, s);
                 case java.time.LocalDate day -> new Literal(range, LiteralKind.TEXT, day.toString());
+                case java.time.LocalTime time -> new Literal(range, LiteralKind.TIME, time.toString());
+                case java.time.LocalDateTime stamp -> new Literal(range, LiteralKind.DATETIME, stamp.toString());
                 case Boolean b -> new Literal(range, LiteralKind.BOOLEAN, b);
                 case Iql.EnumValue e -> new Literal(range, LiteralKind.ENUMERATION, e.path());
                 case BigDecimal n -> new Literal(range, LiteralKind.NUMBER, n);
@@ -560,7 +601,7 @@ final class IqlSyntax {
             return new Literal(token, LiteralKind.BOOLEAN, token.is("TRUE"));
         }
         if (take("#")) {
-            Path path = path();
+            Path path = qualifiedName();
             return new Literal(new Token(token.kind(), token.text(), token.start(), path.last().end()),
                     LiteralKind.ENUMERATION, path.name());
         }
@@ -598,14 +639,39 @@ final class IqlSyntax {
         }
     }
 
+    private Path qualifiedName() {
+        var name = path();
+        if (!name.indices().isEmpty()) throw name.first().error("Expected a name without an index");
+        return name;
+    }
+
     private Path path() {
         var segments = new ArrayList<Token>();
-        segments.add(word());
-        while (take(".")) {
+        var indices = new java.util.HashMap<Integer, PathIndex>();
+        do {
             if (segments.size() == MAX_DEPTH) throw peek().limit("Path is too long");
             segments.add(word());
-        }
-        return new Path(segments);
+            if (take("[")) {
+                var token = peek();
+                PathIndex position;
+                if (take("FIRST") || take("LAST")) {
+                    position = new PathIndex(token.is("FIRST") ? PathIndex.Kind.FIRST : PathIndex.Kind.LAST,
+                            java.util.Optional.empty());
+                } else {
+                    if (token.kind() != Kind.NUMBER || !token.text().matches("[0-9]+")) {
+                        throw token.error("Expected FIRST, LAST or a positive index");
+                    }
+                    if (token.text().length() > 1024) throw token.limit("Index too long");
+                    var number = new java.math.BigInteger(token.text());
+                    if (number.signum() == 0) throw token.error("Positions start at 1");
+                    position = new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(number));
+                    index++;
+                }
+                indices.put(segments.size() - 1, position);
+                require("]");
+            }
+        } while (take("."));
+        return new Path(segments, indices);
     }
 
     private Token word() {

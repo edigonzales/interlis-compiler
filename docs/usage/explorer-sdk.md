@@ -65,7 +65,7 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
   ohne Modellattribut. Für `AREA` gilt m², für `LENGTH` und `DISTANCE` gilt m.
   `STATE(path)` liefert den Zustandsnamen als `TEXT`.
   `getObject` gibt je nach Projektion String, BigDecimal, Boolean, LocalDate,
-  eigene WKB-Bytes oder einen TransferValue zurück. `getString` liefert den
+  LocalTime, LocalDateTime, eigene WKB-Bytes oder einen TransferValue zurück. `getString` liefert den
   vollständigen Text einer skalaren Projektion. Für komplexe Werte gibt es
   eine Textzusammenfassung und `sourceValue` für das Original.
   Für die reguläre Ausgabe skalarer Werte und nativer Geometrien genügt
@@ -94,7 +94,15 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
   Ergebnis jenseits der Hostgrenze. Ein IQL-LIMIT gehört zur Abfrage.
   DuckDB kann das Ergebnis vor der ersten Zeile materialisieren. Begrenze
   grosse Resultate insbesondere bei umfangreichen Geometrien.
-- Parameterwerte sind String, Boolean, LocalDate, BigDecimal, BigInteger,
+- `getTime(i)` und `getDateTime(i)` lesen TIME und DATETIME ohne
+  Zeitzonenumrechnung. SQL-NULL ergibt Java-null. Ungültige Zeitwerte haben
+  den Zustand INVALID. `sourceValue(i)` liefert das ursprüngliche Lexem
+  als Transferwert. Zeitparameter unterstützen Millisekunden.
+- Bei Projektionsviews bleibt `occurrence()` mit dem Basisobjekt verbunden.
+  `occurrence(i)` zeigt bei einem direkt gelesenen Feld auf das tatsächliche
+  Vorkommen, auch für eine umbenannte Spalte, einen LIST-Index oder ein
+  Linkattribut aus VIA. Berechnungen wie COALESCE haben keine Zellherkunft.
+- Parameterwerte sind String, Boolean, LocalDate, LocalTime, LocalDateTime, BigDecimal, BigInteger,
   Byte, Short, Integer, Long oder `new Iql.EnumValue("active.today")`.
   Schlüssel tragen keinen Doppelpunkt. Fehlende, unbenutzte und nicht
   unterstützte Parameter führen zu Diagnosen.

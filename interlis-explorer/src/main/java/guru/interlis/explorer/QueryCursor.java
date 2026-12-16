@@ -17,6 +17,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -31,7 +33,7 @@ import java.util.concurrent.locks.LockSupport;
  * DuckDB may materialize the result during execution. Use QueryOptions to bound it.
  */
 public final class QueryCursor implements AutoCloseable {
-    public enum Kind { TEXT, NUMBER, BOOLEAN, ENUMERATION, DATE, GEOMETRY, OBJECT, VALUE }
+    public enum Kind { TEXT, NUMBER, BOOLEAN, ENUMERATION, DATE, TIME, DATETIME, GEOMETRY, OBJECT, VALUE }
     public enum State { VALUE, NULL, MISSING, UNDEFINED, UNKNOWN, INVALID, UNRESOLVED, INCOMPATIBLE, PROJECTION_ERROR }
 
     /** Label in SELECT order and optional attribute type, including the unit of a numeric aggregate. */
@@ -287,7 +289,7 @@ public final class QueryCursor implements AutoCloseable {
     }
 
     /**
-     * Returns a String, BigDecimal, Boolean, LocalDate, owned WKB byte array or TransferValue.
+     * Returns a String, BigDecimal, Boolean, LocalDate, LocalTime, LocalDateTime, owned WKB byte array or TransferValue.
      * SQL null has no projected value. Inspect state and sourceValue for its cause and original data.
      */
     public Object getObject(int column) throws SQLException {
@@ -306,6 +308,8 @@ public final class QueryCursor implements AutoCloseable {
         return switch (kind) {
             case NUMBER -> new BigDecimal(text);
             case DATE -> LocalDate.parse(text);
+            case TIME -> LocalTime.parse(text);
+            case DATETIME -> LocalDateTime.parse(text.replace(' ', 'T'));
             case BOOLEAN -> rows.getBoolean(column + 1);
             default -> text;
         };
@@ -323,6 +327,10 @@ public final class QueryCursor implements AutoCloseable {
     public Boolean getBoolean(int column) throws SQLException { return (Boolean) getObject(column); }
     /** Calendar date or null. */
     public LocalDate getDate(int column) throws SQLException { return (LocalDate) getObject(column); }
+    /** Local time without zone, or null for SQL NULL. */
+    public LocalTime getTime(int column) throws SQLException { return (LocalTime) getObject(column); }
+    /** Local date and time without zone, or null for SQL NULL. */
+    public LocalDateTime getDateTime(int column) throws SQLException { return (LocalDateTime) getObject(column); }
 
     @Override public void close() throws SQLException {
         if (closed) return;

@@ -10,7 +10,6 @@ import guru.interlis.model.GeometryType;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.SymbolRef;
-import guru.interlis.model.TemporalKind;
 import guru.interlis.model.TypeRef;
 import guru.interlis.transfer.AttributeSlot;
 import guru.interlis.transfer.ObjectDescriptor;
@@ -29,6 +28,10 @@ import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.LocalDateTime;
+import java.time.temporal.TemporalAccessor;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -37,7 +40,7 @@ import java.util.Map;
 
 /** Derives query rows from the same occurrences the canonical store encodes. */
 final class StoreProjection implements AutoCloseable {
-    private static final int PROJECTION_VERSION = 3;
+    private static final int PROJECTION_VERSION = 4;
     private static final String RESOLVE_REFERENCES = """
             UPDATE reference SET target_position = resolved.target_position
             FROM (
@@ -141,7 +144,7 @@ final class StoreProjection implements AutoCloseable {
                     CREATE TABLE IF NOT EXISTS scalar (
                         source_position BIGINT NOT NULL, value_path VARCHAR NOT NULL, text_value VARCHAR,
                         integer_value BIGINT, number_text VARCHAR, boolean_value BOOLEAN, date_value DATE,
-                        decimal_value DECIMAL(38, 18), number_plain VARCHAR
+                        decimal_value DECIMAL(38, 18), number_plain VARCHAR, time_value TIME, datetime_value TIMESTAMP
                     )
                     """);
             statement.execute("""
@@ -260,7 +263,7 @@ final class StoreProjection implements AutoCloseable {
             case InvalidGeometry ignored -> geometries.beginRow().append(object).append(path)
                     .appendNull().appendNull().append("Malformed geometry").endRow();
             case TransferGeometry geometry -> geometry(object, path, type, geometry);
-            case Text text -> scalar(object, path, text.value(), null, null, null, date(type, text.value()), null);
+            case Text text -> scalar(object, path, text.value(), null, null, null, temporal(type, text.value()), null);
             case Enumeration enumeration -> scalar(object, path, String.join(".", enumeration.path()),
                     null, null, null, null, null);
             case Oid oid -> scalar(object, path, oid.lexeme(), null, null, null, null, null);
@@ -333,10 +336,12 @@ final class StoreProjection implements AutoCloseable {
     }
 
     private void scalar(long object, String path, String text, Long integer, String number, Boolean bool,
-                        LocalDate date, BigDecimal decimal) throws SQLException {
+                        TemporalAccessor temporal, BigDecimal decimal) throws SQLException {
         scalars.beginRow().append(object).append(path).append(text).append(integer).append(number)
-                .append(bool).append(date).append(decimal)
-                .append(number == null ? null : IqlNumbers.plain(new BigDecimal(number))).endRow();
+                .append(bool).append(temporal instanceof LocalDate day ? day : null).append(decimal)
+                .append(number == null ? null : IqlNumbers.plain(new BigDecimal(number)))
+                .append(temporal instanceof LocalTime time ? time : null)
+                .append(temporal instanceof LocalDateTime stamp ? stamp : null).endRow();
     }
 
     private static BigDecimal decimal(BigDecimal exact) {
@@ -355,20 +360,43 @@ final class StoreProjection implements AutoCloseable {
         }
     }
 
-    private LocalDate date(TypeRef type, String value) {
+    private TemporalAccessor temporal(TypeRef type, String value) {
         var descriptor = type == null ? null : plan.type(type).known().orElse(null);
         if (descriptor instanceof DomainReferenceType reference) {
             var domain = domain(reference.targetDomain());
-            return domain == null ? null : date(ref(domain.typeId()), value);
+            return domain == null ? null : temporal(ref(domain.typeId()), value);
         }
-        if (descriptor instanceof FormattedType formatted && formatted.predefined().orElse(null) == TemporalKind.DATE) {
-            try {
-                return LocalDate.parse(value);
-            } catch (DateTimeParseException ignored) {
-                return null;
-            }
+        if (!(descriptor instanceof FormattedType formatted) || formatted.predefined().isEmpty()) return null;
+        var kind = formatted.predefined().get();
+        if (value.length() > 23) return null;
+        boolean variableWidth = formatted.origin() instanceof guru.interlis.model.Origin.PredefinedOrigin origin
+                && origin.language() == guru.interlis.model.LanguageVersion.ILI23;
+        if (variableWidth && !VARIABLE_WIDTH.matcher(value).matches()) return null;
+        try {
+            return switch (kind) {
+                case DATE -> LocalDate.parse(value, variableWidth ? DATE23 : DATE24);
+                case TIMEOFDAY -> LocalTime.parse(value, variableWidth ? TIME23 : TIME24);
+                case DATETIME -> LocalDateTime.parse(value, variableWidth ? STAMP23 : STAMP24);
+            };
+        } catch (DateTimeParseException invalid) {
+            return null;
         }
-        return null;
+    }
+
+    // Single-letter DateTimeFormatter fields also accept excess leading zeros.
+    private static final java.util.regex.Pattern VARIABLE_WIDTH = java.util.regex.Pattern.compile(
+            "(?:[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}T?)?(?:[0-9]{2}:[0-9]{1,2}:[0-9]{1,2}(?:\\.[0-9]{1,3})?)?");
+    private static final DateTimeFormatter DATE23 = layout("uuuu-M-d", false);
+    private static final DateTimeFormatter DATE24 = layout("uuuu-MM-dd", false);
+    private static final DateTimeFormatter TIME23 = layout("HH:m:s", true);
+    private static final DateTimeFormatter TIME24 = layout("HH:mm:ss", true);
+    private static final DateTimeFormatter STAMP23 = layout("uuuu-M-d'T'HH:m:s", true);
+    private static final DateTimeFormatter STAMP24 = layout("uuuu-MM-dd'T'HH:mm:ss", true);
+
+    private static DateTimeFormatter layout(String pattern, boolean time) {
+        var builder = new java.time.format.DateTimeFormatterBuilder().appendPattern(pattern);
+        if (time) builder.optionalStart().appendFraction(java.time.temporal.ChronoField.NANO_OF_SECOND, 1, 3, true).optionalEnd();
+        return builder.toFormatter(java.util.Locale.ROOT).withResolverStyle(java.time.format.ResolverStyle.STRICT);
     }
 
     private TypeRef elementType(TypeRef type) {

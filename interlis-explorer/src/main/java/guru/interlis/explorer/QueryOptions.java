@@ -5,7 +5,7 @@ import java.util.Map;
 /**
  * Immutable IQL execution settings. The positive row limit is separate from IQL LIMIT.
  * A zero per-statement timeout disables the JDBC timeout. Parameter keys omit the colon.
- * Values are non-null strings, booleans, LocalDate, byte/short/int/long wrappers, BigInteger,
+ * Values are non-null strings, booleans, LocalDate, LocalTime, LocalDateTime, byte/short/int/long wrappers, BigInteger,
  * BigDecimal or Iql.EnumValue.
  */
 public record QueryOptions(int maxRows, int timeoutSeconds, Map<String, ?> parameters) {
