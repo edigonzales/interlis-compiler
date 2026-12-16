@@ -26,8 +26,12 @@ import static guru.interlis.explorer.IqlModel.shortName;
 
 /** Physical DuckDB rendering of an already bound query. All join caches belong to one lexical scope. */
 final class IqlSql {
-    record Program(Iql.Compiled compiled, String cursorSql, List<CursorColumn> columns, Source occurrence) {
-        Program { columns = List.copyOf(columns); }
+    record Program(Iql.Compiled compiled, String cursorSql, List<CursorColumn> columns, Source occurrence,
+                   List<IqlSyntax.Token> decimalOperands) {
+        Program {
+            columns = List.copyOf(columns);
+            decimalOperands = List.copyOf(decimalOperands);
+        }
     }
 
     // JDBC indices start at one. Zero means that the value is known at compile time.
@@ -140,6 +144,7 @@ final class IqlSql {
     private final IqlModel model;
     private final IqlBinder.Bound bound;
     private final List<Object> parameters = new ArrayList<>();
+    private final List<IqlSyntax.Token> decimalOperands = new ArrayList<>();
     private final List<SpatialCheck> checks = new ArrayList<>();
     private int aliasNumber;
 
@@ -188,12 +193,6 @@ final class IqlSql {
         var previewMetadata = new ArrayList<String>();
         for (var column : bound.columns()) {
             var selection = column.selection();
-            if (selection.count()) {
-                cursorColumns.add(new CursorColumn(column, 0, null, null));
-                columns.add("count(*) AS " + identifier(selection.alias() == null ? "count" : selection.alias().text()));
-                projected.add("count(*)");
-                continue;
-            }
             var expression = selection.expression();
             var token = anchor(expression);
             Binding binding = resolve(scope, expression);
@@ -201,7 +200,7 @@ final class IqlSql {
             Geometry geometry = null;
             String projection;
             if (selection.aggregate() != null) {
-                projection = aggregate(scope, binding, selection.aggregate(), token);
+                projection = project(scope, binding);
                 if (selection.alias() == null) label = selection.aggregate().name().toLowerCase(Locale.ROOT);
             } else if (grouped) {
                 projection = scalar(scope, binding, token).sql();
@@ -261,6 +260,7 @@ final class IqlSql {
                 ordering.add(state + " ASC NULLS LAST");
             }
         }
+        String having = bound.having() == null ? "" : " HAVING " + predicate(scope, bound.having());
         var lineage = scope.lineage();
         String from = lineage.stream().map(Scope::sourceSql).collect(Collectors.joining(" CROSS JOIN "));
         String restriction = lineage.stream().map(layer -> layer.restriction).collect(Collectors.joining(" AND "));
@@ -275,7 +275,7 @@ final class IqlSql {
         String select = "SELECT " + distinct + String.join(", ", columns);
         String group = groupExpressions.isEmpty() ? "" : " GROUP BY " + String.join(", ", groupExpressions);
         String queryBody = " FROM " + from
-                + " WHERE " + restriction + where + group
+                + " WHERE " + restriction + where + group + having
                 + (ordering.isEmpty() ? "" : " ORDER BY " + String.join(", ", ordering))
                 + " LIMIT " + limit;
         if (navigable) {
@@ -288,7 +288,7 @@ final class IqlSql {
         queryBody = jdbc(queryBody, args);
         var compiled = new Iql.Compiled(select + queryBody, args, checks.stream().map(this::spatialCheck).toList(),
                 select + metadata + queryBody, geometryColumns, navigable);
-        return new Program(compiled, select + cursor.sql() + queryBody, cursorColumns, rowSource);
+        return new Program(compiled, select + cursor.sql() + queryBody, cursorColumns, rowSource, decimalOperands);
     }
 
     private Source cursorSource(CursorMetadata cursor, Scope scope, Binding binding) {
@@ -303,6 +303,7 @@ final class IqlSql {
         return switch (expression) {
             case IqlSyntax.Path path -> resolve(scope, path);
             case IqlSyntax.Function function -> function(scope, function);
+            case IqlSyntax.AggregateCall call -> aggregate(scope, call);
             default -> throw new IllegalArgumentException("Expected a bound expression");
         };
     }
@@ -537,18 +538,28 @@ final class IqlSql {
         };
     }
 
-    private String aggregate(Scope scope, Binding binding, IqlSyntax.Aggregate operation, IqlSyntax.Token token) {
-        var scalar = scalar(scope, binding, token);
+    private Computed aggregate(Scope scope, IqlSyntax.AggregateCall call) {
+        if (call.argument() == null) return new Computed(Kind.NUMBER, "count(*)");
+        var token = anchor(call.argument());
+        var scalar = scalar(scope, resolve(scope, call.argument()), token);
         var input = scalar.sql();
-        if (operation == IqlSyntax.Aggregate.MIN || operation == IqlSyntax.Aggregate.MAX) {
-            return "arg_" + operation.name().toLowerCase(Locale.ROOT) + "(" + input + ", " + ordered(scalar) + ")";
+        var operation = call.operation();
+        if (operation == IqlSyntax.Aggregate.COUNT) {
+            return new Computed(Kind.NUMBER, "count(" + (call.distinct() ? "DISTINCT " : "") + input + ")");
         }
+        if (operation == IqlSyntax.Aggregate.MIN || operation == IqlSyntax.Aggregate.MAX) {
+            String name = operation.name().toLowerCase(Locale.ROOT);
+            if (scalar.kind() == Kind.DATE) return new Computed(Kind.DATE, name + "(" + input + ")");
+            return new Computed(Kind.NUMBER, "arg_" + name + "(" + input + ", " + ordered(scalar) + ")");
+        }
+        decimalOperands.add(token);
         // Reject unrepresentable operands before DuckDB can round them.
         String decimal = "CASE WHEN length(split_part((" + input + ")::VARCHAR, '.', 2)) > 18 OR ("
                 + input + " IS NOT NULL AND TRY_CAST(" + input + " AS DECIMAL(38,18)) IS NULL) THEN "
                 + "error('IQL decimal precision exceeded at " + token.start() + "') ELSE CAST(" + input + " AS DECIMAL(38,18)) END";
-        if (operation == IqlSyntax.Aggregate.SUM) return "sum(" + decimal + ")";
-        return "iql_mean(sum(" + decimal + "), count(" + input + "))";
+        String sum = "sum(" + decimal + ")";
+        return new Computed(Kind.NUMBER, operation == IqlSyntax.Aggregate.SUM ? sum
+                : "iql_mean(" + sum + ", count(" + input + "))");
     }
 
     private String projection(Scope scope, Value value) {
@@ -585,6 +596,7 @@ final class IqlSql {
             case IqlSyntax.Intersects intersects -> intersects(scope, intersects, distinguishUnknown);
             case IqlSyntax.WithinDistance distance -> withinDistance(scope, distance, distinguishUnknown);
             case IqlSyntax.Function ignored -> throw new IllegalStateException("Unbound predicate");
+            case IqlSyntax.AggregateCall ignored -> throw new IllegalStateException("Unbound aggregate");
             case IqlSyntax.Path path -> scalar(scope, value(resolve(scope, path), path.last())).sql();
             case IqlSyntax.Literal literal -> parameter(literal.value());
         };
@@ -683,8 +695,14 @@ final class IqlSql {
     }
 
     private String operand(Scope scope, IqlSyntax.Expression expression) {
-        return expression instanceof IqlSyntax.Literal literal ? literal(literal)
-                : ordered(scalar(scope, resolve(scope, expression), anchor(expression)));
+        if (expression instanceof IqlSyntax.Literal literal) return literal(literal);
+        var scalar = scalar(scope, resolve(scope, expression), anchor(expression));
+        if (expression instanceof IqlSyntax.AggregateCall call &&
+                (call.operation() == IqlSyntax.Aggregate.SUM || call.operation() == IqlSyntax.Aggregate.AVG)) {
+            // The fixed-scale result must use the same canonical key as a decimal literal.
+            return IqlNumbers.key("rtrim(rtrim((" + scalar.sql() + ")::VARCHAR, '0'), '.')");
+        }
+        return ordered(scalar);
     }
 
     private String in(Scope scope, IqlSyntax.In in) {

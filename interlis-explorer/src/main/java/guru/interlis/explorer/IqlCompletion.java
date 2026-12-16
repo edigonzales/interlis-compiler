@@ -34,7 +34,7 @@ final class IqlCompletion {
 
     private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS",
             "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
-            "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "ORDER", "BY", "ASC", "DESC", "LIMIT");
+            "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "HAVING", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 
     private final IqlModel model;
     private final List<IqlSyntax.Token> tokens;
@@ -100,7 +100,7 @@ final class IqlCompletion {
                 return List.copyOf(matches.values());
             }
             var kind = fieldKind(prefix);
-            if (kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) orderAliasSuggestions(root);
+            if (kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
             pathSuggestions(prefix, visible, kind);
             if (kind != FieldKind.ANY) return List.copyOf(matches.values());
         }
@@ -164,21 +164,32 @@ final class IqlCompletion {
         }
     }
 
-    private void orderAliasSuggestions(Root root) {
-        boolean order = false;
+    private void selectAliasSuggestions(Root root) {
+        boolean aliases = false;
+        boolean grouping = false;
         int depth = 0;
         for (int i = root.next(); i < cursor; i++) {
             if (at(i, "(")) depth++;
             else if (at(i, ")")) depth--;
-            else if (depth == 0 && at(i, "ORDER") && at(i + 1, "BY") && i + 1 < cursor) order = true;
-            else if (depth == 0 && at(i, "LIMIT")) order = false;
+            else if (depth == 0 && (at(i, "ORDER") || at(i, "GROUP")) && at(i + 1, "BY") && i + 1 < cursor) {
+                aliases = true;
+                grouping = at(i, "GROUP");
+            } else if (depth == 0 && at(i, "HAVING")) {
+                aliases = true;
+                grouping = false;
+            } else if (depth == 0 && at(i, "LIMIT")) aliases = false;
         }
-        if (!order || depth != 0) return;
+        if (!aliases || depth != 0) return;
+        boolean aggregate = false;
         for (int i = 1; i < root.from(); i++) {
+            if (depth == 0 && at(i, ",")) aggregate = false;
+            if (depth == 0 && at(i + 1, "(")) {
+                for (var op : IqlSyntax.Aggregate.values()) if (at(i, op.name())) aggregate = true;
+            }
             if (at(i, "(")) depth++;
             else if (at(i, ")")) depth--;
             else if (depth == 0 && at(i, "AS") && i + 1 < root.from() && wordAt(i + 1)) {
-                suggest(tokens.get(i + 1).text(), "SELECT alias");
+                if (!grouping || !aggregate) suggest(tokens.get(i + 1).text(), "SELECT alias");
             }
         }
     }

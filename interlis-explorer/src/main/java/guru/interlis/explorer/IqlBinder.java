@@ -35,7 +35,7 @@ final class IqlBinder {
     record Projection(Selection selection, Type type, boolean geometry) {}
     record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
                  Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
-                 List<Expression> groups, List<Ordering> order, boolean aggregate, boolean navigable) {
+                 List<Expression> groups, Expression having, List<Ordering> order, boolean aggregate, boolean navigable) {
         Bound {
             columns = List.copyOf(columns);
             paths = Map.copyOf(paths);
@@ -102,22 +102,27 @@ final class IqlBinder {
         }
         var columns = new ArrayList<Projection>();
         for (var selection : selections) {
-            if (selection.count()) {
-                columns.add(new Projection(selection, Type.computed(Kind.NUMBER), false));
-                continue;
-            }
             var token = anchor(selection.expression());
             var type = expression(scope, selection.expression());
             boolean geometry = selection.geometry() || !star && type.kind() == Kind.GEOMETRY;
             if (geometry && type.kind() != Kind.GEOMETRY) throw token.error("GEOMETRY requires a geometry attribute");
             if ((aggregate || query.distinct()) && !type.scalar()) throw token.error("Expected a scalar projection");
             if (aggregate && !grouped && selection.aggregate() == null) throw token.error("Expected a grouping key");
-            if (selection.aggregate() != null && type.kind() != Kind.NUMBER) throw token.error("Expected a numeric aggregate operand");
             columns.add(new Projection(selection, type, geometry));
         }
         if (query.filter() != null) predicate(scope, query.filter());
         var groups = new LinkedHashMap<Key, Expression>();
         for (var group : query.group()) {
+            // An existing model path takes precedence over a projection alias in GROUP BY.
+            if (group instanceof Path p && p.segments().size() == 1 && !scope.aliases().containsKey(p.name())
+                    && model.member(source, p.name()).isEmpty()) {
+                int index = aliasIndex(columns, p);
+                if (index >= 0) {
+                    var selection = columns.get(index).selection();
+                    if (selection.aggregate() != null) throw p.last().error("Cannot group by an aggregate");
+                    group = selection.expression();
+                }
+            }
             checkScalar(scope, group);
             groups.putIfAbsent(key(group), group);
         }
@@ -129,18 +134,16 @@ final class IqlBinder {
             }
             if (query.distinct() && !aggregate) groups.putIfAbsent(key(expression), expression);
         }
+        Expression having = null;
+        if (query.having() != null) {
+            if (!aggregate) throw query.having().keyword().error("HAVING requires a group or aggregate");
+            having = having(scope, query.having().condition(), columns, groups);
+            predicate(scope, having);
+        }
         var order = new ArrayList<Ordering>();
         for (var sort : query.order()) {
             var expression = sort.expression();
-            int match = -1;
-            if (expression instanceof Path p && p.segments().size() == 1) {
-                for (int i = 0; i < columns.size(); i++) {
-                    var alias = columns.get(i).selection().alias();
-                    if (alias == null || !alias.text().equals(p.name())) continue;
-                    if (match >= 0) throw p.last().error("Ambiguous SELECT alias " + p.name());
-                    match = i;
-                }
-            }
+            int match = aliasIndex(columns, expression);
             Type type = match >= 0 ? columns.get(match).type() : checkScalar(scope, expression);
             if (!type.scalar()) throw anchor(expression).error("ORDER BY requires a scalar value");
             if (type.kind() == Kind.ENUMERATION && !grouped) {
@@ -151,8 +154,54 @@ final class IqlBinder {
             }
             order.add(new Ordering(expression, match, sort.descending()));
         }
-        return new Bound(query, source, root, columns, paths, literals, List.copyOf(groups.values()), order,
+        return new Bound(query, source, root, columns, paths, literals, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
+    }
+
+    private static int aliasIndex(List<Projection> columns, Expression expression) {
+        if (!(expression instanceof Path p) || p.segments().size() != 1) return -1;
+        int match = -1;
+        for (int i = 0; i < columns.size(); i++) {
+            var alias = columns.get(i).selection().alias();
+            if (alias == null || !alias.text().equals(p.name())) continue;
+            if (match >= 0) throw p.last().error("Ambiguous SELECT alias " + p.name());
+            match = i;
+        }
+        return match;
+    }
+
+    // Resolve aliases before applying the usual comparison and literal rules. An
+    // aggregate can read input rows, all other values must come from the group.
+    private Expression having(Scope scope, Expression e, List<Projection> columns, Map<Key, Expression> groups) {
+        return switch (e) {
+            case Junction j -> new Junction(having(scope, j.left(), columns, groups), j.operator(),
+                    having(scope, j.right(), columns, groups));
+            case Not n -> new Not(having(scope, n.operand(), columns, groups));
+            case Comparison c -> new Comparison(having(scope, c.left(), columns, groups), c.operator(),
+                    having(scope, c.right(), columns, groups));
+            case In i -> new In(having(scope, i.value(), columns, groups), i.options(), i.negated());
+            case Between b -> new Between(having(scope, b.value(), columns, groups), b.lower(), b.upper(), b.negated());
+            case Test t -> new Test(groupedPath(scope, t.path(), columns, groups), t.state(), t.negated());
+            case TextSearch t -> new TextSearch(groupedPath(scope, t.path(), columns, groups), t.text(), t.prefix());
+            case Literal l -> l;
+            case AggregateCall call -> call;
+            case Path p -> groupedValue(scope, p, columns, groups);
+            case Function f -> groupedValue(scope, f, columns, groups);
+            default -> throw new IllegalStateException("Unexpected row predicate in HAVING");
+        };
+    }
+
+    private Path groupedPath(Scope scope, Path path, List<Projection> columns, Map<Key, Expression> groups) {
+        if (groupedValue(scope, path, columns, groups) instanceof Path grouped) return grouped;
+        throw path.last().error("Expected a grouped attribute");
+    }
+
+    private Expression groupedValue(Scope scope, Expression e, List<Projection> columns, Map<Key, Expression> groups) {
+        int index = aliasIndex(columns, e);
+        if (index >= 0) return columns.get(index).selection().expression();
+        checkScalar(scope, e);
+        if (!groups.containsKey(key(e))) throw anchor(e).error("HAVING requires a grouping key or aggregate");
+        return e;
     }
 
     // Compare bound members, independent of source offsets and optional root qualification.
@@ -199,6 +248,16 @@ final class IqlBinder {
 
     private Type expression(Scope scope, Expression expression) {
         if (expression instanceof Path p) return path(scope, p);
+        if (expression instanceof AggregateCall call) {
+            if (call.argument() == null) return Type.computed(Kind.NUMBER);
+            Type input = checkScalar(scope, call.argument());
+            if (call.operation() == Aggregate.COUNT) return Type.computed(Kind.NUMBER);
+            boolean extrema = call.operation() == Aggregate.MIN || call.operation() == Aggregate.MAX;
+            if (input.kind() != Kind.NUMBER && !(extrema && input.kind() == Kind.DATE)) {
+                throw anchor(call.argument()).error(extrema ? "Expected a number or date" : "Expected a numeric aggregate operand");
+            }
+            return input;
+        }
         var fn = (Function) expression;
         var type = path(scope, fn.path());
         if (fn.name().is("STATE")) {
@@ -290,6 +349,7 @@ final class IqlBinder {
                 if (l.kind() != IqlSyntax.LiteralKind.BOOLEAN) throw l.token().error("Expected a Boolean expression");
             }
             case Function fn -> throw fn.name().error("Expected a Boolean expression");
+            case AggregateCall call -> throw call.name().error("Expected a comparison with the aggregate");
         }
     }
 
@@ -334,6 +394,7 @@ final class IqlBinder {
         return switch (expression) {
             case IqlSyntax.Path path -> path.last();
             case IqlSyntax.Function function -> function.name();
+            case AggregateCall call -> call.argument() == null ? call.name() : anchor(call.argument());
             case IqlSyntax.Literal literal -> literal.token();
             default -> throw new IllegalArgumentException("Expected a scalar expression");
         };
@@ -343,7 +404,7 @@ final class IqlBinder {
         var columns = owner.slots().stream().filter(slot -> !(slot instanceof AttributeSlot attr)
                 || !attr.attribute().transientAttribute()).map(slot -> {
                     var field = new IqlSyntax.Token(IqlSyntax.Kind.WORD, shortName(slot), anchor.start(), anchor.end());
-                    return new IqlSyntax.Selection(new IqlSyntax.Path(List.of(rootAlias, field)), null, null, false);
+                    return new IqlSyntax.Selection(new IqlSyntax.Path(List.of(rootAlias, field)), null, false);
                 }).toList();
         if (columns.isEmpty()) throw anchor.error("This source has no selectable fields");
         return columns;

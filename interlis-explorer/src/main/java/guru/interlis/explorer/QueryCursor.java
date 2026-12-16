@@ -114,13 +114,12 @@ public final class QueryCursor implements AutoCloseable {
             if (failure instanceof SQLException sql && sql.getMessage() != null
                     && (sql.getMessage().contains("IQL decimal precision") || sql.getMessage().contains("DECIMAL(38,18)")
                     || sql.getMessage().contains("Overflow in HUGEINT"))) {
-                var operand = program.columns().stream().map(column -> column.projection().selection())
-                        .filter(s -> s.aggregate() == IqlSyntax.Aggregate.SUM || s.aggregate() == IqlSyntax.Aggregate.AVG)
-                        .filter(s -> !sql.getMessage().contains("IQL decimal precision exceeded at ")
-                                || sql.getMessage().endsWith("at " + IqlBinder.anchor(s.expression()).start()))
+                var operand = program.decimalOperands().stream()
+                        .filter(token -> !sql.getMessage().contains("IQL decimal precision exceeded at ")
+                                || sql.getMessage().endsWith("at " + token.start()))
                         .findFirst();
                 if (operand.isPresent()) {
-                    var token = IqlBinder.anchor(operand.get().expression());
+                    var token = operand.orElseThrow();
                     var problem = new Iql.QueryException(Iql.Code.PRECISION,
                             "SUM and AVG require operands and a total representable as DECIMAL(38,18)",
                             token.start(), token.end());

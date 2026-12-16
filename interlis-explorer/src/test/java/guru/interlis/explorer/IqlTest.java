@@ -359,6 +359,10 @@ class IqlTest {
             var error = assertThrows(Iql.QueryException.class, () -> store.query("SELECT SUM(count) FROM Item", options, RUN));
             assertEquals(Iql.Code.PRECISION, error.code());
             assertEquals(11, error.start());
+            String having = "SELECT COUNT(*) FROM Item HAVING SUM(count) > 0";
+            var precision = assertThrows(Iql.QueryException.class, () -> store.query(having, options, RUN));
+            assertEquals(Iql.Code.PRECISION, precision.code());
+            assertEquals(having.indexOf("count"), precision.start());
             assertEquals(Iql.Code.PARAMETER, assertThrows(Iql.QueryException.class, () ->
                     store.query("SELECT count FROM Item WHERE count = :missing", options, RUN)).code());
         }
@@ -633,6 +637,67 @@ class IqlTest {
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, """
                 SELECT pos FROM Item i EXPAND i.details AS d AT pos EXPAND i.details AS another
                 """, 100));
+    }
+
+    @Test
+    void countsProjectedValuesAndFiltersGroupsUsingModelPathsAliasesAndAggregates() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("count : 0..10;", "count : 0..10; day : INTERLIS.XMLDate;"));
+        var data = Files.readString(fixture("structures-and-link.xtf"))
+                .replace("<count>5</count>", "<count>5.10</count><day>2026-02-02</day>")
+                .replace("</Data>", """
+                        <Item i:tid="i2"><required>yes</required><count>5.1</count><day>2025-12-31</day></Item>
+                        <Item i:tid="i3"><required>yes</required></Item>
+                        <Item i:tid="i4"><required>no</required><count>10</count></Item>
+                        </Data>
+                        """);
+        try (var store = DuckDbStore.openReadOnly(loadText(plan, data), plan)) {
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("yes", "3", "2", "1", "2025-12-31", "2026-02-02")),
+                    execute(queries, """
+                    SELECT required AS category, COUNT(*) AS n, COUNT(count), COUNT(DISTINCT count) AS different,
+                           MIN(day) AS firstDay, MAX(day) FROM Item i
+                    GROUP BY category HAVING n > 1 AND different = 1 AND COUNT(i.count) = 2
+                    AND category = 'yes' AND firstDay < '2026-01-01' AND AVG(count) = 5.10
+                    ORDER BY n DESC
+                    """).rows());
+            assertEquals(List.of(List.of("no"), List.of("yes")), execute(queries, """
+                    SELECT required FROM Item GROUP BY required
+                    HAVING SUM(count) BETWEEN 10 AND 10.2 OR COUNT(*) > 10
+                    """).rows());
+            assertEquals(List.of(List.of("0", "0", "0", "NULL", "NULL")), execute(queries, """
+                    SELECT COUNT(*), COUNT(count), COUNT(DISTINCT count), MIN(day), MAX(day)
+                    FROM Item WHERE required = 'unknown' HAVING COUNT(*) = 0
+                    """).rows());
+            assertTrue(execute(queries, "SELECT COUNT(*) FROM Item HAVING COUNT(*) < 1").rows().isEmpty());
+            assertEquals(List.of(List.of("yes", "3")), execute(queries, """
+                    SELECT required, COUNT(*) AS required FROM Item GROUP BY required HAVING COUNT(*) = 3
+                    """).rows());
+            try (var cursor = store.query("""
+                    SELECT MAX(day), COUNT(day), COUNT(DISTINCT count), COUNT(*), COUNT(*) FROM Item
+                    HAVING COUNT(DISTINCT count) >= :minimum
+                    """, new QueryOptions(20, 10, Map.of("minimum", 2)), RUN)) {
+                assertTrue(cursor.next());
+                assertEquals(LocalDate.of(2026, 2, 2), cursor.getDate(0));
+                assertEquals(QueryCursor.Kind.NUMBER, cursor.columns().get(1).kind());
+                assertTrue(cursor.columns().get(1).modelType().isEmpty());
+                assertEquals(BigDecimal.TWO, cursor.getDecimal(1));
+                assertEquals(BigDecimal.TWO, cursor.getDecimal(2));
+                assertEquals(BigDecimal.valueOf(4), cursor.getDecimal(3));
+                assertEquals(cursor.getDecimal(3), cursor.getDecimal(4));
+                assertFalse(cursor.next());
+            }
+        }
+        for (String sql : List.of("SELECT required FROM Item HAVING required = 'yes'",
+                "SELECT COUNT(*) FROM Item HAVING required = 'yes'",
+                "SELECT COUNT(*) AS n FROM Item GROUP BY n",
+                "SELECT day AS d, required AS d FROM Item GROUP BY d",
+                "SELECT COUNT(*) AS n, MAX(count) AS n FROM Item HAVING n > 1",
+                "SELECT COUNT(details) FROM Item", "SELECT SUM(day) FROM Item",
+                "SELECT MAX(required) FROM Item", "SELECT COUNT(*) FROM Item HAVING MAX(day) > 0")) {
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, sql, 10), sql);
+            assertEquals(Iql.Code.BINDING, error.code(), sql);
+        }
     }
 
     @Test

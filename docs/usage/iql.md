@@ -44,10 +44,11 @@ query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] path [[AS] name]
               {EXPAND path AS name [AT name]}
               [WHERE predicate]
-              [GROUP BY value {"," value}]
+              [GROUP BY value {"," value}] [HAVING predicate]
               [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
-column      = (value | GEOMETRY "(" path ")" | COUNT "(" "*" ")"
-              | (MIN | MAX | SUM | AVG) "(" value ")") [AS name]
+column      = (value | GEOMETRY "(" path ")" | aggregate) [AS name]
+aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
+              | (MIN | MAX | SUM | AVG) "(" value ")"
 sort        = value [ASC | DESC]
 value       = path | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
@@ -205,14 +206,35 @@ ORDER BY n DESC
   sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
   dedupliziert skalare Projektionen. Gruppierung und DISTINCT unterscheiden
   die Zustände fehlender, undefinierter und ungültiger Werte.
-- COUNT(*) zählt alle Zeilen, auch solche mit NULL. Es darf einmal pro
-  Abfrage vorkommen. MIN, MAX, SUM und AVG arbeiten auf Zahlen, ignorieren
-  fehlende Zahlenprojektionen und ergeben bei leerer Eingabe NULL.
+- GROUP BY akzeptiert eindeutige SELECT-Aliase für Gruppenschlüssel.
+  Ein gleichnamiger Modellpfad hat hier Vorrang. HAVING filtert nach der
+  Gruppierung und akzeptiert Gruppenschlüssel, Aggregate und eindeutige
+  SELECT-Aliase. Bei HAVING und ORDER BY hat der Alias Vorrang. Qualifiziere
+  einen gleichnamigen Modellpfad mit dem Objektalias. Element- und Raumfilter
+  für einzelne Zeilen gehören in WHERE.
+- COUNT(*) zählt alle Zeilen. COUNT(value) zählt skalare Projektionen ohne
+  SQL-NULL. COUNT(DISTINCT value) zählt deren unterschiedliche Werte,
+  beispielsweise `5.1` und `5.10` zusammen nur einmal. Alle drei liefern bei
+  leerer Eingabe 0 und lassen sich kombinieren. Mit COUNT(STATE(path))
+  zählen auch die als Text dargestellten Fehlerzustände.
+- MIN und MAX akzeptieren Zahlen und Daten. SUM und AVG arbeiten auf Zahlen.
+  Diese vier Aggregate ignorieren NULL und ergeben bei leerer Eingabe NULL.
   MIN und MAX behalten die exakte Dezimaldarstellung. SUM und AVG verlangen
   DECIMAL(38,18) für die Operanden und die Summe. Zu hohe Genauigkeit
   oder Überlauf führen zur Diagnose PRECISION. AVG rundet auf 18
   Nachkommastellen, bei halbem Abstand von null weg. Die Einheit bleibt erhalten.
   Für eine einzelne Aggregatzeile entfällt ORDER BY.
+
+Das folgende Beispiel liefert pro Gemeinde mit über 1’000 Gebäuden die
+Anzahl Gebäude und die Anzahl unterschiedlicher vorhandener EGID.
+
+```sql
+SELECT g.BFS_Nr AS Gemeinde, COUNT(*) AS Anzahl, COUNT(DISTINCT g.EGID) AS Kennungen
+FROM Gebaeude g
+GROUP BY Gemeinde
+HAVING Anzahl > 1000
+ORDER BY Anzahl DESC
+```
 
 ## Räumliche Abfragen
 

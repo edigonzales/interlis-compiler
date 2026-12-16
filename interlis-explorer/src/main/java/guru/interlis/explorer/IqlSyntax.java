@@ -25,7 +25,7 @@ final class IqlSyntax {
         }
     }
 
-    sealed interface Expression permits Path, Function, Literal, Test, Not, Comparison, In, Between,
+    sealed interface Expression permits Path, Function, AggregateCall, Literal, Test, Not, Comparison, In, Between,
             TextSearch, Junction, Exists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION }
@@ -52,13 +52,16 @@ final class IqlSyntax {
     record Intersects(Path path, List<Double> box, String operation) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
     enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
-    record Selection(Expression expression, Token alias, Aggregate aggregate, boolean geometry) {
-        boolean count() { return aggregate == Aggregate.COUNT; }
+    /** A null argument denotes COUNT(*). */
+    record AggregateCall(Token name, Aggregate operation, Expression argument, boolean distinct) implements Expression {}
+    record Selection(Expression expression, Token alias, boolean geometry) {
+        Aggregate aggregate() { return expression instanceof AggregateCall call ? call.operation() : null; }
     }
+    record Having(Token keyword, Expression condition) {}
     record Expansion(Path path, Token alias, Token position) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 List<Expression> group, List<Order> order, int limit, boolean distinct, boolean only) {}
+                 List<Expression> group, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
     static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME", "STATE");
 
@@ -68,6 +71,7 @@ final class IqlSyntax {
     private final List<Token> tokens;
     private int index;
     private int depth;
+    private boolean inHaving;
 
     private final Map<String, ?> parameters;
     private final Set<String> used = new HashSet<>();
@@ -151,27 +155,12 @@ final class IqlSyntax {
         require("SELECT");
         boolean distinct = take("DISTINCT");
         var selections = new ArrayList<Selection>();
-        boolean hasCount = false;
         if (!take("*")) {
             do {
-                Token selection = peek();
-                Aggregate aggregate = null;
-                for (var fn : Aggregate.values()) {
-                    if (takeCall(fn.name())) {
-                        aggregate = fn;
-                        break;
-                    }
-                }
-                boolean count = aggregate == Aggregate.COUNT;
-                boolean geometry = aggregate == null && takeCall("GEOMETRY");
-                if (count) {
-                    if (hasCount) throw selection.error("Only one COUNT(*) is allowed");
-                    hasCount = true;
-                    require("*");
-                }
-                Expression expression = count ? null : geometry ? path() : value();
-                if (aggregate != null || geometry) require(")");
-                selections.add(new Selection(expression, take("AS") ? word() : null, aggregate, geometry));
+                boolean geometry = takeCall("GEOMETRY");
+                Expression expression = geometry ? path() : aggregateOrValue();
+                if (geometry) require(")");
+                selections.add(new Selection(expression, take("AS") ? word() : null, geometry));
             } while (take(","));
         }
         require("FROM");
@@ -185,6 +174,13 @@ final class IqlSyntax {
         if (take("GROUP")) {
             require("BY");
             do { group.add(value()); } while (take(","));
+        }
+        Having having = null;
+        if (peek().is("HAVING")) {
+            Token keyword = word();
+            inHaving = true;
+            having = new Having(keyword, condition());
+            inHaving = false;
         }
         var ordering = new ArrayList<Order>();
         if (take("ORDER")) {
@@ -213,7 +209,7 @@ final class IqlSyntax {
             if (!used.contains(name)) throw new Iql.QueryException(Iql.Code.PARAMETER, "Unused parameter " + name, 0, 0);
         }
         return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                List.copyOf(group), List.copyOf(ordering), limit, distinct, only);
+                List.copyOf(group), having, List.copyOf(ordering), limit, distinct, only);
     }
 
     private boolean hasImplicitSourceAlias() {
@@ -238,7 +234,7 @@ final class IqlSyntax {
     }
 
     static boolean clause(Token token) {
-        return token.is("WHERE") || token.is("GROUP") || token.is("ORDER") || token.is("LIMIT");
+        return token.is("WHERE") || token.is("HAVING") || token.is("GROUP") || token.is("ORDER") || token.is("LIMIT");
     }
 
     private Expression condition() {
@@ -261,6 +257,10 @@ final class IqlSyntax {
                 Expression result = condition();
                 require(")");
                 return result;
+            }
+            if (inHaving && (peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
+                    || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
+                throw peek().error("Use row predicates in WHERE before grouping");
             }
             if (takeCall("EXISTS")) return exists();
             for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
@@ -330,7 +330,10 @@ final class IqlSyntax {
         int start = index;
         Token alias = word();
         require("WHERE");
+        boolean outerHaving = inHaving;
+        inHaving = false;
         Expression filter = condition();
+        inHaving = outerHaving;
         // Repeated filtered expressions share a grouping key independent of whitespace and offsets.
         var signature = tokens.subList(start, index).stream().map(t -> t.kind() + ":" + t.text()).toList();
         return new ElementFilter(alias, filter, signature);
@@ -390,7 +393,21 @@ final class IqlSyntax {
 
     private Expression operand() {
         Literal literal = literal();
-        return literal != null ? literal : value();
+        return literal != null ? literal : inHaving ? aggregateOrValue() : value();
+    }
+
+    private Expression aggregateOrValue() {
+        Token name = peek();
+        for (var operation : Aggregate.values()) {
+            if (!takeCall(operation.name())) continue;
+            boolean count = operation == Aggregate.COUNT;
+            boolean distinct = count && peek().is("DISTINCT") && tokens.get(index + 1).kind() == Kind.WORD
+                    && take("DISTINCT");
+            Expression argument = count && !distinct && take("*") ? null : value();
+            require(")");
+            return new AggregateCall(name, operation, argument, distinct);
+        }
+        return value();
     }
 
     private Literal requireLiteral() {

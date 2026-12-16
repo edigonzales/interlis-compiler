@@ -42,7 +42,7 @@ class IqlSyntaxCompletionTest {
         var identity = assertInstanceOf(IqlSyntax.Function.class, query.selections().getFirst().expression());
         assertEquals("TID", identity.name().text());
         assertEquals("u", identity.path().name());
-        assertTrue(query.selections().getLast().count());
+        assertEquals(IqlSyntax.Aggregate.COUNT, query.selections().getLast().aggregate());
         assertEquals("total", query.selections().getLast().alias().text());
         assertEquals(List.of("u.entries", "e.children"), query.expansions().stream()
                 .map(expansion -> expansion.path().name()).toList());
@@ -83,7 +83,10 @@ class IqlSyntaxCompletionTest {
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "ELEMENT_COUNT(entries WHERE TRUE) > 0"));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "count BETWEEN 2 OR 3"));
         assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "STARTS_WITH(label, 2)"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse("SELECT COUNT(*), COUNT(*) FROM Unique"));
+        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse("SELECT COUNT(DISTINCT *) FROM Unique"));
+        var counts = IqlSyntax.parse("SELECT COUNT(*), COUNT(*), COUNT(label), COUNT(DISTINCT label) FROM Unique");
+        assertTrue(counts.selections().stream().allMatch(s -> s.aggregate() == IqlSyntax.Aggregate.COUNT));
+        assertTrue(assertInstanceOf(IqlSyntax.AggregateCall.class, counts.selections().getLast().expression()).distinct());
         var distance = assertInstanceOf(IqlSyntax.WithinDistance.class,
                 IqlSyntax.parse(select + "WITHIN_DISTANCE(u.point, POINT(1, 2.5), 3)").filter());
         assertEquals("POINT", distance.anchor().text());
@@ -134,6 +137,10 @@ class IqlSyntaxCompletionTest {
         assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.la|bel) > 0").isEmpty());
         assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u.members AS m WHERE m.la|bel = 'a') FROM Unique u"));
         assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u.entries AS e"));
+        String groups = "SELECT u.label AS category, COUNT(*) AS total FROM Unique u GROUP BY ";
+        assertEquals(List.of("category"), texts(plan, groups + "cat|"));
+        assertTrue(texts(plan, groups + "tot|").isEmpty());
+        assertEquals(List.of("total"), texts(plan, groups + "category HAVING tot| > 3"));
         assertEquals(List.of("total"), texts(plan, "SELECT u.label, COUNT(*) AS total FROM Unique u "
                 + "GROUP BY u.label ORDER BY to|tal DESC"));
         assertEquals(List.of("POINT"), texts(plan, query + " WHERE WITHIN_DISTANCE(u.point, POI|NT(1, 2), 3)"));
