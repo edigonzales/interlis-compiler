@@ -111,9 +111,7 @@ public final class QueryCursor implements AutoCloseable {
         } catch (SQLException | RuntimeException | Error failure) {
             try { connection.close(); } catch (SQLException cleanup) { failure.addSuppressed(cleanup); }
             cancellation.throwIfCancellationRequested();
-            if (failure instanceof SQLException sql && sql.getMessage() != null
-                    && (sql.getMessage().contains("IQL decimal precision") || sql.getMessage().contains("DECIMAL(38,18)")
-                    || sql.getMessage().contains("Overflow in HUGEINT"))) {
+            if (failure instanceof SQLException sql && decimalFailure(sql.getMessage())) {
                 var operand = program.decimalOperands().stream()
                         .filter(token -> !sql.getMessage().contains("IQL decimal precision exceeded at ")
                                 || sql.getMessage().endsWith("at " + token.start()))
@@ -121,7 +119,7 @@ public final class QueryCursor implements AutoCloseable {
                 if (operand.isPresent()) {
                     var token = operand.orElseThrow();
                     var problem = new Iql.QueryException(Iql.Code.PRECISION,
-                            "Measurements, SUM and AVG require values representable as DECIMAL(38,18)",
+                            "Arithmetic, measurements, SUM and AVG require values representable as DECIMAL(38,18)",
                             token.start(), token.end());
                     problem.initCause(failure);
                     throw problem;
@@ -129,6 +127,15 @@ public final class QueryCursor implements AutoCloseable {
             }
             throw failure;
         }
+    }
+
+    private static boolean decimalFailure(String message) {
+        if (message == null) return false;
+        // A DuckDB diagnostic can include the SQL text after the first line.
+        // Seeing a DECIMAL cast in that excerpt does not imply overflow.
+        String cause = message.lines().findFirst().orElse("");
+        return cause.contains("IQL decimal precision") || cause.contains("DECIMAL(38,18)")
+                || cause.contains("Overflow in HUGEINT") || cause.contains("DECIMAL(38)") && cause.contains("Overflow");
     }
 
     private static ResultSet execute(PreparedStatement statement, List<Object> parameters, QueryOptions options,

@@ -17,7 +17,11 @@ final class IqlNumbers {
     // Start from DuckDB's shortest round-trip spelling. Casting DOUBLE straight to
     // DECIMAL can introduce spurious digits even for an exact integer like 1e15.
     static String measurement(String expression) {
-        return "rtrim(rtrim((" + expression + ")::VARCHAR::DECIMAL(38,18)::VARCHAR, '0'), '.')";
+        return canonical("(" + expression + ")::VARCHAR::DECIMAL(38,18)");
+    }
+
+    static String canonical(String decimal) {
+        return "rtrim(rtrim((" + decimal + ")::VARCHAR, '0'), '.')";
     }
 
     static String key(String expression) {

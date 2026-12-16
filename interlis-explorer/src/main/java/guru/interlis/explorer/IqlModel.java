@@ -87,9 +87,30 @@ final class IqlModel {
                 .toList();
     }
 
+    List<ObjectDescriptor> relatedSources(ObjectDescriptor type) {
+        if (type == null) return sources();
+        return sources().stream().filter(candidate -> derives(candidate, type.symbol())
+                || derives(type, candidate.symbol())).toList();
+    }
+
     static boolean validEnumerationValue(EnumerationType type, String name) {
         return type.values().stream().anyMatch(option -> option.path().equals(name))
                 && (type.treeValues() || type.values().stream().noneMatch(option -> option.path().startsWith(name + ".")));
+    }
+
+    // The effective enumeration is in preorder. A branch is followed immediately
+    // by its first child, even when that child was added by a domain extension.
+    static List<String> branchValues(EnumerationType type, String node) {
+        var result = new ArrayList<String>();
+        var values = type.values();
+        for (int i = 0; i < values.size(); i++) {
+            var path = values.get(i).path();
+            if (!path.equals(node) && !path.startsWith(node + ".")) continue;
+            if (type.treeValues() || i + 1 == values.size() || !values.get(i + 1).path().startsWith(path + ".")) {
+                result.add(path);
+            }
+        }
+        return List.copyOf(result);
     }
 
     List<ObjectDescriptor> descendants(ObjectDescriptor base) {

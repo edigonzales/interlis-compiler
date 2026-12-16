@@ -76,6 +76,8 @@ final class IqlSql {
                        SqlText valuePath, String associationId, String identity, String objectTable,
                        boolean inspectable) implements Binding {}
 
+    private record Identity(String typeName, String objectTable, String associationPath) {}
+
     private record Value(TypeDescriptor type, String raw, String position, SqlText path, IqlSyntax.Token token,
                          IqlModel.Role role, Row owner) implements Binding {}
 
@@ -101,14 +103,19 @@ final class IqlSql {
         private final Scope parent;
         private final String from;
         private final String restriction;
+        private boolean optional;
         private final Map<String, Binding> bindings = new HashMap<>();
         private final List<String> joins = new ArrayList<>();
         private final List<String> pathJoins = new ArrayList<>();
         private final Map<Occurrence, String> projectedScalars = new HashMap<>();
         private final Map<Occurrence, String> projectedGeometries = new HashMap<>();
         private final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
+        private final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
+        private final Map<Object, String> numericConstants = new LinkedHashMap<>();
+        private final Map<String, IqlSyntax.Token> decimalInputs = new HashMap<>();
         private final Map<Occurrence, String> projectedStates = new HashMap<>();
         private final Map<Occurrence, String> collectionCounts = new HashMap<>();
+        private final Map<IqlBinder.Key, Computed> elementAggregates = new HashMap<>();
         private final Map<IqlBinder.Key, String> filteredCounts = new HashMap<>();
         private final Map<RoleKey, String> roleCounts = new HashMap<>();
         private final Map<String, String> endpoints = new HashMap<>();
@@ -130,7 +137,11 @@ final class IqlSql {
         }
 
         String sourceSql() { return from + String.join("", joins); }
-        String preflightSourceSql(boolean guarded) { return guarded ? sourceSql() : from + String.join("", pathJoins); }
+
+        String layer(boolean includeProjections) {
+            String join = parent == null ? "" : optional ? " LEFT JOIN " : " CROSS JOIN ";
+            return join + (includeProjections ? sourceSql() : from + String.join("", pathJoins));
+        }
 
         void pathJoin(String join) {
             joins.add(join);
@@ -179,7 +190,13 @@ final class IqlSql {
         for (var expansion : query.expansions()) {
             var expanded = expand(scope, expansion);
             scope = expanded.scope();
-            occurrence = expanded.occurrence();
+            var child = expanded.occurrence();
+            if (expansion.optional() && occurrence != null && child != null) {
+                // Keep the owner inspectable when no element was found.
+                occurrence = new Occurrence("coalesce(" + child.position() + ", " + occurrence.position() + ")",
+                        SqlText.dynamic("CASE WHEN " + child.position() + " IS NULL THEN " + occurrence.path().sql()
+                                + " ELSE " + child.path().sql() + " END"));
+            } else occurrence = child;
             expansionOrder.add(expanded.order());
         }
         boolean grouped = !query.group().isEmpty();
@@ -266,6 +283,9 @@ final class IqlSql {
             }
         }
         String having = bound.having() == null ? "" : " HAVING " + predicate(scope, bound.having());
+        // A calculation on a grouped column may add a bound constant. It has
+        // one value for the entire query and never divides a group.
+        if (!groupExpressions.isEmpty()) groupExpressions.addAll(scope.numericConstants.values());
         // Only rows surviving WHERE contribute to the projection, groups and ordering.
         // Checks inside WHERE already have their own boolean guards.
         if (filter != null) {
@@ -275,7 +295,7 @@ final class IqlSql {
             }
         }
         var lineage = scope.lineage();
-        String from = lineage.stream().map(Scope::sourceSql).collect(Collectors.joining(" CROSS JOIN "));
+        String from = lineage.stream().map(layer -> layer.layer(true)).collect(Collectors.joining());
         String restriction = lineage.stream().map(layer -> layer.restriction).collect(Collectors.joining(" AND "));
         // Plain DISTINCT is bound as grouping by value and state. After aggregation, keep
         // the same identity for callers of Compiled.sql() that do not select hidden states.
@@ -317,12 +337,23 @@ final class IqlSql {
             case IqlSyntax.Path path -> resolve(scope, path);
             case IqlSyntax.Function function -> function(scope, function);
             case IqlSyntax.Measurement measurement -> measurement(scope, measurement);
+            case IqlSyntax.Arithmetic a -> new Computed(Kind.NUMBER, IqlNumbers.canonical(arithmetic(scope, a,
+                    IqlSyntax.containsAggregate(a))));
             case IqlSyntax.AggregateCall call -> aggregate(scope, call);
             default -> throw new IllegalArgumentException("Expected a bound expression");
         };
     }
 
     private Binding function(Scope scope, IqlSyntax.Function function) {
+        var operation = function.elementAggregate();
+        if (operation != null) {
+            return scope.elementAggregates.computeIfAbsent(IqlBinder.key(function, bound.paths()),
+                    ignored -> elementAggregate(scope, function.path(), operation));
+        }
+        if (function.name().is("ENUM_ROOT")) {
+            var input = scalar(scope, resolve(scope, function.path()), function.path().last());
+            return new Computed(Kind.TEXT, "split_part(" + input.sql() + ", '.', 1)");
+        }
         if (function.name().is("STATE")) {
             var field = resolve(scope, function.path());
             String status = state(scope, field);
@@ -350,17 +381,9 @@ final class IqlSql {
                             + " FROM collection_element GROUP BY source_position, collection_path)");
             return countValue(scope, field, "coalesce(" + counts + ".n, 0)");
         }
-        var path = function.path();
-        var row = (Row) resolve(scope, path);
+        var row = identity(scope, function.path());
         if (function.name().is("CLASSNAME")) return new Computed(Kind.TEXT, row.typeName());
         String object = row.objectTable();
-        if (object == null) {
-            object = scope.identityObjects.computeIfAbsent(row.position(), position -> {
-                String table = alias();
-                scope.joins.add(" LEFT JOIN object " + table + " ON " + table + ".position = " + position);
-                return table;
-            });
-        }
         if (function.name().is("BID")) {
             var objectTable = object;
             String basket = scope.identityBaskets.computeIfAbsent(objectTable, source -> {
@@ -371,11 +394,41 @@ final class IqlSql {
             return new Computed(Kind.TEXT, basket + ".bid");
         }
         String id = object + (function.name().is("TID") ? ".tid" : ".oid");
-        if (row.type().kind() == SymbolKind.ASSOCIATION) {
-            id = "(CASE WHEN " + row.valuePath().sql() + " = '' AND " + object + ".type_name = " + row.typeName()
+        if (row.associationPath() != null) {
+            id = "(CASE WHEN " + row.associationPath() + " = '' AND " + object + ".type_name = " + row.typeName()
                     + " THEN " + id + " END)";
         }
         return new Computed(Kind.TEXT, id);
+    }
+
+    private Identity identity(Scope scope, IqlSyntax.Path path) {
+        var binding = resolve(scope, path);
+        if (binding instanceof Value field) {
+            var roots = field.role() == null ? ((ReferenceType) field.type()).targetRoots()
+                    : field.role().target().role().targetRoots();
+            if (model.commonTarget(roots).isEmpty()) {
+                // ANYCLASS and unrelated roots have identity even without common attributes.
+                String link = field.role() == null ? reference(scope, field) : endpoint(scope, field);
+                String table = scope.identityObjects.computeIfAbsent(link, ignored -> {
+                    String target = alias();
+                    String allowed = roots.isEmpty() ? "" : " AND " + target + ".type_name IN " + typeNames(model.allowedTargets(roots));
+                    scope.pathJoin(" LEFT JOIN object " + target + " ON " + target + ".position = " + link + ".target_position" + allowed);
+                    return target;
+                });
+                return new Identity(table + ".type_name", table, null);
+            }
+            binding = traverse(scope, field);
+        }
+        var row = (Row) binding;
+        String table = row.objectTable();
+        if (table == null) {
+            table = scope.identityObjects.computeIfAbsent(row.position(), position -> {
+                String object = alias();
+                scope.pathJoin(" LEFT JOIN object " + object + " ON " + object + ".position = " + position);
+                return object;
+            });
+        }
+        return new Identity(row.typeName(), table, row.type().kind() == SymbolKind.ASSOCIATION ? row.valuePath().sql() : null);
     }
 
     private Computed countValue(Scope scope, Value field, String count) {
@@ -556,24 +609,85 @@ final class IqlSql {
         if (call.argument() == null) return new Computed(Kind.NUMBER, "count(*)");
         var token = anchor(call.argument());
         var scalar = scalar(scope, resolve(scope, call.argument()), token);
-        var input = scalar.sql();
-        var operation = call.operation();
-        if (operation == IqlSyntax.Aggregate.COUNT) {
+        if (call.operation() == IqlSyntax.Aggregate.COUNT) {
+            var input = scalar.sql();
             return new Computed(Kind.NUMBER, "count(" + (call.distinct() ? "DISTINCT " : "") + input + ")");
         }
+        return aggregate(call.operation(), scalar, token);
+    }
+
+    // Aggregate in a separate scope so that repeated links contribute once per
+    // occurrence without multiplying the outer rows or sibling aggregates.
+    private Computed elementAggregate(Scope parent, IqlSyntax.Path path, IqlSyntax.Aggregate op) {
+        var resolved = bound.paths().get(path);
+        Scope scope = parent;
+        Binding binding = scope.alias(resolved.root());
+        int start = path.segments().size() - resolved.steps().size();
+        for (int i = 0; i < resolved.steps().size(); i++) {
+            var token = path.segments().get(start + i);
+            var row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
+            Value field = member(row, token, resolved.steps().get(i));
+            binding = field;
+            if (i == resolved.expansionIndex()) {
+                scope = field.role() == null ? collectionScope(parent, field, token) : roleScope(parent, field, token);
+                binding = scope.alias(token.text());
+            }
+        }
+        var result = aggregate(op, scalar(scope, binding, path.last()), path.last());
+        String table = alias();
+        parent.joins.add(" LEFT JOIN LATERAL (SELECT " + result.sql() + " AS result FROM "
+                + scope.sourceSql() + " WHERE " + scope.restriction + ") " + table + " ON TRUE");
+        String value = table + ".result";
+        if (op == IqlSyntax.Aggregate.SUM || op == IqlSyntax.Aggregate.AVG) value = IqlNumbers.canonical(value);
+        return new Computed(result.kind(), value);
+    }
+
+    private Computed aggregate(IqlSyntax.Aggregate operation, Scalar scalar, IqlSyntax.Token token) {
+        var input = scalar.sql();
         if (operation == IqlSyntax.Aggregate.MIN || operation == IqlSyntax.Aggregate.MAX) {
             String name = operation.name().toLowerCase(Locale.ROOT);
             if (scalar.kind() == Kind.DATE) return new Computed(Kind.DATE, name + "(" + input + ")");
             return new Computed(Kind.NUMBER, "arg_" + name + "(" + input + ", " + ordered(scalar) + ")");
         }
-        decimalOperands.add(token);
-        // Reject unrepresentable operands before DuckDB can round them.
-        String decimal = "CASE WHEN length(split_part((" + input + ")::VARCHAR, '.', 2)) > 18 OR ("
-                + input + " IS NOT NULL AND TRY_CAST(" + input + " AS DECIMAL(38,18)) IS NULL) THEN "
-                + "error('IQL decimal precision exceeded at " + token.start() + "') ELSE CAST(" + input + " AS DECIMAL(38,18)) END";
+        String decimal = decimal(input, token);
         String sum = "sum(" + decimal + ")";
         return new Computed(Kind.NUMBER, operation == IqlSyntax.Aggregate.SUM ? sum
                 : "iql_mean(" + sum + ", count(" + input + "))");
+    }
+
+    private String arithmetic(Scope scope, IqlSyntax.Expression expression, boolean aggregate) {
+        if (expression instanceof IqlSyntax.Arithmetic a) {
+            var left = arithmetic(scope, a.left(), aggregate);
+            if (a.operator().is("ABS")) return "abs(" + left + ")";
+            if (a.operator().is("ROUND")) {
+                return "CAST(round(" + left + ", " + a.scale() + ") AS DECIMAL(38,18))";
+            }
+            return "(" + left + " " + a.operator().text() + " " + arithmetic(scope, a.right(), aggregate) + ")";
+        }
+        var token = anchor(expression);
+        String input;
+        if (expression instanceof IqlSyntax.Literal literal) {
+            var value = bound.literals().get(literal).value();
+            // Repeated group expressions must refer to the very same parameter.
+            if (!aggregate && !bound.groups().isEmpty()) {
+                input = scope.numericConstants.computeIfAbsent(value, number -> {
+                    String table = alias();
+                    scope.joins.add(" CROSS JOIN (SELECT " + parameter(number) + "::VARCHAR AS n) " + table);
+                    return table + ".n";
+                });
+            } else input = parameter(value);
+        } else {
+            input = scalar(scope, resolve(scope, expression), token).sql();
+        }
+        return decimal(input, scope.decimalInputs.computeIfAbsent(input, ignored -> token));
+    }
+
+    // Reject unrepresentable operands before DuckDB can round them.
+    private String decimal(String input, IqlSyntax.Token token) {
+        decimalOperands.add(token);
+        return "CASE WHEN length(split_part((" + input + ")::VARCHAR, '.', 2)) > 18 OR ("
+                + input + " IS NOT NULL AND TRY_CAST(" + input + " AS DECIMAL(38,18)) IS NULL) THEN "
+                + "error('IQL decimal precision exceeded at " + token.start() + "') ELSE CAST(" + input + " AS DECIMAL(38,18)) END";
     }
 
     private String projection(Scope scope, Value value) {
@@ -601,14 +715,20 @@ final class IqlSql {
         return switch (expression) {
             case IqlSyntax.Junction junction -> junction(scope, junction, distinguishUnknown);
             case IqlSyntax.Not not -> "(NOT " + predicate(scope, not.operand(), true) + ")";
+            case IqlSyntax.Duplicate duplicate -> duplicate(scope, duplicate);
+            case IqlSyntax.ClassTest test -> identity(scope, test.object()).typeName()
+                    + (test.negated() ? " NOT IN " : " IN ") + typeNames(bound.classes().get(test));
             case IqlSyntax.Test test -> test(scope, test);
             case IqlSyntax.Comparison comparison -> compare(scope, comparison);
             case IqlSyntax.In in -> in(scope, in);
+            case IqlSyntax.Branch branch -> membership(scope, branch.value(), branch.negated(),
+                    bound.branches().get(branch.node()).stream().map(this::parameter).toList());
             case IqlSyntax.Between between -> between(scope, between);
             case IqlSyntax.TextSearch search -> textSearch(scope, search);
             case IqlSyntax.Exists exists -> exists(scope, exists);
             case IqlSyntax.Intersects intersects -> intersects(scope, intersects, distinguishUnknown);
             case IqlSyntax.SpatialRelation relation -> spatialRelation(scope, relation);
+            case IqlSyntax.Arithmetic ignored -> throw new IllegalStateException("Unbound arithmetic expression");
             case IqlSyntax.Measurement ignored -> throw new IllegalStateException("Unbound measurement");
             case IqlSyntax.WithinDistance distance -> withinDistance(scope, distance, distinguishUnknown);
             case IqlSyntax.Function ignored -> throw new IllegalStateException("Unbound predicate");
@@ -616,6 +736,32 @@ final class IqlSql {
             case IqlSyntax.Path path -> scalar(scope, value(resolve(scope, path), path.last())).sql();
             case IqlSyntax.Literal literal -> parameter(literal.value());
         };
+    }
+
+    // Compute multiplicity on the FROM source before any expansion, other filters
+    // or limits. Join once by occurrence, keeping both sides of every duplicate.
+    private String duplicate(Scope scope, IqlSyntax.Duplicate duplicate) {
+        var keys = duplicate.fields().stream().map(bound.paths()::get).toList();
+        return scope.duplicates.computeIfAbsent(keys, ignored -> {
+            boolean association = bound.source().kind() == SymbolKind.ASSOCIATION;
+            String table = alias();
+            Row row = association ? associationRow(bound.source(), table) : objectRow(bound.source(), table);
+            String from = (association ? "association " : "object ") + table;
+            var types = bound.query().only() ? List.of(bound.source()) : model.descendants(bound.source());
+            String root = bound.alias().text();
+            var scan = new Scope(null, from, row.typeName() + " IN " + typeNames(types), root, row);
+            var fields = duplicate.fields().stream()
+                    .map(path -> scalar(scan, resolve(scan, path), path.last()).sql()).toList();
+            var complete = fields.stream().map(field -> field + " IS NOT NULL").collect(Collectors.joining(" AND "));
+            String id = association ? row.associationId() : row.position();
+            var owner = (Row) scope.alias(root);
+            String result = alias();
+            scope.joins.add(" LEFT JOIN (SELECT " + id + " AS occurrence, CASE WHEN " + complete
+                    + " THEN count(*) OVER (PARTITION BY " + String.join(", ", fields) + ") > 1 END AS repeated"
+                    + " FROM " + scan.sourceSql() + " WHERE " + scan.restriction + ") " + result
+                    + " ON " + result + ".occurrence = " + (association ? owner.associationId() : owner.position()));
+            return result + ".repeated";
+        });
     }
 
     private String junction(Scope scope, IqlSyntax.Junction junction, boolean distinguishUnknown) {
@@ -650,7 +796,7 @@ final class IqlSql {
     private String state(Scope scope, Binding binding) {
         if (binding instanceof Position pos) return pos.state();
         if (!(binding instanceof Value value)) return "NULL";
-        String owner = value.owner() == null ? "" : " WHEN " + ownerKey(value.owner()) + " IS NULL THEN 'UNKNOWN'";
+        String owner = value.owner() == null ? " WHEN " + value.position() + " IS NULL THEN 'UNKNOWN'" : " WHEN " + ownerKey(value.owner()) + " IS NULL THEN 'UNKNOWN'";
         if (value.role() != null) {
             if (value.role().multiple()) {
                 return "CASE" + owner + " WHEN NOT EXISTS (" + roles(value) + ") THEN 'MISSING' END";
@@ -701,8 +847,14 @@ final class IqlSql {
         String state = state(scope, binding);
         String result = "COALESCE((" + state + ") = " + quote(test.state().name()) + ", FALSE)";
         if (test.negated()) result = "NOT (" + result + ")";
-        return !(binding instanceof Value value) || value.owner() == null ? "(" + result + ")"
-                : "(CASE WHEN " + ownerKey(value.owner()) + " IS NOT NULL THEN " + result + " END)";
+        if (binding instanceof Value field) {
+            String owner = field.owner() == null ? field.position() : ownerKey(field.owner());
+            return "(CASE WHEN " + owner + " IS NOT NULL THEN " + result + " END)";
+        }
+        if (binding instanceof Position position && !"NULL".equals(position.state())) {
+            return "(CASE WHEN (" + state + ") IS DISTINCT FROM 'UNKNOWN' THEN " + result + " END)";
+        }
+        return "(" + result + ")";
     }
 
     private String compare(Scope scope, IqlSyntax.Comparison comparison) {
@@ -716,15 +868,17 @@ final class IqlSql {
         if (expression instanceof IqlSyntax.AggregateCall call &&
                 (call.operation() == IqlSyntax.Aggregate.SUM || call.operation() == IqlSyntax.Aggregate.AVG)) {
             // The fixed-scale result must use the same canonical key as a decimal literal.
-            return IqlNumbers.key("rtrim(rtrim((" + scalar.sql() + ")::VARCHAR, '0'), '.')");
+            return IqlNumbers.key(IqlNumbers.canonical(scalar.sql()));
         }
         return ordered(scalar);
     }
 
     private String in(Scope scope, IqlSyntax.In in) {
-        var value = operand(scope, in.value());
-        var options = in.options().stream().map(this::literal).collect(Collectors.joining(", "));
-        return "(" + value + (in.negated() ? " NOT IN (" : " IN (") + options + "))";
+        return membership(scope, in.value(), in.negated(), in.options().stream().map(this::literal).toList());
+    }
+
+    private String membership(Scope scope, IqlSyntax.Expression value, boolean negated, List<String> options) {
+        return "(" + operand(scope, value) + (negated ? " NOT IN (" : " IN (") + String.join(", ", options) + "))";
     }
 
     private String between(Scope scope, IqlSyntax.Between between) {
@@ -810,27 +964,47 @@ final class IqlSql {
         var positionName = expansion.position();
         if (field.role() != null && field.role().multiple()) {
             var rows = roleRows(field);
+            if (expansion.optional()) {
+                // Resolve and type-check inside the lateral relation. An unmatched link
+                // must not remove the owner or produce extra placeholder rows.
+                String table = alias();
+                String end = rows.endpoint();
+                String from = "LATERAL (SELECT " + rows.target().objectTable() + ".*, "
+                        + end + ".order_position, " + end + ".invalid, " + end + ".association_id FROM "
+                        + rows.from() + " WHERE " + rows.restriction() + ") " + table + " ON TRUE";
+                rows = new RoleRows(from, "TRUE", objectRow(rows.target().type(), table), table);
+            }
             var target = rows.target();
             var scope = new Scope(parent, rows.from(), rows.restriction(), name.text(), target);
+            scope.optional = expansion.optional();
             var occurrence = target.inspectable() ? new Occurrence(target.position(), target.valuePath()) : null;
             String position = rows.endpoint() + ".order_position";
             if (positionName != null) {
-                scope.bindings.put(positionName.text(), new Position(position, "CASE WHEN " + rows.endpoint()
-                        + ".invalid THEN 'INVALID' WHEN " + position + " IS NULL THEN 'MISSING' END"));
+                scope.bindings.put(positionName.text(), new Position(position, "CASE WHEN " + target.position()
+                        + " IS NULL THEN 'UNKNOWN' WHEN " + rows.endpoint() + ".invalid THEN 'INVALID' WHEN " + position + " IS NULL THEN 'MISSING' END"));
             }
             String order = (field.role().target().role().ordered() ? IqlNumbers.key(position) + " NULLS LAST, " : "")
                     + target.position() + ", " + rows.endpoint() + ".association_id";
             return new ExpandedScope(scope, order, occurrence);
         }
         var rows = collectionRows(field, (CollectionType) field.type(), name);
-        var scope = new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
-        if (positionName != null) scope.bindings.put(positionName.text(), rows.position());
+        var scope = expansion.optional()
+                ? new Scope(parent, rows.from() + " ON " + rows.restriction(), "TRUE", name.text(), rows.element())
+                : new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
+        scope.optional = expansion.optional();
+        if (positionName != null) {
+            var index = rows.position();
+            if (expansion.optional()) index = new Position(index.sql(),
+                    "CASE WHEN " + index.sql() + " IS NULL THEN 'UNKNOWN' END");
+            scope.bindings.put(positionName.text(), index);
+        }
         var path = switch (rows.element()) {
             case Row row -> row.valuePath();
             case Value element -> element.path();
             default -> throw new IllegalStateException("Expected a collection element");
         };
-        var occurrence = inspectable(field) ? new Occurrence(field.position(), path) : null;
+        String position = rows.element() instanceof Row row ? row.position() : ((Value) rows.element()).position();
+        var occurrence = inspectable(field) ? new Occurrence(position, path) : null;
         return new ExpandedScope(scope, rows.position().sql(), occurrence);
     }
 
@@ -953,8 +1127,8 @@ final class IqlSql {
         Value value = check.value();
         var lineage = check.scope().lineage();
         var guardedScopes = check.guards().stream().map(Guard::scope).collect(Collectors.toSet());
-        String scope = lineage.stream().map(layer -> layer.preflightSourceSql(guardedScopes.contains(layer)))
-                .collect(Collectors.joining(" CROSS JOIN "));
+        String scope = lineage.stream().map(layer -> layer.layer(guardedScopes.contains(layer)))
+                .collect(Collectors.joining());
         String where = lineage.stream().map(layer -> layer.restriction).collect(Collectors.joining(" AND "));
         var checkParameters = new ArrayList<Object>();
         var guards = new StringBuilder();

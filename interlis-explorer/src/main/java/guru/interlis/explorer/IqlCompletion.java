@@ -5,6 +5,7 @@ import guru.interlis.model.CollectionType;
 import guru.interlis.model.CoordinateType;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
+import guru.interlis.model.ReferenceType;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.TextType;
 import guru.interlis.model.TypeDescriptor;
@@ -30,10 +31,10 @@ final class IqlCompletion {
     private record CollectionTarget(ObjectDescriptor type, TypeDescriptor value, String description, boolean ordered) {}
     private record Expansion(List<Source> visible, Source previous, int keyword, int pathEnd, CollectionTarget target,
                              Source element, int aliasEnd, Source position, boolean hasPosition, int next) {}
-    private enum FieldKind { ANY, COLLECTION, GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT }
+    private enum FieldKind { ANY, COLLECTION, ELEMENT, NUMBER, EXTREMUM, GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, ENUMERATION }
 
-    private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS",
-            "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "INTERSECTS",
+    private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
+            "LEFT", "EXPAND", "IN", "BETWEEN", "MISSING", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "IS_DUPLICATE", "INTERSECTS",
             "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "HAVING", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 
     private final IqlModel model;
@@ -73,11 +74,30 @@ final class IqlCompletion {
     List<Iql.Completion> suggestions() {
         if (inString) return List.of();
         Prefix prefix = prefix();
+        int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);
+        if (at(of, "OF") && (at(of - 1, "IS") || at(of - 1, "NOT") && at(of - 2, "IS"))) {
+            Root root = source();
+            if (root == null) return List.of();
+            int object = of - (at(of - 1, "NOT") ? 3 : 2);
+            while (at(object - 1, ".") && wordAt(object - 2)) object -= 2;
+            var names = new ArrayList<String>();
+            if (!wordAt(object)) return List.of();
+            path(object, names);
+            if (names.isEmpty()) return List.of();
+            var owner = follow(scopes(root.source(), expansions(root)), names);
+            if (of == prefix.left() - 1 && prefix.qualifiers().isEmpty()) suggest("ONLY", "Exact class");
+            sourceSuggestions(prefix, model.relatedSources(owner));
+            return List.copyOf(matches.values());
+        }
         if (at(prefix.left() - 1, "FROM") || at(prefix.left() - 1, "ONLY")) {
-            sourceSuggestions(prefix);
+            sourceSuggestions(prefix, model.sources());
             return List.copyOf(matches.values());
         }
 
+        if (prefix.qualifiers().isEmpty() && at(cursor - 1, "LEFT")) {
+            suggest("EXPAND", "IQL keyword");
+            return List.copyOf(matches.values());
+        }
         if (prefix.qualifiers().isEmpty() && (at(cursor - 1, "GROUP") || at(cursor - 1, "ORDER"))) {
             suggest("BY", "IQL keyword");
             return List.copyOf(matches.values());
@@ -99,6 +119,11 @@ final class IqlCompletion {
             if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix, visible)) {
                 return List.copyOf(matches.values());
             }
+            if (prefix.left() < root.from() && prefix.qualifiers().size() == 1 && word.isEmpty() && start == end
+                    && (at(prefix.left() - 1, "SELECT") || at(prefix.left() - 1, ",") || at(prefix.left() - 1, "DISTINCT"))) {
+                var source = alias(visible, prefix.qualifiers().getFirst());
+                if (source != null && source.type() != null) suggest("*", "All transferable slots of " + source.alias());
+            }
             var kind = fieldKind(prefix);
             if (kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
             pathSuggestions(prefix, visible, kind);
@@ -112,8 +137,7 @@ final class IqlCompletion {
         return List.copyOf(matches.values());
     }
 
-    private void sourceSuggestions(Prefix prefix) {
-        var sources = model.sources();
+    private void sourceSuggestions(Prefix prefix, List<ObjectDescriptor> sources) {
         int length = prefix.qualifiers().size();
         for (var type : sources) {
             List<String> parts = type.name().declared().segments();
@@ -145,12 +169,15 @@ final class IqlCompletion {
     private FieldKind fieldKind(Prefix prefix) {
         if (at(prefix.left() - 1, "(")) {
             int function = prefix.left() - 2;
+            if (at(function, "ENUM_ROOT")) return FieldKind.ENUMERATION;
             if (at(function, "AREA")) return FieldKind.SURFACE;
             if (at(function, "LENGTH")) return FieldKind.LINE;
             if (at(function, "DISTANCE")) return FieldKind.GEOMETRY;
             if (at(function, "WITHIN") || at(function, "DISJOINT") || at(function, "GEOMETRY") || at(function, "INTERSECTS") || at(function, "WITHIN_DISTANCE")) {
                 return FieldKind.GEOMETRY;
             }
+            if (at(function, "ELEMENT_SUM") || at(function, "ELEMENT_AVG")
+                    || at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX")) return FieldKind.ELEMENT;
             if (at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return FieldKind.COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return FieldKind.TEXT;
             if (at(function, "CLASSNAME") || at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
@@ -186,7 +213,7 @@ final class IqlCompletion {
         boolean aggregate = false;
         for (int i = 1; i < root.from(); i++) {
             if (depth == 0 && at(i, ",")) aggregate = false;
-            if (depth == 0 && at(i + 1, "(")) {
+            if (at(i + 1, "(")) {
                 for (var op : IqlSyntax.Aggregate.values()) if (at(i, op.name())) aggregate = true;
             }
             if (at(i, "(")) depth++;
@@ -212,8 +239,13 @@ final class IqlCompletion {
             effective = visible.getLast().type();
         } else {
             effective = follow(visible, prefix.qualifiers());
+            if (effective == null && kind == FieldKind.ELEMENT) {
+                effective = follow(visible, prefix.qualifiers(), true);
+                int function = prefix.left() - 2;
+                kind = at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX") ? FieldKind.EXTREMUM : FieldKind.NUMBER;
+            }
         }
-        if (effective == null || kind == FieldKind.OBJECT_ALIAS) return;
+        if (effective == null || kind == FieldKind.OBJECT_ALIAS && prefix.qualifiers().isEmpty()) return;
         for (var slot : effective.slots()) {
             if (!(slot instanceof AttributeSlot attr) || attr.attribute().transientAttribute()) continue;
             var type = model.type(attr);
@@ -229,7 +261,8 @@ final class IqlCompletion {
             boolean navigable = (role.multiple() ? model.collectionTarget(role) : model.target(role)).isPresent()
                     && model.attribute(effective, name).isEmpty()
                     && roles.stream().filter(other -> shortName(other.target()).equals(name)).count() == 1;
-            if (kind == FieldKind.ANY || navigable && (!role.multiple() || kind == FieldKind.COLLECTION)) {
+            boolean collection = kind == FieldKind.COLLECTION || kind == FieldKind.ELEMENT;
+            if (kind == FieldKind.ANY || navigable && (!role.multiple() || collection)) {
                 suggest(name, role.multiple() ? "Role · multi-valued" : "Role");
             }
         }
@@ -237,11 +270,16 @@ final class IqlCompletion {
 
     private boolean suggestAttribute(TypeDescriptor type, FieldKind kind) {
         if (kind == FieldKind.ANY || model.target(type).isPresent()) return true;
+        if (kind == FieldKind.OBJECT_ALIAS) return type instanceof ReferenceType;
         return switch (kind) {
-            case COLLECTION -> type instanceof CollectionType;
+            case NUMBER -> IqlBinder.kindOf(type) == QueryCursor.Kind.NUMBER;
+            case EXTREMUM -> IqlBinder.kindOf(type) == QueryCursor.Kind.NUMBER
+                    || IqlBinder.kindOf(type) == QueryCursor.Kind.DATE;
+            case COLLECTION, ELEMENT -> type instanceof CollectionType;
             case SURFACE -> IqlModel.isSurface(type);
             case LINE -> type instanceof GeometryType && !IqlModel.isSurface(type);
             case GEOMETRY -> type instanceof GeometryType || type instanceof CoordinateType;
+            case ENUMERATION -> type instanceof EnumerationType;
             case TEXT -> type instanceof TextType;
             default -> false;
         };
@@ -262,7 +300,7 @@ final class IqlCompletion {
     }
 
     private void nextClauseSuggestions() {
-        for (String clause : List.of("EXPAND", "WHERE", "GROUP", "ORDER", "LIMIT")) {
+        for (String clause : List.of("LEFT", "EXPAND", "WHERE", "GROUP", "ORDER", "LIMIT")) {
             suggest(clause, "IQL keyword");
         }
     }
@@ -303,6 +341,7 @@ final class IqlCompletion {
     }
 
     private boolean isExpansionStart(int index) {
+        if (at(index, "LEFT") && at(index + 1, "EXPAND")) index++;
         return at(index, "EXPAND") && (cursor == index + 1 || IqlSyntax.startsExpansion(tokens, index));
     }
 
@@ -310,7 +349,8 @@ final class IqlCompletion {
         var expanded = new ArrayList<Expansion>();
         var visible = new ArrayList<>(List.of(root.source()));
         int next = root.next();
-        while (at(next, "EXPAND")) {
+        while (at(next, "EXPAND") || at(next, "LEFT") && at(next + 1, "EXPAND")) {
+            if (at(next, "LEFT")) next++;
             Source previous = expanded.isEmpty() ? null : expanded.getLast().element();
             var expansion = expansion(visible, previous, next);
             expanded.add(expansion);
@@ -419,11 +459,25 @@ final class IqlCompletion {
     }
 
     private ObjectDescriptor follow(List<Source> visible, List<String> path) {
+        return follow(visible, path, false);
+    }
+
+    private ObjectDescriptor follow(List<Source> visible, List<String> path, boolean allowCollection) {
         Source binding = alias(visible, path.getFirst());
         var type = (binding == null ? visible.getLast() : binding).type();
         for (int i = binding == null ? 0 : 1; i < path.size() && type != null; i++) {
             String field = path.get(i);
-            type = model.member(type, field).flatMap(model::target).orElse(null);
+            var member = model.member(type, field).orElse(null);
+            if (member == null) return null;
+            if (allowCollection && member instanceof IqlModel.Role role && role.multiple()) {
+                type = model.collectionTarget(role).orElse(null);
+                allowCollection = false;
+            } else if (allowCollection && member instanceof IqlModel.Attribute a && a.type() instanceof CollectionType list) {
+                type = model.target(model.type(list.elementType())).orElse(null);
+                allowCollection = false;
+            } else {
+                type = model.target(member).orElse(null);
+            }
         }
         return type;
     }
@@ -464,7 +518,7 @@ final class IqlCompletion {
         int operator = right - 1;
         if (at(operator, "(") || at(operator, ",")) {
             operator = listOperator(operator);
-        } else if (!at(operator, "=") && !at(operator, "!=") && !at(operator, "<>")) {
+        } else if (!at(operator, "IN") && !at(operator, "=") && !at(operator, "!=") && !at(operator, "<>")) {
             return hash;
         }
         if (operator < 1) return hash;

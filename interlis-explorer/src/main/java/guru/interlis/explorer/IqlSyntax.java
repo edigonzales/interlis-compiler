@@ -25,8 +25,8 @@ final class IqlSyntax {
         }
     }
 
-    sealed interface Expression permits Path, Function, AggregateCall, Literal, Test, Not, Comparison, In, Between,
-            Measurement, SpatialRelation, TextSearch, Junction, Exists, Intersects, WithinDistance {}
+    sealed interface Expression permits Path, Function, AggregateCall, Literal, Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
+            Arithmetic, Measurement, SpatialRelation, TextSearch, Junction, Exists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION }
     enum State { MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
@@ -38,13 +38,24 @@ final class IqlSyntax {
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
     }
 
-    record Function(Token name, Path path, ElementFilter filter) implements Expression {}
+    record Function(Token name, Path path, ElementFilter filter) implements Expression {
+        Aggregate elementAggregate() {
+            if (name.is("ELEMENT_SUM")) return Aggregate.SUM;
+            if (name.is("ELEMENT_AVG")) return Aggregate.AVG;
+            if (name.is("ELEMENT_MIN")) return Aggregate.MIN;
+            if (name.is("ELEMENT_MAX")) return Aggregate.MAX;
+            return null;
+        }
+    }
     record ElementFilter(Token alias, Expression condition, List<String> signature) {}
     record Literal(Token token, LiteralKind kind, Object value) implements Expression {}
     record Test(Path path, State state, boolean negated) implements Expression {}
+    record ClassTest(Path object, Path type, boolean only, boolean negated) implements Expression {}
+    record Duplicate(List<Path> fields) implements Expression {}
     record Not(Expression operand) implements Expression {}
     record Comparison(Expression left, Token operator, Expression right) implements Expression {}
     record In(Expression value, List<Literal> options, boolean negated) implements Expression {}
+    record Branch(Expression value, Literal node, boolean negated) implements Expression {}
     record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Expression {}
     record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
     record Junction(Expression left, String operator, Expression right) implements Expression {}
@@ -55,25 +66,34 @@ final class IqlSyntax {
     record Measurement(Token name, Path path, Point point) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
     enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
+    record Arithmetic(Token operator, Expression left, Expression right, int scale) implements Expression {}
+
+    static boolean containsAggregate(Expression value) {
+        return value instanceof AggregateCall || value instanceof Arithmetic a
+                && (containsAggregate(a.left()) || containsAggregate(a.right()));
+    }
+
     /** A null argument denotes COUNT(*). */
     record AggregateCall(Token name, Aggregate operation, Expression argument, boolean distinct) implements Expression {}
-    record Selection(Expression expression, Token alias, boolean geometry) {
+    record Selection(Expression expression, Token alias, boolean geometry, boolean wildcard) {
         Aggregate aggregate() { return expression instanceof AggregateCall call ? call.operation() : null; }
     }
     record Having(Token keyword, Expression condition) {}
-    record Expansion(Path path, Token alias, Token position) {}
+    record Expansion(Path path, Token alias, Token position, boolean optional) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  List<Expression> group, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> VALUE_FUNCTIONS = List.of("TID", "OID", "BID", "ELEMENT_COUNT", "CLASSNAME", "STATE", "AREA", "LENGTH", "DISTANCE");
+    static final List<String> VALUE_FUNCTIONS = List.of("ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
+            "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "ENUM_ROOT", "AREA", "LENGTH", "DISTANCE");
 
-    private static final Pattern NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
+    private static final Pattern NUMBER = Pattern.compile("(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     private static final int MAX_TOKENS = 1024;
     private static final int MAX_DEPTH = 16;
     private final List<Token> tokens;
     private int index;
     private int depth;
+    private boolean inElementFilter;
     private boolean inHaving;
 
     private final Map<String, ?> parameters;
@@ -139,7 +159,7 @@ final class IqlSyntax {
                 do { i++; } while (i < input.length()
                         && (Character.isLetterOrDigit(input.charAt(i)) || input.charAt(i) == '_'));
                 tokens.add(new Token(Kind.WORD, input.substring(start, i), start, i));
-            } else if ((Character.isDigit(c) || "+-.".indexOf(c) >= 0)
+            } else if ((Character.isDigit(c) || c == '.')
                     && matcher.region(i, input.length()).lookingAt()) {
                 i = matcher.end();
                 tokens.add(new Token(Kind.NUMBER, input.substring(start, i), start, i));
@@ -160,10 +180,15 @@ final class IqlSyntax {
         var selections = new ArrayList<Selection>();
         if (!take("*")) {
             do {
+                if (peek().kind() == Kind.WORD && tokens.get(index + 1).is(".") && tokens.get(index + 2).is("*")) {
+                    selections.add(new Selection(new Path(List.of(word())), null, false, true));
+                    index += 2;
+                    continue;
+                }
                 boolean geometry = takeCall("GEOMETRY");
                 Expression expression = geometry ? path() : aggregateOrValue();
                 if (geometry) require(")");
-                selections.add(new Selection(expression, take("AS") ? word() : null, geometry));
+                selections.add(new Selection(expression, take("AS") ? word() : null, geometry, false));
             } while (take(","));
         }
         require("FROM");
@@ -171,7 +196,11 @@ final class IqlSyntax {
         Path source = path();
         Token alias = take("AS") || hasImplicitSourceAlias() ? word() : null;
         var expansions = new ArrayList<Expansion>();
-        while (take("EXPAND")) expansions.add(expansion());
+        while (peek().is("EXPAND") || peek().is("LEFT")) {
+            boolean optional = take("LEFT");
+            require("EXPAND");
+            expansions.add(expansion(optional));
+        }
         Expression filter = take("WHERE") ? condition() : null;
         var group = new ArrayList<Expression>();
         if (take("GROUP")) {
@@ -197,6 +226,7 @@ final class IqlSyntax {
         }
         int limit = Integer.MAX_VALUE;
         if (take("LIMIT")) {
+            take("+");
             Token token = peek();
             try {
                 limit = Integer.parseInt(token.text());
@@ -218,15 +248,16 @@ final class IqlSyntax {
     private boolean hasImplicitSourceAlias() {
         Token current = peek();
         if (current.kind() != Kind.WORD || clause(current)) return false;
+        if (current.is("LEFT") && startsExpansion(tokens, index + 1)) return false;
         if (!current.is("EXPAND")) return true;
         return !startsExpansion(tokens, index);
     }
 
-    private Expansion expansion() {
+    private Expansion expansion(boolean optional) {
         Path path = path();
         require("AS");
         Token alias = word();
-        return new Expansion(path, alias, take("AT") ? word() : null);
+        return new Expansion(path, alias, take("AT") ? word() : null, optional);
     }
 
     static boolean startsExpansion(List<Token> tokens, int index) {
@@ -256,7 +287,7 @@ final class IqlSyntax {
         if (++depth > MAX_DEPTH) throw peek().limit("Query is nested too deeply");
         try {
             if (take("NOT")) return new Not(predicate());
-            if (take("(")) {
+            if (predicateGroup() && take("(")) {
                 Expression result = condition();
                 require(")");
                 return result;
@@ -264,6 +295,13 @@ final class IqlSyntax {
             if (inHaving && (peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
                     || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
                 throw peek().error("Use row predicates in WHERE before grouping");
+            }
+            if (takeCall("IS_DUPLICATE")) {
+                if (inHaving || inElementFilter) throw tokens.get(index - 2).error("Use IS_DUPLICATE in the outer WHERE");
+                var fields = new ArrayList<Path>();
+                do { fields.add(path()); } while (take(","));
+                require(")");
+                return new Duplicate(List.copyOf(fields));
             }
             if (takeCall("EXISTS")) return exists();
             for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
@@ -293,18 +331,39 @@ final class IqlSyntax {
         }
     }
 
-    private Test stateTest(Expression left) {
+    // A parenthesized value can continue into a sum or a comparison.
+    private boolean predicateGroup() {
+        if (!peek().is("(")) return false;
+        int nesting = 0;
+        for (int i = index; i < tokens.size() - 1; i++) {
+            if (tokens.get(i).is("(")) nesting++;
+            if (tokens.get(i).is(")") && --nesting == 0) {
+                var next = tokens.get(i + 1);
+                return !(next.is("+") || next.is("-") || next.is("IS") || next.is("IN") || next.is("NOT")
+                        || next.is("BETWEEN") || List.of("=", "!=", "<>", "<", "<=", ">", ">=").contains(next.text()));
+            }
+        }
+        return true;
+    }
+
+    private Expression stateTest(Expression left) {
         if (!(left instanceof Path path)) throw peek().error("IS requires an attribute or role path");
         boolean negate = take("NOT");
+        if (take("OF")) {
+            if (inHaving) throw peek().error("Use class tests in WHERE before grouping");
+            boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
+            return new ClassTest(path, path(), only, negate);
+        }
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
         if (take("UNDEFINED")) return new Test(path, State.UNDEFINED, negate);
         if (take("UNRESOLVED")) return new Test(path, State.UNRESOLVED, negate);
         if (take("INCOMPATIBLE")) return new Test(path, State.INCOMPATIBLE, negate);
         if (take("INVALID")) return new Test(path, State.INVALID, negate);
-        throw peek().error("Expected MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
+        throw peek().error("Expected OF, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
     }
 
-    private In in(Expression value, boolean negated) {
+    private Expression in(Expression value, boolean negated) {
+        if (peek().is("#") || peek().is(":")) return new Branch(value, requireLiteral(), negated);
         require("(");
         var options = new ArrayList<Literal>();
         do { options.add(requireLiteral()); } while (take(","));
@@ -334,9 +393,12 @@ final class IqlSyntax {
         Token alias = word();
         require("WHERE");
         boolean outerHaving = inHaving;
+        boolean outerFilter = inElementFilter;
+        inElementFilter = true;
         inHaving = false;
         Expression filter = condition();
         inHaving = outerHaving;
+        inElementFilter = outerFilter;
         // Repeated filtered expressions share a grouping key independent of whitespace and offsets.
         var signature = tokens.subList(start, index).stream().map(t -> t.kind() + ":" + t.text()).toList();
         return new ElementFilter(alias, filter, signature);
@@ -370,8 +432,9 @@ final class IqlSyntax {
         Token anchor = peek();
         Point point = point();
         require(",");
-        Token radiusToken = peek();
-        var exact = numericArgument();
+        var literal = numericLiteral();
+        Token radiusToken = literal.token();
+        var exact = (BigDecimal) literal.value();
         double radius = exact.doubleValue();
         if (!Double.isFinite(radius)) throw radiusToken.error("Radius must be finite");
         if (exact.signum() < 0) throw radiusToken.error("Radius must be non-negative");
@@ -390,35 +453,68 @@ final class IqlSyntax {
     }
 
     private double finiteNumber(String message) {
-        Token token = peek();
-        double value = numericArgument().doubleValue();
-        if (!Double.isFinite(value)) throw token.error(message);
+        var literal = numericLiteral();
+        double value = ((BigDecimal) literal.value()).doubleValue();
+        if (!Double.isFinite(value)) throw literal.token().error(message);
         return value;
     }
 
-    private BigDecimal numericArgument() {
+    private Literal numericLiteral() {
         var value = requireLiteral();
         if (value.kind() != LiteralKind.NUMBER) throw value.token().error("Expected a number");
-        return (BigDecimal) value.value();
+        return value;
     }
 
-    private Expression operand() {
-        Literal literal = literal();
-        return literal != null ? literal : inHaving ? aggregateOrValue() : value();
-    }
+    private Expression operand() { return arithmetic(inHaving); }
 
-    private Expression aggregateOrValue() {
-        Token name = peek();
-        for (var operation : Aggregate.values()) {
-            if (!takeCall(operation.name())) continue;
-            boolean count = operation == Aggregate.COUNT;
-            boolean distinct = count && peek().is("DISTINCT") && tokens.get(index + 1).kind() == Kind.WORD
-                    && take("DISTINCT");
-            Expression argument = count && !distinct && take("*") ? null : value();
-            require(")");
-            return new AggregateCall(name, operation, argument, distinct);
+    private Expression value() { return arithmetic(false); }
+
+    private Expression aggregateOrValue() { return arithmetic(true); }
+
+    private Expression arithmetic(boolean aggregates) {
+        Expression result = primary(aggregates);
+        int operations = 0;
+        while (peek().is("+") || peek().is("-")) {
+            var operator = tokens.get(index++);
+            if (++operations > MAX_DEPTH) throw operator.limit("Arithmetic expression is too long");
+            result = new Arithmetic(operator, result, primary(aggregates), 0);
         }
-        return value();
+        return result;
+    }
+
+    private Expression primary(boolean aggregates) {
+        var literal = literal();
+        if (literal != null) return literal;
+        Token name = peek();
+        if (take("(") || takeCall("ABS") || takeCall("ROUND")) {
+            if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");
+            Expression argument = arithmetic(aggregates);
+            int scale = 0;
+            if (name.is("ROUND") && take(",")) {
+                var digits = numericLiteral();
+                try {
+                    scale = ((BigDecimal) digits.value()).intValueExact();
+                    if (scale < -19 || scale > 18) throw new ArithmeticException();
+                } catch (ArithmeticException ex) {
+                    throw digits.token().error("ROUND requires an integer from -19 to 18");
+                }
+            }
+            require(")");
+            depth--;
+            return name.is("(") ? argument : new Arithmetic(name, argument, null, scale);
+        }
+        if (aggregates) {
+            for (var operation : Aggregate.values()) {
+                if (!takeCall(operation.name())) continue;
+                boolean count = operation == Aggregate.COUNT;
+                boolean distinct = count && peek().is("DISTINCT") && tokens.get(index + 1).kind() == Kind.WORD
+                        && take("DISTINCT");
+                Expression argument = count && !distinct && take("*") ? null : value();
+                require(")");
+                return new AggregateCall(name, operation, argument, distinct);
+            }
+        }
+        return pathOrFunction();
     }
 
     private Literal requireLiteral() {
@@ -451,6 +547,10 @@ final class IqlSyntax {
             index++;
             return new Literal(token, LiteralKind.TEXT, token.text());
         }
+        if ((token.is("+") || token.is("-")) && tokens.get(index + 1).kind() == Kind.NUMBER) {
+            var magnitude = tokens.get(++index);
+            token = new Token(Kind.NUMBER, token.text() + magnitude.text(), token.start(), magnitude.end());
+        }
         if (token.kind() == Kind.NUMBER) {
             index++;
             return new Literal(token, LiteralKind.NUMBER, number(token));
@@ -467,7 +567,7 @@ final class IqlSyntax {
         return null;
     }
 
-    private Expression value() {
+    private Expression pathOrFunction() {
         Token name = peek();
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {

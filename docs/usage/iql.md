@@ -44,16 +44,20 @@ Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 ```text
 query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] path [[AS] name]
-              {EXPAND path AS name [AT name]}
+              {[LEFT] EXPAND path AS name [AT name]}
               [WHERE predicate]
               [GROUP BY value {"," value}] [HAVING predicate]
               [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
-column      = (value | GEOMETRY "(" path ")" | aggregate) [AS name]
+column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
               | (MIN | MAX | SUM | AVG) "(" value ")"
 sort        = value [ASC | DESC]
-value       = path | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
+value       = term {("+" | "-") term}
+term        = path | aggregate | number | ":" name | "(" value ")"
+              | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
+              | (TID | OID | BID | CLASSNAME | STATE | ENUM_ROOT) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
+              | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
@@ -62,10 +66,13 @@ predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
 condition   = NOT condition | "(" predicate ")" | operand
               | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+              | path IS [NOT] OF [ONLY] path
               | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
               | value [NOT] IN "(" literal {"," literal} ")"
+              | value [NOT] IN ("#" path | ":" name)
               | value [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
+              | IS_DUPLICATE "(" path {"," path} ")"
               | EXISTS "(" path [elementFilter] ")"
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
@@ -74,6 +81,11 @@ operand     = value | literal
 literal     = text | number | TRUE | FALSE | "#" path | ":" name
 ```
 
+Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
+arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
+enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
+zulässig. Ein einzelnes Literal ist keine Ergebnisspalte.
+
 Ein allein stehender Operand muss boolesch sein. Einfache Hochkommas
 begrenzen Text, zwei Hochkommas ergeben eines. Zahlen verwenden den
 Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
@@ -81,7 +93,8 @@ Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
 von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
 LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
-Verschachtelungsebenen im Prädikat.
+Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
+sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
 
 ## Quellen, Identität und Reihenfolge
 
@@ -117,6 +130,25 @@ Verschachtelungsebenen im Prädikat.
   ORDER BY hat Vorrang, Nullwerte kommen in beiden Richtungen zuletzt.
   Ein SELECT-Alias darf als Sortierschlüssel dienen.
 
+`alias.*` wählt alle übertragbaren Slots des Alias in effektiver Reihenfolge.
+Die Kurzform lässt sich mit anderen Spalten kombinieren. Auch hier erscheint
+bei Geometrien eine Zusammenfassung. Identitätsfunktionen auf einwertigen
+Rollen oder Referenzen liefern die Identität des aufgelösten Zielobjekts.
+Ohne erreichbares Ziel ergibt sich NULL. Der direkt selektierte Schlüssel
+bleibt wie geliefert.
+
+```sql
+SELECT TID(l), TID(l.Grundstueck), l.* FROM Liegenschaft l
+```
+
+`LEFT EXPAND` erhält Besitzer ohne erreichbare Elemente mit einer Zeile.
+Elementspalten und Position sind dann NULL, der Besitzer bleibt inspizierbar.
+Filter in WHERE werden nach der Erweiterung ausgewertet.
+
+```sql
+SELECT g.EGID, e.* FROM Gebaeude g LEFT EXPAND g.Gebaeudeeingang AS e
+```
+
 Die folgende DMAV-Abfrage ergibt eine Zeile je Grundstück mit mehreren
 Liegenschaften. `COUNT(*)` würde dagegen die Ergebniszeilen zählen.
 
@@ -140,6 +172,38 @@ SELECT g.Nummer,
        ELEMENT_COUNT(g.Liegenschaft AS l WHERE l.Flaechenmass > 1000) AS Anzahl
 FROM Grundstueck g
 WHERE EXISTS(g.Liegenschaft)
+```
+
+### Konkrete Klassen prüfen
+
+`o IS OF Klasse` schliesst Unterklassen ein, `o IS OF ONLY Klasse` trifft
+genau die genannte Klasse. Auch einwertige Rollen, Referenzen und Aliase
+von Assoziationen sind zulässig. Ohne erreichbares Ziel ist auch
+`IS NOT OF` unbekannt. Kurznamen müssen in der zum Pfad passenden
+Vererbungshierarchie eindeutig sein. Die Prüfung schränkt die Zeilen ein,
+der statische Typ des Pfades bleibt gleich.
+
+```sql
+SELECT CLASSNAME(o), COUNT(*)
+FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.basic_object o
+WHERE o IS OF parameter
+GROUP BY CLASSNAME(o)
+```
+
+### Aggregate je Besitzer
+
+`ELEMENT_SUM`, `ELEMENT_AVG`, `ELEMENT_MIN` und `ELEMENT_MAX` werten pro
+Besitzer genau einen mehrwertigen Schritt aus. Der Pfad kann an einer
+skalaren LIST oder BAG enden oder über das Element zu einem Attribut führen.
+Die äussere Zeilenzahl bleibt erhalten. Duplikate zählen einzeln.
+Typen, Einheiten, Präzision und NULL folgen den entsprechenden Gruppenaggregaten.
+Ohne auswertbaren Wert ist das Ergebnis NULL.
+
+```sql
+SELECT g.Nummer, g.Gesamtflaechenmass,
+       ELEMENT_SUM(g.Liegenschaft.Flaechenmass) AS Berechnet
+FROM Grundstueck g
+WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
 ```
 
 ## Wertzustände
@@ -190,6 +254,24 @@ Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
 Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
 Zwei Aufzählungstypen müssen vergleichbar sein.
 
+Mit `IN #zweig` wählt man einen ganzen Zweig der effektiven Aufzählung.
+IQL berücksichtigt alle gültigen Werte darunter, auch geerbte und ergänzte
+Einträge. Ein Blatt trifft sich selbst. Bei `ALL OF` zählt auch der
+Knoten selbst. `=` und `IN (...)` vergleichen weiterhin einzelne Werte.
+Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
+undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
+`ENUM_ROOT` liefert das erste Segment als Text, bei NULL wieder NULL.
+
+```sql
+SELECT COUNT(*) FROM Bodenbedeckung WHERE Bodenbedeckungsart IN #befestigt
+
+SELECT ENUM_ROOT(Bodenbedeckungsart) AS Kategorie, COUNT(*) AS Anzahl,
+       SUM(AREA(Geometrie)) AS Flaeche
+FROM Bodenbedeckung
+GROUP BY Kategorie
+ORDER BY Flaeche DESC
+```
+
 Zahlen werden dezimal und unabhängig vom Modellbereich verglichen,
 sortiert und gruppiert. `5.10` und `5.1` sind numerisch gleich. Das
 Originallexem bleibt im Store. Die normalisierte Darstellung ist auf
@@ -206,9 +288,9 @@ GROUP BY CLASSNAME(i)
 ORDER BY n DESC
 ```
 
-- GROUP BY fasst die Zeilen nach EXPAND und WHERE zusammen. Jeder
-  ausgewählte Ausdruck ausserhalb eines Aggregats muss Gruppenschlüssel
-  sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
+- GROUP BY fasst die Zeilen nach EXPAND und WHERE zusammen. Werte
+  ausserhalb eines Aggregats müssen Gruppenschlüssel oder daraus
+  berechnete arithmetische Ausdrücke sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
   dedupliziert skalare Projektionen. Gruppierung und DISTINCT unterscheiden
   die Zustände fehlender, undefinierter und ungültiger Werte.
 - GROUP BY akzeptiert eindeutige SELECT-Aliase für Gruppenschlüssel.
@@ -241,6 +323,34 @@ HAVING Anzahl > 1000
 ORDER BY Anzahl DESC
 ```
 
+### Doppelte Schlüssel finden
+
+```sql
+SELECT TID(g), g.* FROM Grundstueck g WHERE IS_DUPLICATE(g.EGRID)
+SELECT g.* FROM Grundstueck g WHERE IS_DUPLICATE(g.NBIdent, g.Nummer)
+```
+
+`IS_DUPLICATE` prüft die Kombination der skalaren Pfade über alle
+Vorkommen der FROM-Quelle inklusive Unterklassen, ausser bei FROM ONLY.
+Jedes Vorkommen eines doppelten Schlüssels trifft zu. Weitere WHERE-Filter,
+EXPAND und LIMIT ändern die Vergleichsmenge nicht. Der Test steht im
+äusseren WHERE und verwendet ausschliesslich Pfade der FROM-Quelle.
+Fehlt ein Schlüsselteil (SQL-NULL), ist das Ergebnis unbekannt, auch unter
+NOT. Zahlen werden wie beim Gruppieren nach ihrem Dezimalwert verglichen.
+Die Prüfung dient der Inspektion und ersetzt keine UNIQUE-Validierung.
+
+### Rechnen mit Einheiten
+
+Addition und Subtraktion werden von links nach rechts ausgewertet.
+Klammern ändern die Reihenfolge. Die Operanden brauchen kompatible
+Einheiten wie beim Vergleich. Zahlenliterale und Zahlenparameter stehen
+in der Einheit des anderen Operanden. `ABS` berechnet den Betrag.
+`ROUND(x)` rundet auf ganze Zahlen, `ROUND(x, n)` auf n Nachkommastellen
+(−19 bis 18, negative Stellen links vom Dezimalpunkt). Bei halbem Abstand
+wird von null weg gerundet. Die Rechenoperationen behalten die Einheit,
+geben NULL für fehlende Operanden zurück und verwenden DECIMAL(38,18).
+Wie bei SUM führt eine Überschreitung zur Diagnose PRECISION.
+
 ## Räumliche Abfragen
 
 Eine explizite Geometriespalte oder GEOMETRY(path) liefert die native
@@ -258,6 +368,15 @@ Fehlt einer der beiden Werte, ist der Vergleich auch unter NOT unbekannt.
 SELECT z.ZIP4, z.Locality.LocalityName
 FROM ZIP z
 WHERE DISJOINT(z.Geometry, z.Locality.Geometry)
+```
+
+### Flächen vergleichen
+
+```sql
+SELECT TID(l), ABS(AREA(l.Geometrie) - l.Flaechenmass) AS Differenz
+FROM Liegenschaft l
+WHERE ABS(AREA(l.Geometrie) - l.Flaechenmass) > 1
+ORDER BY Differenz DESC
 ```
 
 ### Messen in LV95

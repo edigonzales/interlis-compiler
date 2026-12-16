@@ -75,6 +75,17 @@ class IqlTypedComparisonTest {
     }
 
     @Test
+    void keepsUnitsThroughArithmeticAndRejectsIncompatibleOperands() {
+        var plan = plan();
+        Iql.compile(plan, SELECT + "ABS(AREA(shape) - area) > 1 AND ROUND(length + width) > length", 10);
+        for (var invalid : List.of("area - width", "length + lengthKm", "ABS(length - width) + duration",
+                "ROUND(AREA(shape)) + DISTANCE(shape, POINT(0,0))")) {
+            assertEquals(Iql.Code.BINDING, assertThrows(Iql.QueryException.class,
+                    () -> Iql.compile(plan, SELECT + invalid + " > 1", 10)).code());
+        }
+    }
+
+    @Test
     void comparesEqualUnitsAndRelatedEnumerationsWithTheUsualLiterals() throws Exception {
         var plan = plan();
         Path database = temp.resolve("typed.duckdb");

@@ -156,6 +156,17 @@ Geometrie und prüfen Projektionen und CRS im jeweiligen Abfragekontext.
 Die neuen Funktionen werden nur in Aufrufsyntax erkannt. Das Speicherformat
 und die Versionen der veröffentlichten Verträge bleiben unverändert.
 
+Auch Aufzählungszweige, Elementaggregate, Arithmetik, qualifizierte
+Slotlisten, Identitätspfade, LEFT EXPAND, Klassentests und doppelte Schlüssel
+erweitern ausschliesslich die Abfragesprache. Der Binder verwendet die
+effektiven Aufzählungs- und Klassenhierarchien des Transferplans. Aggregation
+über Elemente und Duplikatprüfung erhalten die äusseren Vorkommen. Bei
+fehlendem Element in LEFT EXPAND verweist die Zeile auf den Besitzer.
+Berechnete Spalten haben kein eigenes Transfervorkommen. Die zusätzlichen
+Ausdrücke nutzen die bestehenden Projektionen, Parametertypen, Cursorwerte
+und Diagnosecodes. Der Java-Vertrag, die veröffentlichten Vertragsversionen
+und das Speicherformat bleiben unverändert.
+
 Die Cursor- und Navigationsmethoden erweitern die Java-API des lokalen
 Explorer-Moduls. Die bisherigen Einstiegspunkte und Preview-Records bleiben
 erhalten. Verhaltensänderungen betreffen die beschriebenen IQL-Korrekturen,
