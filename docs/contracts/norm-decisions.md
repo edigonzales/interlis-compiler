@@ -173,10 +173,11 @@ gemeinsamen Kanten gegenläufig übertragen sein. `areAreas` und
 | <a id="decision-36"></a>**Fremde Signaturklasse bei Grafikregeln** | [2.3 §2.16, S.71][ref-norm23-p71]; [2.4 §3.16, S.92–93][ref-norm24-p92]: Die verantwortliche Signaturklasse ergibt sich aus Metaobjekt und verwendeten Parametern; sie muss mit der deklarierten OF-Klasse in einer passenden Vererbungskette liegen. | Akzeptiert auch die geprüfte fremde Klasse. | Akzeptiert passende Basis-/Unterklassen, lehnt die fremde Klasse ab. **Verantwortlichkeit fachlich prüfen.** |
 | <a id="decision-37"></a>**Wiederholte Metadaten und mehrzeilige `!!@`-Strings** | Projektprofil: [Quell-Metaattribute](sources-and-syntax.md#quell-metaattribute-und-dokumentation). Die Normkapitel [2.3 §2.2.8.1, S.25][ref-norm23-p25]; [2.4 §3.2.8.1, S.31][ref-norm24-p31] definieren Zeilenkommentare, aber keinen öffentlichen `fn.param`-Mehrfachwertvertrag. Unser ursprüngliches Kommentarprofil war enger. | Kein gleichwertiger öffentlicher Mehrfachwertvertrag wurde als Referenzgleichheit abgenommen. | **Vom Nutzer freigegebener Kompatibilitätsfix:** mehrere unterschiedliche `fn.param` an Funktionen und Stringfortsetzungen erlauben; sonstige Skalarkonflikte bleiben Fehler. |
 
-## Ziel-BID bei basketübergreifenden Referenzen in XTF 2.3
+## Ziel-BID bei basketübergreifenden Referenzen in XTF 2.3 und 2.4
 
-<a id="decision-38"></a>**38. Ein Wechsel des Behälters erfordert die Ziel-BID.**
-`EXTERNAL` erlaubt, dass das Ziel in einem anderen Behälter liegt
+<a id="decision-38"></a>**38. Bei einem Behälterwechsel verlangt XTF 2.3 die Ziel-BID. XTF 2.4 sieht sie an der Referenz nicht vor.**
+
+**XTF 2.3.** `EXTERNAL` erlaubt, dass das Ziel in einem anderen Behälter liegt
 ([2.3 §2.7, S. 36](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=36)). Für die Codierung zählt der tatsächliche
 Standort des Ziels. Im selben Behälter genügt `REF`. Bei einem anderen
 Behälter muss die Referenz zusätzlich dessen `BID` angeben, auch wenn
@@ -190,7 +191,15 @@ Dies gilt auch für eingebettete Beziehungen (§3.3.9.1) und
 ilivalidator 1.15.1 akzeptierte die fehlende Ziel-BID in der
 [Solothurner Nutzungsplanung der Gemeinde 2549](../development/validator-data-findings.md#basket-verweise-in-der-nutzungsplanung).
 Der Validator folgt hier der Transferregel von INTERLIS 2.3.
-Die Entscheidung betrifft ausschliesslich XTF 2.3.
+
+**XTF 2.4.** Auch bei einer `EXTERNAL`-Rolle mit Ziel in einem anderen
+Behälter identifiziert `ili:ref` das Zielobjekt. Die Codierung für
+[eingebettete und nicht eingebettete Beziehungen (§4.3.9, S. 106)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=106)
+und [Referenzattribute (§4.3.11.16, S. 112)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=112)
+enthält keine Ziel-BID. Der [Behälter selbst (S. 103)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=103)
+trägt weiterhin `ili:bid`. Der Validator prüft weiterhin, ob der
+Behälterwechsel zulässig ist. Eine fehlende Ziel-BID beanstandet er
+nur in XTF 2.3.
 
 ## Lokale Datenwerte
 
