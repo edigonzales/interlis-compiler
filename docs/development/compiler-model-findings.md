@@ -250,3 +250,46 @@ Minuten. Damit lässt sich die Ablehnung von 08a bis 08c unterscheiden.
 [billett]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/0ce5fcb3bd6f856cfa8ba9e89b07d93042c324c5/docs/userhb_6_17.adoc?display=source#L115-L123
 [kopf]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/0ce5fcb3bd6f856cfa8ba9e89b07d93042c324c5/docs/userhb_7_2.adoc?display=source#L29-L32
 [division]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/0ce5fcb3bd6f856cfa8ba9e89b07d93042c324c5/docs/userhb_7_2.adoc?display=source#L39
+
+## Solothurner XTF-Vergleich vom 19. Dezember 2026
+
+Geprüft mit interlis-java `7cd93c6e`, Temurin 25.0.5 und ilivalidator
+1.15.1 mit eingebettetem ili2c 5.6.9. Siehe auch den
+[Benchmark](validator-solothurn-benchmark.md).
+
+### Bodeneinheiten im Publikationsmodell
+
+Die Lieferung [ch.so.afu.bodeneinheiten.xtf](https://data.geo.so.ch/files/ch.so.afu.bodeneinheiten.xtf)
+verwendet [SO_AFU_Bodeneinheiten_Publikation_20260106.ili](https://geo.so.ch/models/AFU/SO_AFU_Bodeneinheiten_Publikation_20260106.ili),
+Version `2026-01-06`. Zeile 616 enthält `WITHOUT OVERLAPS>0`. Damit tritt
+der [bereits im anderen Bodeneinheitenmodell beobachtete Fall](#so-afu-bodeneinheiten)
+auch hier auf. Die Ablehnung entspricht [Normentscheidung 14](../contracts/norm-decisions.md#decision-14).
+
+Unser Validator bricht vor der Datenprüfung in der Phase `compilation` ab.
+Die Diagnose am Quelloffset 23336 lautet ohne lokalen Dateipfad
+
+```text
+ILI-SEM-0010 diagnostic.semantics.inheritance [IdentifierArgument[name=element, value=Geometrie], TextArgument[name=rule, value=overlap tolerance must be greater than zero/OVERLAP_POSITIVE]]
+```
+
+ili2c akzeptiert das Modell. ilivalidator schliesst die Prüfung der
+32 502 Objekte ohne Fehler ab.
+
+### Stehende Gewässer
+
+[ch.so.afu.stehende_gewaesser.xtf](https://data.geo.so.ch/files/ch.so.afu.stehende_gewaesser.xtf)
+verwendet [SO_AFU_Stehende_Gewaesser_20231002.ili](https://geo.so.ch/models/AFU/SO_AFU_Stehende_Gewaesser_20231002.ili),
+Version `2023-10-02`. In Zeile 54 steht
+
+```ili
+SET CONSTRAINT WHERE Attribute_Erfasst == #true : DEFINED(Typ);
+```
+
+Der Compiler lehnt den Zugriff auf das Einzelattribut `Typ` im Bedingungsteil
+nach dem Doppelpunkt ab. Diagnose am Quelloffset 1815 ohne lokalen Dateipfad
+
+```text
+ILI-SEM-0008 diagnostic.semantics.path [IdentifierArgument[name=segment, value=Typ], TextArgument[name=reason, value=SET condition has no individual object context; object values belong in WHERE]]
+```
+
+ili2c akzeptiert das Modell. ilivalidator prüft 425 Objekte ohne Fehler.
