@@ -45,6 +45,28 @@ class ScalarRuleTest {
     }
 
     @Test
+    void locatesTheFirstForbiddenControlByUnicodeCodePoint() {
+        for (var version : List.of("2.3", "2.4")) {
+            var fixture = new Fixture(HEADER.replace("2.4", version) + """
+                    TOPIC T = CLASS Item = single : TEXT; multi : MTEXT; END Item; END T;
+                    END Checks.
+                    """);
+            var report = fixture.validate(Map.of("single", text("Alpe Mu\u0081recc"),
+                    "multi", text("🥳\t\r\n\u0081\u0082")));
+            assertEquals(List.of(TEXT_CHARACTER_NOT_ALLOWED, TEXT_CHARACTER_NOT_ALLOWED), codes(report));
+            var single = report.examples().getFirst();
+            assertEquals(List.of("U+0081", "TEXT", "8"), single.arguments());
+            assertEquals("Control character U+0081 is not allowed in TEXT at character position 8.", single.message());
+            var multi = report.examples().getLast();
+            assertEquals(List.of("U+0081", "MTEXT", "5"), multi.arguments());
+            assertEquals("Control character U+0081 is not allowed in MTEXT at character position 5.", multi.message());
+            var tab = fixture.validate(Map.of("single", text("\t"), "multi", text("\t\r\n")));
+            assertEquals(List.of(TEXT_CHARACTER_NOT_ALLOWED), codes(tab));
+            assertEquals(List.of("U+0009", "TEXT", "1"), tab.examples().getFirst().arguments());
+        }
+    }
+
+    @Test
     void enforcesTextControlsAndVersionSpecificNamesAndUriRules() {
         var fixture = new Fixture(HEADER + """
                 CHARSET "UTF-8";

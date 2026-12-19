@@ -237,6 +237,13 @@ ursprünglichen Werte. `ValidationOptions.withNumericRounding(false)`
 schaltet die Rundung gelieferter Werte vor der Prüfung aus. Für das
 Datensatzprofil wird dieselbe lokale Option über `DatasetOptions` gesetzt.
 
+Bei einem [unzulässigen Steuerzeichen](norm-decisions.md#xtf-decision-42)
+enthält `TEXT_CHARACTER_NOT_ALLOWED` drei Argumente in dieser Reihenfolge:
+Unicode-Codepunkt (z. B. `U+0081`), Texttyp und Position des ersten
+unzulässigen Steuerzeichens. Die Position zählt Unicode-Codepunkte ab 1
+im decodierten Wert vor einer Normalisierung. Sie ist unabhängig von der
+INTERLIS-Längenberechnung. Für andere Zeichenfehler bleibt die Argumentliste leer.
+
 Wenn die wirksame Regel für den Behälter oder das Objekt `INTERLIS.UUIDOID` vorgibt,
 prüft der Validator auch transferlokale Kennungen aus der Quelle auf
 UUID-Form. Das gilt auch ohne `OIDSPACES` und lässt Gross- und Kleinbuchstaben

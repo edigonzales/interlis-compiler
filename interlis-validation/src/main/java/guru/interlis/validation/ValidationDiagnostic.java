@@ -42,7 +42,10 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
             case CARDINALITY_VIOLATION -> "Collection cardinality is outside its bounds.";
             case TYPE_MISMATCH -> "Value has a different family than the model type.";
             case TEXT_TOO_LONG -> "Text exceeds its model length.";
-            case TEXT_CHARACTER_NOT_ALLOWED -> "Text contains a character outside its repertoire.";
+            case TEXT_CHARACTER_NOT_ALLOWED -> arguments.size() == 3
+                    ? "Control character " + arguments.get(0) + " is not allowed in " + arguments.get(1)
+                            + " at character position " + arguments.get(2) + "."
+                    : "Text contains a character outside its repertoire.";
             case INVALID_NAME -> "Value is not an INTERLIS name.";
             case INVALID_URI -> "Value is not an INTERLIS URI.";
             case VALUE_OUT_OF_RANGE -> "Value is outside its model range.";

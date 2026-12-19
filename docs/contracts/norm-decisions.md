@@ -265,6 +265,21 @@ ilivalidator 1.15.1 akzeptiert diese Gruppierung. Der XTF-2.4-Reader meldet
 im Standardprofil beim zweiten Strukturelement `INVALID_WIRE`.
 Das Kompatibilitätsprofil `DMAV_1_1` nimmt auch gruppierte Einträge an.
 
+## Steuerzeichen in TEXT und MTEXT
+
+<a id="xtf-decision-42"></a>**XTF 42. TEXT erlaubt keine Steuerzeichen. MTEXT erlaubt nur Tabulator, Wagenrücklauf und Zeilenvorschub.**
+
+Für [INTERLIS 2.3, Anhang B, S. 98](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=98)
+und [INTERLIS 2.4, Anhang D, S. 134](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=134)
+gilt dieselbe Ausnahme für MTEXT (U+0009, U+000D und U+000A).
+Ein erweiterter Zeichenvorrat hebt diese Einschränkung nicht auf.
+
+Der Reader übergibt decodierbare Textwerte unverändert an die Validierung.
+Der Validator beanstandet das erste unzulässige Steuerzeichen je Wert.
+So bleibt U+0081 auch in einem gültig UTF-8-codierten Text unzulässig.
+ilivalidator 1.15.1 akzeptierte die beiden betroffenen
+[Standortnamen der Solothurner Wanderwege](../development/validator-data-findings.md#steuerzeichen-in-standortnamen).
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

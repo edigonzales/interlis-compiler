@@ -73,7 +73,9 @@ Bei `ch.so.arp.wanderwege.xtf` meldet unser Validator zweimal
 Die Originalwerte enthalten das Steuerzeichen U+0081 unmittelbar nach dem
 Buchstaben u. In Escape-Schreibweise sind das `Alpe Mu\u0081recc` (TID
 `1139415`) und `Bru\u0081ggboden` (TID `1139769`). ilivalidator akzeptiert
-die Lieferung.
+die Lieferung. Die Nachprüfung mit der präzisierten Diagnose lokalisiert
+U+0081 an Position 8 bzw. 4. Die Ablehnung entspricht
+[XTF-Normentscheidung 42](../contracts/norm-decisions.md#xtf-decision-42).
 
 ## Geometrie
 

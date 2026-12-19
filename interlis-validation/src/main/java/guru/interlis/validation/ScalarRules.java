@@ -102,14 +102,7 @@ final class ScalarRules {
         if (type.maxLength().isPresent() && length > type.maxLength().getAsInt()) {
             report.accept(TEXT_TOO_LONG, List.of(Integer.toString(length), Integer.toString(type.maxLength().getAsInt())));
         }
-        return switch (TextRules.repertoire(value, kind, language, charset)) {
-            case ACCEPTED -> Coverage.CHECKED;
-            case UNKNOWN -> Coverage.UNCHECKED;
-            case REJECTED -> {
-                report.accept(TEXT_CHARACTER_NOT_ALLOWED, List.of());
-                yield Coverage.CHECKED;
-            }
-        };
+        return TextRules.checkRepertoire(value, kind, language, charset, report);
     }
 
     static void checkNumber(NumericRange range, BigDecimal actual,
