@@ -46,8 +46,8 @@ Probleme beim Modell `DMAV_FixpunkteAVKategorie3_V1_0`.
   `6A3C48B3-4060-4B42-8629-FB150D8BBDBF` und Domäne `INTERLIS.UUIDOID`.
   Nach Kleinschreibung der TIDs und zugehörigen Referenzen in einer Kopie
   verschwanden alle 17 Verletzungen. Eine Prüfung blieb offen
-  (`METAOBJECT.NameUnique`). Die Unterscheidung der Schreibweise ist
-  gegen den [UUID-Vertrag](../contracts/transfer-and-validation.md) zu prüfen.
+  (`METAOBJECT.NameUnique`). Die Prüfung der stabilen OIDs entspricht
+  [XTF-Normentscheidung 40](../contracts/norm-decisions.md#xtf-decision-40).
   In den Gemeinden 2545, 2547, 2548, 2551 und 2553 traten OID-Meldungen
   bereits vor dem Abbruch am Kreisbogen auf.
 

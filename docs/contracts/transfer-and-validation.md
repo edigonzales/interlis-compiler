@@ -235,12 +235,16 @@ ursprünglichen Werte. `ValidationOptions.withNumericRounding(false)`
 schaltet die Rundung gelieferter Werte vor der Prüfung aus. Für das
 Datensatzprofil wird dieselbe lokale Option über `DatasetOptions` gesetzt.
 
-Wenn die
-wirksame Regel für den Behälter oder das Objekt `INTERLIS.UUIDOID` vorgibt,
+Wenn die wirksame Regel für den Behälter oder das Objekt `INTERLIS.UUIDOID` vorgibt,
 prüft der Validator auch transferlokale Kennungen aus der Quelle auf
 UUID-Form. Das gilt auch ohne `OIDSPACES` und lässt Gross- und Kleinbuchstaben
 zu. Die Kennung bleibt transferlokal. Gelieferte stabile OIDs werden gegen
 ihre Domäne geprüft. Für INITIAL und UPDATE verlangt die Norm stabile Identifikatoren.
+
+Verletzt eine stabile UUID ausschliesslich die
+[Schreibweise der Domäne](norm-decisions.md#xtf-decision-40), erhält
+`INVALID_OID` das Argument `UUID_UPPERCASE`. Bei anderen Formfehlern
+bleibt die Argumentliste leer.
 
 Bei XTF 2.3 gelten für die Basket-OID auch die Domänen zusätzlicher Topics
 aus `TOPICS`. Eine gemeinsam geerbte Domäne wird pro Basket einmal geprüft.

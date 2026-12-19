@@ -36,8 +36,10 @@ final class OidRules {
                 return false;
             }
             case UUID -> {
-                if (!(ignoreUuidCase ? UUID_IGNORE_CASE : UUID).matcher(value).matches()) {
+                if (!UUID_IGNORE_CASE.matcher(value).matches()) {
                     invalid(report);
+                } else if (!ignoreUuidCase && !UUID.matcher(value).matches()) {
+                    report.accept(ValidationCode.INVALID_OID, List.of(ValidationDiagnostic.UUID_UPPERCASE));
                 }
             }
             case TEXT -> {

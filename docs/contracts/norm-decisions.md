@@ -220,6 +220,26 @@ im Standardprofil beim Lesen als `INVALID_WIRE` ab. Das vom Object Explorer
 verwendete Leseprofil `DMAV_1_1` akzeptiert zusätzlich die abweichende
 Reihenfolge und behält die Bedeutung von End- und Zwischenpunkt bei.
 
+## UUID-Schreibweise in XTF 2.4
+
+<a id="xtf-decision-40"></a>**XTF 40. Stabile OIDs der Domäne `INTERLIS.UUIDOID` erfordern Kleinbuchstaben.**
+
+Das normative XML-Schema definiert für [`UUIDOID` in Anhang B, S. 127](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=127)
+das Muster `[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}`.
+Der allgemeine [Typ von `ili:tid`, S. 125](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=125)
+enthält diese Einschränkung nicht. Bei [FULL, §4.3.7, S. 104–105](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=105)
+verlangt die Transferregel die Eindeutigkeit der TIDs innerhalb des Transfers.
+
+**Auslegung des Validators.** Gibt das Modell für ein Objekt oder einen
+Behälter eine stabile UUID-OID vor, prüft der Validator deren Schreibweise
+auch bei FULL gegen die Domäne. Bei einer rein transferlokalen Kennung
+lässt die UUID-Formprüfung Gross- und Kleinbuchstaben zu. Der Validator
+ändert die gelieferten Kennungen nicht.
+
+ilivalidator 1.15.1 akzeptierte die grossgeschriebenen OIDs der
+[DMAV-Fixpunkte in Gemeinde 2549](../development/validator-data-findings.md#fixpunkte-der-kategorie-3).
+Dort legt das Topic `OID AS INTERLIS.UUIDOID` fest.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

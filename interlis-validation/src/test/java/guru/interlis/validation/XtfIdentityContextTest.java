@@ -25,6 +25,34 @@ class XtfIdentityContextTest {
     private static final CancellationToken RUN = CancellationToken.none();
     private static final String UUID = "a9b02ef8-8761-4aa8-8843-1f2b7daaf423";
 
+    @Test
+    void distinguishesUppercaseStableUuidsFromMalformedIdentifiers() {
+        var schema = compile("""
+                INTERLIS 2.4;
+                MODEL Checks (en) AT "https://example.org/checks" VERSION "1" =
+                  TOPIC Data =
+                    OID AS INTERLIS.UUIDOID;
+                    CLASS Item = END Item;
+                  END Data;
+                END Checks.
+                """);
+        var plan = assertInstanceOf(ValidationPlanningResult.Ready.class,
+                ValidationPlanner.plan(transfer(schema), ValidationProfile.DATASET)).plan();
+        var data = """
+                <Item i:tid="%s"/>
+                <Item i:tid="6A3C48B3-4060-4B42-8629-FB150D8BBDBF"/>
+                <Item i:tid="6A3C48B3-4060-4B42-8629-FB150D8BBDBG"/>
+                """.formatted(UUID);
+        var report = validate(plan, DatasetScope.SUPPLIED_DATASET, primary("input", basket("first", data)));
+        var findings = report.examples();
+        assertEquals(List.of(ValidationCode.INVALID_OID, ValidationCode.INVALID_OID),
+                findings.stream().map(ValidationDiagnostic::code).toList());
+        assertEquals(List.of("UUID_UPPERCASE"), findings.getFirst().arguments());
+        assertEquals("INTERLIS.UUIDOID requires lowercase hexadecimal characters (a–f).", findings.getFirst().message());
+        assertTrue(findings.getLast().arguments().isEmpty());
+        assertEquals("Identifier does not match its OID domain.", findings.getLast().message());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"2.3", "2.4"})
     void validatesInheritedClassesInTheirConcreteBasket(String version) {

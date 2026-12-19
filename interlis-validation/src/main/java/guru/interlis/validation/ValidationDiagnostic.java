@@ -10,6 +10,7 @@ import java.util.Optional;
 public record ValidationDiagnostic(ValidationCode code, Severity severity, DataLocation data,
                                    RuleLocation rule, List<String> arguments, Optional<DataLocation> relatedData,
                                    Optional<GeometryEvidence> geometryEvidence) {
+    static final String UUID_UPPERCASE = "UUID_UPPERCASE";
     static final String MISSING_TARGET_BID = "MISSING_TARGET_BID";
 
     public ValidationDiagnostic {
@@ -49,7 +50,9 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
             case INVALID_TEMPORAL_VALUE -> "Value does not match its calendar or time domain.";
             case DERIVED_VALUE_MISMATCH -> "Delivered value differs from the bound derivation.";
             case INVALID_FORMATTED_VALUE -> "Value does not match its declared format or bounds.";
-            case INVALID_OID -> "Identifier does not match its OID domain.";
+            case INVALID_OID -> arguments.contains(UUID_UPPERCASE)
+                    ? "INTERLIS.UUIDOID requires lowercase hexadecimal characters (a–f)."
+                    : "Identifier does not match its OID domain.";
             case REQUIRED_OID_MISSING -> "The required stable identifier is absent.";
             case REQUIRED_TID_MISSING -> "The required transfer identifier is absent.";
             case COORDINATE_DIMENSION_MISMATCH -> "Coordinate has the wrong number of axes.";
