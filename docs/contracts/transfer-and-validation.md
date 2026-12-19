@@ -63,7 +63,9 @@ gebunden. Ein Basket beeinflusst die Bindungen des folgenden Baskets nicht.
 
 Der Adapter transportiert typisierte Skalare mit exakten Zahlenlexemen,
 Strukturen, LIST/BAG mit Reihenfolge und Duplikaten, Vererbung, Referenzen und
-Association-Payloads. Native 2D-/3D-Koordinaten, Linien, Flächen, Areas und
+Association-Payloads. Bei LIST und BAG erhält jeder Eintrag in XTF 2.4
+[ein eigenes Attribut-Element](norm-decisions.md#xtf-decision-41).
+Native 2D-/3D-Koordinaten, Linien, Flächen, Areas und
 Mehrfachgeometrien sowie Standardkreisbögen sind unterstützt. INCOMPLETE erlaubt
 die vorgesehenen Mehrfachdarstellungen einfacher Linien und Flächen.
 BLACKBOX BINARY und XML werden begrenzt verarbeitet. XML-Fragmente behalten den

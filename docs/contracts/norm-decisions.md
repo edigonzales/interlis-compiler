@@ -240,6 +240,31 @@ ilivalidator 1.15.1 akzeptierte die grossgeschriebenen OIDs der
 [DMAV-Fixpunkte in Gemeinde 2549](../development/validator-data-findings.md#fixpunkte-der-kategorie-3).
 Dort legt das Topic `OID AS INTERLIS.UUIDOID` fest.
 
+## Codierung von BAG OF und LIST OF in XTF 2.4
+
+<a id="xtf-decision-41"></a>**XTF 41. Jeder Eintrag eines BAG oder einer LIST erhält ein eigenes Attribut-Element.**
+
+Die Grammatik für [Attribute (§4.3.11, S. 107)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=107)
+wiederholt das gesamte Attribut-Element mit jeweils einem Wert.
+Bei `BAG OF` oder `LIST OF` eines Strukturtyps besteht dieser Wert aus
+[genau einem Strukturelement (§4.3.11.12, S. 110)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=110).
+Auch die [XML-Schema-Herleitung (S. 118)](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=118)
+legt die Kardinalität der Sammlung am Attribut-Element fest.
+
+Für das Attribut `Dokumente` vom Typ `BAG OF Dokument` werden zwei
+Einträge so codiert (Namensräume und weitere Felder weggelassen):
+
+```xml
+<Dokumente><Dokument><Titel>Reglement</Titel></Dokument></Dokumente>
+<Dokumente><Dokument><Titel>Plan</Titel></Dokument></Dokumente>
+```
+
+In der [Solothurner Solaranlagen-Lieferung](../development/validator-data-findings.md#strukturwerte-bei-solaranlagen)
+stehen mehrere Strukturelemente im selben Attribut-Element.
+ilivalidator 1.15.1 akzeptiert diese Gruppierung. Der XTF-2.4-Reader meldet
+im Standardprofil beim zweiten Strukturelement `INVALID_WIRE`.
+Das Kompatibilitätsprofil `DMAV_1_1` nimmt auch gruppierte Einträge an.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

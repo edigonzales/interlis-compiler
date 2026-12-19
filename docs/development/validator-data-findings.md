@@ -56,9 +56,15 @@ Probleme beim Modell `DMAV_FixpunkteAVKategorie3_V1_0`.
 In `ch.so.arp.solaranlagen_bewilligungsverfahren.xtf` bricht unser XTF-2.4-Reader
 bei `Baute` mit TID `37192409` ab. Das Attribut `Objektinformation` ist
 ein `BAG {0..*}` von Strukturen. Beim Wechsel zum nächsten
-`Objektinformation`-Element meldet er `Expected exactly one structure element`
+`Objektinformation`-Element meldete der Reader im Benchmark `Expected exactly one structure element`
 (Zeile 9, Spalte 2538). ilivalidator schliesst mit 137 651 Objekten ohne
 Fehler ab.
+
+Das Objekt enthält drei Strukturen in einem einzigen Attribut-Element
+`Objektinformation`. Zwei davon enthalten je fünf Strukturen in einem
+einzigen `Dokumente`-Element. Auf beiden Ebenen verlangt
+[XTF-Normentscheidung 41](../contracts/norm-decisions.md#xtf-decision-41)
+ein eigenes Attribut-Element pro Eintrag.
 
 ## Steuerzeichen in Standortnamen
 

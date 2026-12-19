@@ -58,6 +58,8 @@ class Xtf24ValueTest {
                       tags : BAG {0..1} OF TEXT;
                       order : LIST {0..2} OF 0..9;
                       detail : LIST {0..2} OF Detail;
+                      bagDetails : BAG OF Detail;
+                      singleDetail : Detail;
                     END Item;
                   END Data;
                 END Values.
@@ -141,6 +143,24 @@ class Xtf24ValueTest {
         assertEquals(NS, nested.getNamespaceURI());
         assertEquals("after", children(nested).getFirst().getTextContent());
         assertEquals(events, read(plan, write(plan, events)));
+    }
+
+    @Test
+    void explainsRepeatedAttributeElementsOnlyForStructureCollections() {
+        for (var name : List.of("detail", "bagDetails")) {
+            var grouped = document("<%s><Detail/><Detail/></%s>".formatted(name, name));
+            var error = assertThrows(Xtf24Exception.class, () -> read(plan, grouped));
+            assertEquals(Xtf24Exception.Reason.INVALID_WIRE, error.reason());
+            assertTrue(error.getMessage().startsWith(
+                    "INTERLIS 2.4 requires exactly one structure element per attribute element. "
+                    + "Repeat the attribute element for each BAG or LIST item."), error::getMessage);
+            var item = "<%s><Detail/></%s>".formatted(name, name);
+            assertEquals(read(plan, document(item + item)), read(plan, grouped, Xtf24ReadProfile.DMAV_1_1));
+        }
+        var single = document("<singleDetail><Detail/><Detail/></singleDetail>");
+        var error = assertThrows(Xtf24Exception.class, () -> read(plan, single));
+        assertEquals(Xtf24Exception.Reason.INVALID_WIRE, error.reason());
+        assertTrue(error.getMessage().startsWith("Expected exactly one structure element"), error::getMessage);
     }
 
     @Test

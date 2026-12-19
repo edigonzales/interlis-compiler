@@ -104,7 +104,7 @@ final class Xtf24ValueReader {
                 var element = slot.element();
                 var items = new ArrayList<TransferValue>();
                 do {
-                    if (profile == Xtf24ReadProfile.DMAV_1_1 && element instanceof StructureValueType structureType) {
+                    if (element instanceof StructureValueType structureType) {
                         readStructureItems(items, structureType, object.model(), concreteTypes, structureTypes, activeTypes);
                     } else {
                         items.add(readValue(element, object.model(), concreteTypes, structureTypes, activeTypes));
@@ -228,9 +228,14 @@ final class Xtf24ValueReader {
             throw input.error(UNSUPPORTED, "Unexpected attribute on XTF value element");
         }
         input.nextTag();
-        do {
+        items.add(readStructure(type, containingModel, concreteTypes, structureTypes, activeTypes));
+        while (input.nextTag() == START_ELEMENT) {
+            if (profile != Xtf24ReadProfile.DMAV_1_1) {
+                throw input.error(INVALID_WIRE, "INTERLIS 2.4 requires exactly one structure element per attribute element. "
+                        + "Repeat the attribute element for each BAG or LIST item.");
+            }
             items.add(readStructure(type, containingModel, concreteTypes, structureTypes, activeTypes));
-        } while (input.nextTag() == START_ELEMENT);
+        }
         if (input.cursor().getEventType() != END_ELEMENT) {
             throw input.error(INVALID_WIRE, "Expected the end of a structure collection attribute");
         }
