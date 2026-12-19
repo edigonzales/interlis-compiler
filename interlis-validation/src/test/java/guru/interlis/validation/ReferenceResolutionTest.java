@@ -115,12 +115,13 @@ class ReferenceResolutionTest {
             "CatalogBasket, p:cat, q:cat, id:missing, Target, false, REFERENCE_TARGET_MISSING",
             "CatalogBasket, p:cat, q:cat, id:target, Other, false, REFERENCE_TARGET_TYPE",
             "CatalogBasket, cat, cat, id:target, Target, false, ''",
+            "CatalogBasket, , cat, target, Target, true, REFERENCE_TARGET_BASKET",
             "CatalogBasket, cat, cat, target, Target, true, ''",
             "CatalogBasket, cat, cat, target, Target, false, REFERENCE_TARGET_MISSING"
     })
-    void resolvesExplicitXtf23BasketIdsInTheirInputContext(String requestedDomain, String requestedBasket,
-                                                            String actualBasket, String objectReference, String targetType,
-                                                            boolean sameInput, String expectedCode) {
+    void resolvesXtf23BasketIdsInTheirInputContext(String requestedDomain, String requestedBasket,
+                                                    String actualBasket, String objectReference, String targetType,
+                                                    boolean sameInput, String expectedCode) {
         var schema = compile("""
                 INTERLIS 2.3;
                 MODEL Checks (en) AT "https://example.org/checks" VERSION "1" =
@@ -146,9 +147,9 @@ class ReferenceResolutionTest {
                 ValidationPlanner.plan(transfer, ValidationProfile.DATASET)).plan();
         var source = """
                 <Checks.Data BID="main:primary"><Checks.Data.Item TID="item"><link><Checks.Data.Pointer>
-                  <peer REF="%s" BID="%s"/>
+                  <peer REF="%s"%s/>
                 </Checks.Data.Pointer></link></Checks.Data.Item></Checks.Data>
-                """.formatted(objectReference, requestedBasket);
+                """.formatted(objectReference, requestedBasket == null ? "" : " BID=\"" + requestedBasket + "\"");
         var target = """
                 <Checks.Catalog BID="%1$s"><Checks.Catalog.%2$s TID="%3$s"/></Checks.Catalog>
                 """.formatted(actualBasket, targetType, objectReference.contains(":") ? "oid:target" : "target");
@@ -181,7 +182,18 @@ class ReferenceResolutionTest {
             assertEquals(sameInput ? 2 : 1, report.inspectedObjects());
             assertTrue(report.coverage().missingRuntimeContext().isEmpty());
             if (!expectedCode.isEmpty()) {
-                var data = report.examples().getFirst().data();
+                var diagnostic = report.examples().getFirst();
+                if (diagnostic.code() == REFERENCE_TARGET_BASKET) {
+                    if (requestedBasket == null) {
+                        assertEquals(List.of("2", "MISSING_TARGET_BID"), diagnostic.arguments());
+                        assertEquals("A cross-basket reference in INTERLIS 2.3 requires the target basket identifier (BID).",
+                                diagnostic.message());
+                    } else {
+                        assertEquals(List.of("2"), diagnostic.arguments());
+                        assertEquals("The referenced object is outside the allowed basket.", diagnostic.message());
+                    }
+                }
+                var data = diagnostic.data();
                 assertEquals("main:primary", data.basket().orElseThrow().value());
                 assertEquals("item", data.tid().orElseThrow().value());
                 var itemSlot = slot(plan, type(plan, "Item"), 0);

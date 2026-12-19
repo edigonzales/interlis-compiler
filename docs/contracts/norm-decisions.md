@@ -173,6 +173,25 @@ gemeinsamen Kanten gegenläufig übertragen sein. `areAreas` und
 | <a id="decision-36"></a>**Fremde Signaturklasse bei Grafikregeln** | [2.3 §2.16, S.71][ref-norm23-p71]; [2.4 §3.16, S.92–93][ref-norm24-p92]: Die verantwortliche Signaturklasse ergibt sich aus Metaobjekt und verwendeten Parametern; sie muss mit der deklarierten OF-Klasse in einer passenden Vererbungskette liegen. | Akzeptiert auch die geprüfte fremde Klasse. | Akzeptiert passende Basis-/Unterklassen, lehnt die fremde Klasse ab. **Verantwortlichkeit fachlich prüfen.** |
 | <a id="decision-37"></a>**Wiederholte Metadaten und mehrzeilige `!!@`-Strings** | Projektprofil: [Quell-Metaattribute](sources-and-syntax.md#quell-metaattribute-und-dokumentation). Die Normkapitel [2.3 §2.2.8.1, S.25][ref-norm23-p25]; [2.4 §3.2.8.1, S.31][ref-norm24-p31] definieren Zeilenkommentare, aber keinen öffentlichen `fn.param`-Mehrfachwertvertrag. Unser ursprüngliches Kommentarprofil war enger. | Kein gleichwertiger öffentlicher Mehrfachwertvertrag wurde als Referenzgleichheit abgenommen. | **Vom Nutzer freigegebener Kompatibilitätsfix:** mehrere unterschiedliche `fn.param` an Funktionen und Stringfortsetzungen erlauben; sonstige Skalarkonflikte bleiben Fehler. |
 
+## Ziel-BID bei basketübergreifenden Referenzen in XTF 2.3
+
+<a id="decision-38"></a>**38. Ein Wechsel des Behälters erfordert die Ziel-BID.**
+`EXTERNAL` erlaubt, dass das Ziel in einem anderen Behälter liegt
+([2.3 §2.7, S. 36](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=36)). Für die Codierung zählt der tatsächliche
+Standort des Ziels. Im selben Behälter genügt `REF`. Bei einem anderen
+Behälter muss die Referenz zusätzlich dessen `BID` angeben, auch wenn
+beide Behälter in derselben Transferdatei stehen und die TID eindeutig ist.
+
+Die optionale Stelle in der Grammatik deckt beide Fälle ab. Der Begleittext
+in [§3.3.9.2, S. 88](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=88) legt fest, wann die Angabe erforderlich ist.
+Dies gilt auch für eingebettete Beziehungen (§3.3.9.1) und
+[Referenzattribute (§3.3.11.14, S. 92)](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=92).
+
+ilivalidator 1.15.1 akzeptierte die fehlende Ziel-BID in der
+[Solothurner Nutzungsplanung der Gemeinde 2549](../development/validator-data-findings.md#basket-verweise-in-der-nutzungsplanung).
+Der Validator folgt hier der Transferregel von INTERLIS 2.3.
+Die Entscheidung betrifft ausschliesslich XTF 2.3.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

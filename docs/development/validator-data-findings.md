@@ -22,7 +22,8 @@ im Modell `SO_Nutzungsplanung_20171118`
 - Das Dokument existiert im Basket `SO_Nutzungsplanung_20171118.Rechtsvorschriften`.
   Die Rolle `Dokument` ist in Zeile 356 als `EXTERNAL` deklariert.
   Das XTF-2.3-Element trägt `REF` ohne Ziel-`BID`.
-- Unser Resolver verlangt beim Basketwechsel unter 2.3 die Ziel-`BID`.
+- Unser Resolver verlangt beim Basketwechsel unter 2.3 die Ziel-`BID`
+  gemäss [Normentscheidung 38](../contracts/norm-decisions.md#decision-38).
   In einer Kontrollkopie mit ergänzten Ziel-BIDs an den basketübergreifenden
   Referenzen verschwanden alle 26 Verletzungen und 15 offenen Prüfungen.
   Die Kopie erreichte `passed`.

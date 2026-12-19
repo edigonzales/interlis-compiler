@@ -56,14 +56,14 @@ final class ReferenceResolver {
         var sourceBasket = source.event();
         var targetBid = reference.targetBasket().orElse(null);
         if (!sameBasket) {
+            if (!external || descriptor.topic().filter(topic -> !topicReachable(sourceBasket, topic)).isPresent()) {
+                return new InvalidTarget(handle, Reason.BASKET);
+            }
             if (targetBid == null) {
                 var sourceTopic = plan.transferPlan().topic(sourceBasket.topic()).orElseThrow();
                 if (plan.transferPlan().model(sourceTopic.model()).orElseThrow().languageVersion() == LanguageVersion.ILI23) {
-                    return new InvalidTarget(handle, Reason.BASKET);
+                    return new InvalidTarget(handle, Reason.MISSING_TARGET_BID);
                 }
-            }
-            if (!external || descriptor.topic().filter(topic -> !topicReachable(sourceBasket, topic)).isPresent()) {
-                return new InvalidTarget(handle, Reason.BASKET);
             }
         }
         if (targetBid != null) {
@@ -122,5 +122,5 @@ final class ReferenceResolver {
 
     record InvalidTarget(ObjectHandle target, Reason reason) implements Result { }
 
-    enum Reason { TYPE, BASKET }
+    enum Reason { TYPE, BASKET, MISSING_TARGET_BID }
 }

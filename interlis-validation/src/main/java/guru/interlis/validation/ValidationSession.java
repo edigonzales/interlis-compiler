@@ -263,7 +263,10 @@ public final class ValidationSession implements AutoCloseable {
             }
             case ReferenceResolver.InvalidTarget invalid -> {
                 code = invalid.reason() == ReferenceResolver.Reason.TYPE ? REFERENCE_TARGET_TYPE : REFERENCE_TARGET_BASKET;
-                arguments = List.of(Long.toString(invalid.target().ordinal()));
+                var ordinal = Long.toString(invalid.target().ordinal());
+                arguments = invalid.reason() == ReferenceResolver.Reason.MISSING_TARGET_BID
+                        ? List.of(ordinal, ValidationDiagnostic.MISSING_TARGET_BID)
+                        : List.of(ordinal);
             }
             case ReferenceResolver.Ambiguous ambiguous -> {
                 code = AMBIGUOUS_OBJECT_IDENTITY;

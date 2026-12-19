@@ -10,6 +10,8 @@ import java.util.Optional;
 public record ValidationDiagnostic(ValidationCode code, Severity severity, DataLocation data,
                                    RuleLocation rule, List<String> arguments, Optional<DataLocation> relatedData,
                                    Optional<GeometryEvidence> geometryEvidence) {
+    static final String MISSING_TARGET_BID = "MISSING_TARGET_BID";
+
     public ValidationDiagnostic {
         Objects.requireNonNull(code, "code");
         Objects.requireNonNull(severity, "severity");
@@ -73,7 +75,9 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
             case COMPOSITION_MULTIPLE_OWNERS -> "A composition part has more than one owner.";
             case COMPOSITION_CYCLE -> "Composition ownership contains a cycle.";
             case REFERENCE_TARGET_TYPE -> "The referenced object is outside the allowed type hierarchy.";
-            case REFERENCE_TARGET_BASKET -> "The referenced object is outside the allowed basket.";
+            case REFERENCE_TARGET_BASKET -> arguments.size() > 1 && MISSING_TARGET_BID.equals(arguments.get(1))
+                    ? "A cross-basket reference in INTERLIS 2.3 requires the target basket identifier (BID)."
+                    : "The referenced object is outside the allowed basket.";
             case SET_CONSTRAINT_FALSE -> "Set constraint evaluated to false for the selected extent.";
             case PLAUSIBILITY_CONSTRAINT_FALSE -> "Population does not meet the required percentage.";
             case DOMAIN_CONSTRAINT_FALSE -> "Domain constraint evaluated to false.";
