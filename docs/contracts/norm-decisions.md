@@ -175,7 +175,7 @@ gemeinsamen Kanten gegenläufig übertragen sein. `areAreas` und
 
 ## Ziel-BID bei basketübergreifenden Referenzen in XTF 2.3 und 2.4
 
-<a id="decision-38"></a>**38. Bei einem Behälterwechsel verlangt XTF 2.3 die Ziel-BID. XTF 2.4 sieht sie an der Referenz nicht vor.**
+<a id="xtf-decision-38"></a>**XTF 38. Bei einem Behälterwechsel verlangt XTF 2.3 die Ziel-BID. XTF 2.4 sieht sie an der Referenz nicht vor.**
 
 **XTF 2.3.** `EXTERNAL` erlaubt, dass das Ziel in einem anderen Behälter liegt
 ([2.3 §2.7, S. 36](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=36)). Für die Codierung zählt der tatsächliche
@@ -200,6 +200,25 @@ enthält keine Ziel-BID. Der [Behälter selbst (S. 103)](https://www.interlis.ch
 trägt weiterhin `ili:bid`. Der Validator prüft weiterhin, ob der
 Behälterwechsel zulässig ist. Eine fehlende Ziel-BID beanstandet er
 nur in XTF 2.3.
+
+## Reihenfolge der Kreisbogenkoordinaten in XTF 2.4
+
+<a id="xtf-decision-39"></a>**XTF 39. In `geom:arc` steht der Endpunkt vor dem Zwischenpunkt.**
+
+Nach [§4.3.11.14, S. 110–111](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=110)
+folgen auf `geom:c1` und `geom:c2` bei 3D-Linienzügen noch `geom:c3`
+und danach bei allen Kreisbögen die Zwischenpunktkoordinaten `geom:a1`
+und `geom:a2`. Ein optionaler Radius `geom:r` steht zuletzt.
+Das [normative Geometrieschema in Anhang C](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=131)
+legt dieselbe Reihenfolge fest. `ArcSegmentType` erweitert die Sequenz
+von `LineSegmentType` um die Zwischenpunktkoordinaten und den Radius.
+
+**DMAV-Kompatibilität.** In den [Solothurner Fixpunktlieferungen](../development/validator-data-findings.md#fixpunkte-der-kategorie-3)
+steht im Nachführungsperimeter teilweise `a1, a2, c1, c2`.
+ilivalidator 1.15.1 akzeptiert diese Reihenfolge. Unser Validator lehnt sie
+im Standardprofil beim Lesen als `INVALID_WIRE` ab. Das vom Object Explorer
+verwendete Leseprofil `DMAV_1_1` akzeptiert zusätzlich die abweichende
+Reihenfolge und behält die Bedeutung von End- und Zwischenpunkt bei.
 
 ## Lokale Datenwerte
 

@@ -23,7 +23,7 @@ im Modell `SO_Nutzungsplanung_20171118`
   Die Rolle `Dokument` ist in Zeile 356 als `EXTERNAL` deklariert.
   Das XTF-2.3-Element trägt `REF` ohne Ziel-`BID`.
 - Unser Resolver verlangt beim Basketwechsel unter 2.3 die Ziel-`BID`
-  gemäss [Normentscheidung 38](../contracts/norm-decisions.md#decision-38).
+  gemäss [XTF-Normentscheidung 38](../contracts/norm-decisions.md#xtf-decision-38).
   In einer Kontrollkopie mit ergänzten Ziel-BIDs an den basketübergreifenden
   Referenzen verschwanden alle 26 Verletzungen und 15 offenen Prüfungen.
   Die Kopie erreichte `passed`.
@@ -34,7 +34,7 @@ Von zwölf abrufbaren `ch.so.agi.dmav.relational.fixpunkteavkategorie3.xtf`
 akzeptiert ilivalidator alle. Unser Validator meldet zwei unterschiedliche
 Probleme beim Modell `DMAV_FixpunkteAVKategorie3_V1_0`.
 
-- **Reihenfolge im Kreisbogen.** Elf Dateien enden in der Transferphase mit
+- **[Reihenfolge im Kreisbogen](../contracts/norm-decisions.md#xtf-decision-39).** Elf Dateien enden in der Transferphase mit
   `INVALID_WIRE` und `Expected geometry c1`. Bei Gemeinde 2542, Zeile 5,
   Spalte 1852, enthält `LFP3Nachfuehrung` mit TID
   `E2907E1D-0046-4408-970B-E09DE44C6B77` einen Bogen mit

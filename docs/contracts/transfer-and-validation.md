@@ -256,7 +256,7 @@ transferlokal, auch wenn das tatsächlich referenzierte Objekt durch sein
 Topic zusätzlich eine stabile OID erhält.
 
 Bei einem aufgelösten, zulässigen Basketwechsel in XTF 2.3 prüft der
-Validator die [Pflicht zur Ziel-BID](norm-decisions.md#decision-38).
+Validator die [Pflicht zur Ziel-BID](norm-decisions.md#xtf-decision-38).
 Fehlt sie, trägt `REFERENCE_TARGET_BASKET` nach der bisherigen Ordnungsnummer
 des Zielobjekts das zweite Argument `MISSING_TARGET_BID`. Bei falscher
 Ziel-BID oder unzulässigem Basketwechsel bleibt es beim ersten Argument.
