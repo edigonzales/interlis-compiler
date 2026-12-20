@@ -54,11 +54,11 @@ final class ScalarRules {
     enum Coverage { CHECKED, UNCHECKED, NOT_APPLICABLE }
 
     static Coverage check(ValidationPlan plan, Runnable visit, ObjectValidationPlan.ValueRules rules, TransferValue value, int length,
-                          LanguageVersion language, Optional<String> charset,
+                          LanguageVersion language, Optional<String> charset, boolean strictCharset,
                           BiConsumer<ValidationCode, List<String>> report) {
         switch (rules.type()) {
             case TextType type -> {
-                return text(type, ((TransferValue.Text) value).value(), length, language, charset, report);
+                return text(type, ((TransferValue.Text) value).value(), length, language, charset, strictCharset, report);
             }
             case NumericType type -> {
                 checkNumber(type.range(), ((TransferValue.NumberValue) value).exactValue(), report);
@@ -91,7 +91,8 @@ final class ScalarRules {
     }
 
     private static Coverage text(TextType type, String value, int length, LanguageVersion language,
-                                 Optional<String> charset, BiConsumer<ValidationCode, List<String>> report) {
+                                 Optional<String> charset, boolean strictCharset,
+                                 BiConsumer<ValidationCode, List<String>> report) {
         var kind = type.textKind();
         if (kind == TextKind.NAME && !TextValueRules.validName(value, language)) {
             report.accept(INVALID_NAME, List.of());
@@ -102,7 +103,7 @@ final class ScalarRules {
         if (type.maxLength().isPresent() && length > type.maxLength().getAsInt()) {
             report.accept(TEXT_TOO_LONG, List.of(Integer.toString(length), Integer.toString(type.maxLength().getAsInt())));
         }
-        return TextRules.checkRepertoire(value, kind, language, charset, report);
+        return TextRules.checkRepertoire(value, kind, language, charset, strictCharset, report);
     }
 
     static void checkNumber(NumericRange range, BigDecimal actual,

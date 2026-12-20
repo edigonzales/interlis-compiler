@@ -54,11 +54,18 @@ public final class DatasetValidationSession implements AutoCloseable {
     private boolean primary;
     private Findings terminalFindings;
 
-    /** Violations observed so far, with immutable, bounded diagnostic examples. */
-    public record Findings(long detectedViolations, List<ValidationDiagnostic> examples) {
+    /** Errors and total diagnostics observed so far, with immutable, bounded examples. */
+    public record Findings(long detectedViolations, long detectedDiagnostics, List<ValidationDiagnostic> examples) {
+        /** Constructs findings containing only errors. */
+        public Findings(long detectedViolations, List<ValidationDiagnostic> examples) {
+            this(detectedViolations, detectedViolations, examples);
+        }
+
         public Findings {
             examples = List.copyOf(examples);
-            if (detectedViolations < examples.size()) throw new IllegalArgumentException("Inconsistent findings");
+            if (detectedViolations < 0 || detectedDiagnostics < detectedViolations || detectedDiagnostics < examples.size()) {
+                throw new IllegalArgumentException("Inconsistent findings");
+            }
         }
     }
 
@@ -347,7 +354,7 @@ public final class DatasetValidationSession implements AutoCloseable {
             cancellation.throwIfCancellationRequested();
             storage.checkpoint();
             var report = local.finishDataset(coverage, options.scope());
-            terminalFindings = new Findings(report.detectedViolations(), report.examples());
+            terminalFindings = new Findings(report.detectedViolations(), report.detectedDiagnostics(), report.examples());
             cancellation.throwIfCancellationRequested();
             inputs.clear();
             primaryTopics.clear();

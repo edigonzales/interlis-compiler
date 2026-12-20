@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-/** A violation with separate data and model provenance and an optional spatial witness. */
+/** A diagnostic with separate data and model provenance and an optional spatial witness. */
 public record ValidationDiagnostic(ValidationCode code, Severity severity, DataLocation data,
                                    RuleLocation rule, List<String> arguments, Optional<DataLocation> relatedData,
                                    Optional<GeometryEvidence> geometryEvidence) {
@@ -46,6 +46,7 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
                     ? "Control character " + arguments.get(0) + " is not allowed in " + arguments.get(1)
                             + " at character position " + arguments.get(2) + "."
                     : "Text contains a character outside its repertoire.";
+            case TEXT_CHARACTER_OUTSIDE_REPERTOIRE -> repertoireMessage();
             case INVALID_NAME -> "Value is not an INTERLIS name.";
             case INVALID_URI -> "Value is not an INTERLIS URI.";
             case VALUE_OUT_OF_RANGE -> "Value is outside its model range.";
@@ -95,5 +96,12 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
             case DOMAIN_CONSTRAINT_FALSE -> "Domain constraint evaluated to false.";
             case STRUCTURE_TYPE_MISMATCH -> "Structure type is outside the allowed hierarchy.";
         };
+    }
+
+    private String repertoireMessage() {
+        if (arguments.size() != 4 || arguments.get(1).isEmpty()) return "Character outside the selected repertoire.";
+        var name = Character.getName(arguments.get(1).codePointAt(0));
+        return "Character " + arguments.get(0) + (name == null ? "" : " (" + name + ")")
+                + " at character position " + arguments.get(2) + " is outside " + arguments.get(3) + ".";
     }
 }

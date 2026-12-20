@@ -242,7 +242,23 @@ enthält `TEXT_CHARACTER_NOT_ALLOWED` drei Argumente in dieser Reihenfolge:
 Unicode-Codepunkt (z. B. `U+0081`), Texttyp und Position des ersten
 unzulässigen Steuerzeichens. Die Position zählt Unicode-Codepunkte ab 1
 im decodierten Wert vor einer Normalisierung. Sie ist unabhängig von der
-INTERLIS-Längenberechnung. Für andere Zeichenfehler bleibt die Argumentliste leer.
+INTERLIS-Längenberechnung. Bei einem isolierten UTF-16-Surrogat bleibt die
+Argumentliste leer.
+
+Für den [Zeichenvorrat gemäss XTF 45](norm-decisions.md#xtf-decision-45)
+nimmt der Validator standardmässig eine Erweiterung an. Zusätzliche Zeichen
+lassen `VALUE_RANGE` damit nicht mehr offen. `ValidationOptions.withStrictCharset(true)`
+aktiviert die Prüfung für die lokale Sitzung und über `DatasetOptions` für
+den Datensatz. Sie meldet je Wert das erste Zeichen ausserhalb des
+Repertoires als `TEXT_CHARACTER_OUTSIDE_REPERTOIRE`. Ein unzulässiges
+Steuerzeichen im selben Wert hat Vorrang. Die vier Argumente sind
+Unicode-Codepunkt, Originalzeichen, Position ab 1 wie bei Steuerzeichen
+und Beschreibung des Zeichenvorrats mit Normstelle.
+
+In 2.3 gilt Anhang B und der Schweregrad `ERROR`. In 2.4 gilt der
+Zeichensatz des deklarierenden Modells oder ersatzweise Anhang D und
+der Schweregrad `INFO`. Kann die Laufzeit einen expliziten Modellzeichensatz
+nicht prüfen, bleibt diese Prüfung im strengen Modus offen.
 
 Wenn die wirksame Regel für den Behälter oder das Objekt `INTERLIS.UUIDOID` vorgibt,
 prüft der Validator auch transferlokale Kennungen aus der Quelle auf
@@ -316,8 +332,10 @@ Ordinaten, Komponenten und Linienattribute. AREA verwendet intakte
 Flächen für nachweisbare Überlappungen. Wenn Flächen fehlen, bleiben
 die davon abhängigen Lückenaussagen offen.
 
-Der Bericht zählt alle erkannten Verstösse und behält standardmässig höchstens
-200 Beispiele mit Datenpfad und Modellherkunft. Die Sitzung behält keine
+`ValidationReport` und `DatasetValidationSession.Findings` zählen alle
+Diagnosen in `detectedDiagnostics()` und nur Fehler in `detectedViolations()`.
+Hinweise ändern das Prüfergebnis nicht. Standardmässig bleiben höchstens
+200 Beispiele mit Datenpfad und Modellherkunft erhalten. Die Sitzung behält keine
 Objektliste. Reader können für ihr Transferprotokoll eigene Identitätsmengen
 halten. Die Tiefe des SDK-Wertbaums ist von der XML-Tiefengrenze der Reader
 getrennt. Einzelne Werte sowie Modell- und Ausdrucksauswertung können
@@ -327,7 +345,7 @@ weiterhin technische Implementierungsgrenzen erreichen.
 
 `LocalValidator.session(plan, options, sink)` und
 `DatasetValidator.session(plan, options, storage, sink)` liefern jede
-festgestellte Verletzung genau einmal synchron an den angegebenen
+festgestellte Diagnose genau einmal synchron an den angegebenen
 `ValidationDiagnosticSink`. Die Reihenfolge entspricht der Feststellung,
 einschliesslich der Prüfungen in `finish`. Die Grenze
 `ValidationOptions.maxDiagnosticExamples` gilt nur für die im Bericht und
@@ -341,9 +359,12 @@ Abschlussstatus und offene Prüfungen ergeben sich aus dem Bericht.
 Dateiformate, Ressourcenverwaltung und die Darstellung eines Abbruchs
 liegen beim Host.
 
-Die öffentliche Java-API bleibt bei `0.23`. Die Schnittstelle und die beiden
-Überladungen sind additive Erweiterungen. Bestehende Aufrufe, Berichte,
-Diagnosecodes und das JSON-Format der CLI bleiben kompatibel.
+Die öffentliche Java-API bleibt bei `0.23`. Die bisherigen Konstruktoren
+und Zugriffsmethoden von `ValidationOptions`, `ValidationReport` und
+`DatasetValidationSession.Findings` bleiben binär kompatibel. Bei erneuter
+Kompilierung sind Record-Patterns um die neue Komponente und erschöpfende
+Switches über `ValidationCode` um den neuen Code zu ergänzen. Der
+Compiler-Diagnosekatalog bleibt unverändert.
 
 ## Datensatzvalidierung
 

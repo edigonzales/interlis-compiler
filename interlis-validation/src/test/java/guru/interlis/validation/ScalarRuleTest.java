@@ -1,5 +1,6 @@
 package guru.interlis.validation;
 
+import guru.interlis.diagnostics.Severity;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.CompiledSchema;
 import guru.interlis.model.QualifiedName;
@@ -91,24 +92,78 @@ class ScalarRuleTest {
     }
 
     @Test
-    void reportsRepertoireCoverageAndChecksExplicitModelCharset() {
-        var ascii = new Fixture(HEADER + """
+    void assumesAnExtendedRepertoireUnlessStrictCheckingIsRequested() {
+        for (var version : List.of("2.3", "2.4")) {
+            var model = HEADER.replace("2.4", version) + """
+                    TOPIC T = CLASS Item = value : TEXT*4; END Item; END T;
+                    END Checks.
+                    """;
+            var fixture = new Fixture(model);
+            var strict = new Fixture(model, ValidationOptions.defaults().withStrictCharset(true).withNumericRounding(false));
+            var values = Map.<String, TransferValue>of("value", text("au\u0308🥳"));
+            var standard = fixture.validate(values);
+            assertTrue(standard.examples().isEmpty());
+            assertTrue(standard.coverage().unsupportedValues().isEmpty());
+            var report = strict.validate(values);
+            boolean legacy = version.equals("2.3");
+            assertEquals(legacy ? 1 : 0, report.detectedViolations());
+            assertEquals(1, report.detectedDiagnostics());
+            assertEquals(legacy ? ValidationReport.Result.FAILED_CHECKED_SCOPE : ValidationReport.Result.PASSED_CHECKED_SCOPE,
+                    report.result());
+            assertEquals(List.of(TEXT_CHARACTER_OUTSIDE_REPERTOIRE), codes(report));
+            var diagnostic = report.examples().getFirst();
+            assertEquals(legacy ? Severity.ERROR : Severity.INFO, diagnostic.severity());
+            assertEquals(List.of("U+0308", "\u0308", "3"), diagnostic.arguments().subList(0, 3));
+            assertTrue(diagnostic.message().contains(legacy ? "Annex B" : "Annex D"));
+            assertTrue(report.coverage().unsupportedValues().isEmpty());
+            assertEquals(List.of(), codes(strict.validate(Map.of("value", text("aü«»")))));
+            assertEquals(legacy ? List.of(TEXT_CHARACTER_OUTSIDE_REPERTOIRE) : List.of(),
+                    codes(strict.validate(Map.of("value", text("ß")))));
+            var control = strict.validate(Map.of("value", text("🥳\t")));
+            assertEquals(List.of(TEXT_CHARACTER_NOT_ALLOWED), codes(control));
+            assertEquals(List.of("U+0009", "TEXT", "2"), control.examples().getFirst().arguments());
+        }
+    }
+
+    @Test
+    void usesTheDeclaredProcessingRepertoireForInformationalDiagnosticsIn24() {
+        var model = HEADER + """
                 CHARSET "US-ASCII";
-                TOPIC T = CLASS Item = value : TEXT*4; END Item; END T;
+                TOPIC T = CLASS Item = value : MTEXT*4; END Item; END T;
                 END Checks.
-                """);
-        var outsideDeclared = ascii.validate(Map.of("value", text("é")));
-        assertEquals(List.of(), codes(outsideDeclared));
-        assertEquals(List.of(new ValidationCoverage.RuleCount(ascii.item, ascii.field("value"),
-                ValidationCoverage.RuleFamily.VALUE_RANGE, 1)), outsideDeclared.coverage().unsupportedValues());
-        var defaultCharset = new Fixture(HEADER + """
-                TOPIC T = CLASS Item = value : TEXT*4; END Item; END T;
+                """;
+        var values = Map.<String, TransferValue>of("value", text("a\té"));
+        var standard = new Fixture(model).validate(values);
+        assertEquals(List.of(), codes(standard));
+        assertTrue(standard.coverage().unsupportedValues().isEmpty());
+        var strict = ValidationOptions.defaults().withStrictCharset(true);
+        var ascii = new Fixture(model, strict);
+        var report = ascii.validate(values);
+        assertEquals(0, report.detectedViolations());
+        assertEquals(List.of(TEXT_CHARACTER_OUTSIDE_REPERTOIRE), codes(report));
+        var info = report.examples().getFirst();
+        assertEquals(Severity.INFO, info.severity());
+        assertTrue(info.message().contains("CHARSET US-ASCII"));
+        assertEquals("U+00E9", info.arguments().getFirst());
+        assertEquals("3", info.arguments().get(2));
+        assertTrue(report.coverage().unsupportedValues().isEmpty());
+        assertEquals(List.of(TEXT_CHARACTER_NOT_ALLOWED), codes(ascii.validate(Map.of("value", text("é\u0081")))));
+        var utf8 = new Fixture(model.replace("US-ASCII", "UTF-8"), strict);
+        assertEquals(List.of(), codes(utf8.validate(Map.of("value", text("漢🥳\t")))));
+    }
+
+    @Test
+    void informationalExamplesDoNotHideLaterViolationsFromTheResult() {
+        var fixture = new Fixture(HEADER + """
+                TOPIC T = CLASS Item = label : TEXT; note : TEXT*2; END Item; END T;
                 END Checks.
-                """);
-        var outsideAnnex = defaultCharset.validate(Map.of("value", text("🥳")));
-        assertEquals(List.of(), codes(outsideAnnex));
-        assertEquals(List.of(new ValidationCoverage.RuleCount(defaultCharset.item, defaultCharset.field("value"),
-                ValidationCoverage.RuleFamily.VALUE_RANGE, 1)), outsideAnnex.coverage().unsupportedValues());
+                """, new ValidationOptions(1, true).withStrictCharset(true));
+        var mixed = fixture.validate(Map.of("label", text("漢"), "note", text("abc")));
+        assertEquals(List.of(TEXT_CHARACTER_OUTSIDE_REPERTOIRE), codes(mixed));
+        assertEquals(Severity.INFO, mixed.examples().getFirst().severity());
+        assertEquals(ValidationReport.Result.FAILED_CHECKED_SCOPE, mixed.result());
+        assertEquals(1, mixed.detectedViolations());
+        assertEquals(2, mixed.detectedDiagnostics());
     }
 
     @Test

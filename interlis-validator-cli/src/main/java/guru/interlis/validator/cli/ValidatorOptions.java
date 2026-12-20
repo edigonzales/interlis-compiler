@@ -14,7 +14,7 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
                         int maxDiagnostics, Optional<Path> log, Optional<Path> xtfLog) {
     enum Storage { MEMORY, MVSTORE, FILE_POOL }
 
-    private static final Set<String> FLAGS = Set.of("--help", "--version", "--offline", "--verbose", "--partial", "--json");
+    private static final Set<String> FLAGS = Set.of("--help", "--version", "--offline", "--verbose", "--partial", "--strict-charset", "--json");
     private static final Set<String> VALUES = Set.of("--repository", "--model", "--refdata", "--storage",
             "--temp-dir", "--max-diagnostics", "--log", "--xtflog");
     private static final Set<String> REPEATABLE = Set.of("--repository", "--model", "--refdata");
@@ -102,11 +102,12 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
     static String usage() {
         return """
                 Usage: interlis-validator [--repository LOCATION] [--model NAME] [--refdata FILE]
-                       [--offline] [--partial] [--storage memory|mvstore|file-pool] [--temp-dir DIRECTORY]
+                       [--offline] [--partial] [--strict-charset] [--storage memory|mvstore|file-pool] [--temp-dir DIRECTORY]
                        [--log FILE] [--xtflog FILE] [--max-diagnostics N] [--json] [--verbose] [--] FILE [FILE ...]
                        interlis-validator --help
                        interlis-validator --version [--json]
 
+                --strict-charset     Check the character repertoire (errors in 2.3, information in 2.4).
                 --log FILE           Write a full UTF-8 validation log.
                 --xtflog FILE        Write a full IliVErrors log in XTF 2.3.
                 --max-diagnostics N  Limit console and JSON examples only (default 200).

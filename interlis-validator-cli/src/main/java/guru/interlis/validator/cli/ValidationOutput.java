@@ -2,6 +2,7 @@ package guru.interlis.validator.cli;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import guru.interlis.diagnostics.Severity;
 import guru.interlis.model.SemanticGraph;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.validation.DataLocation;
@@ -70,7 +71,7 @@ final class ValidationOutput {
             if (!json) err.println(phase + ": " + (diagnosticCode == null ? "" : diagnosticCode + " ")
                     + message + (currentInput == null ? "" : " | " + currentInput));
         }
-        long total = messages.size() + violations;
+        long total = messages.size() + (provisional == null ? 0L : provisional.detectedDiagnostics());
         int shown = errors.size();
         if (provisional != null) {
             result.addProperty("violations", violations);
@@ -103,7 +104,7 @@ final class ValidationOutput {
         result.add("unchecked", unchecked);
         result.addProperty("objects", report.inspectedObjects());
         result.addProperty("violations", report.detectedViolations());
-        result.addProperty("diagnosticsTruncated", report.detectedViolations() > report.examples().size());
+        result.addProperty("diagnosticsTruncated", report.detectedDiagnostics() > report.examples().size());
         if (!json) {
             gaps.forEach(gap -> err.println("Unchecked: " + gap));
             err.println("Objects checked: " + report.inspectedObjects() + ", violations: " + report.detectedViolations()
@@ -171,6 +172,7 @@ final class ValidationOutput {
     static JsonObject jsonDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
         var result = new JsonObject();
         result.addProperty("code", diagnostic.code().name());
+        result.addProperty("severity", diagnostic.severity().name());
         result.addProperty("message", diagnostic.message());
         var arguments = new JsonArray();
         diagnostic.arguments().forEach(arguments::add);
@@ -228,7 +230,8 @@ final class ValidationOutput {
 
     static String textDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
         var rule = diagnostic.rule();
-        return diagnostic.code() + " " + diagnostic.message() + location(diagnostic.data(), graph)
+        var prefix = diagnostic.severity() == Severity.ERROR ? "" : diagnostic.severity() + " ";
+        return prefix + diagnostic.code() + " " + diagnostic.message() + location(diagnostic.data(), graph)
                 + " | model rule " + name(rule.declaration(), graph)
                 + rule.range().map(range -> " at " + range.source().value() + ":" + range.startOffset()).orElse("")
                 + diagnostic.relatedData().map(other -> " | related:" + location(other, graph)).orElse("")

@@ -333,16 +333,41 @@ ilivalidator 1.15.1 akzeptierte die
 [Naturgefahren-Lieferung und die Gegenproben](../development/validator-data-findings.md#naturgefahren)
 auch mit verschachtelten Innenrändern.
 
+## Zeichenvorrat von Textwerten in XTF
+
+<a id="xtf-decision-45"></a>**XTF 45. Der Validator akzeptiert standardmässig zusätzliche Zeichen. `--strict-charset` meldet sie in INTERLIS 2.3 als Fehler und in INTERLIS 2.4 als Hinweis.**
+
+**INTERLIS 2.3.** Zum Standardvorrat gehören die druckbaren ASCII-Zeichen
+von 32 bis 126 und die weiteren Zeichen aus
+[Anhang B, S. 98–100](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=98).
+Die Parteien können zusätzliche Zeichen vertraglich vereinbaren. Aus der
+UTF-8-Codierung lässt sich diese Vereinbarung nicht ablesen. Der Validator
+nimmt im Standardmodus einen entsprechenden Kontrakt an. Wer mit
+`--strict-charset` prüft, setzt den Standardvorrat ohne Erweiterungen voraus.
+
+**INTERLIS 2.4.** Das Modell legt mit `CHARSET` fest, welche Zeichen eine
+Software verarbeiten können muss. Fehlt die Angabe, gilt Anhang D.
+[§3.5, S. 34](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=34)
+unterscheidet diese Anforderung vom zulässigen Transferzeichenvorrat.
+[Anhang D, S. 134](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=134)
+sieht bei der Verarbeitung eines Zeichens ausserhalb dieses Vorrats einen
+Ersatz mit optionalem Hinweis vor und schliesst eine Fehlermeldung aus.
+Für die Prüfung bleibt der gelieferte Wert erhalten. Nur im strengen Modus
+gibt der Validator den Hinweis aus.
+
+Beide Modi prüfen die [Steuerzeichen gemäss XTF 42](#xtf-decision-42),
+die Textlänge und die sonstigen Typregeln. Der Reader decodiert den
+Transfer in beiden Fällen gleich. Die Prüfung normalisiert den Text
+nicht. So unterscheidet sie `ü` (U+00FC) von `u` mit nachfolgendem
+U+0308. Das zeigen die [Solothurner Gegenproben](../development/validator-data-findings.md#zeichenvorrat).
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1
 mit Unicode 17.0.0. Die Länge entspricht der Zahl der Zeichen mit
 kanonischer Kombinationsklasse 0 nach kanonischer Zerlegung. Ein Wert mit
 Länge 0 ist fachlich undefiniert. Die TEXT-/MTEXT-Steuerzeichenregel gilt unabhängig vom Repertoire.
-Ein expliziter Modellzeichensatz beschreibt, welche Zeichen eine Software
-verarbeiten können muss (2.4 §3.5.1). Liegt ein Zeichen ausserhalb dieses
-Repertoires oder des Standardrepertoires nach 2.3 Anhang B bzw. 2.4 Anhang D,
-bleibt die Repertoireprüfung ungeprüft. NAME folgt den reservierten Wörtern
+Für den Zeichenvorrat gilt [XTF 45](#xtf-decision-45). NAME folgt den reservierten Wörtern
 der Sprachversion, URI der URI-Syntax von RFC 2396 ohne Netzwerkzugriff.
 
 Numerische Transferwerte werden unverändert gegen inklusive Modellgrenzen

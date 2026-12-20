@@ -42,7 +42,8 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
             throw new WriteFailure(failure);
         }
         event("Info", "interlis-validator " + ValidationOutput.versionString() + " started " + Instant.now()
-                + " scope=" + scope + " storage=" + options.storage(), null, new JsonObject());
+                + " scope=" + scope + " storage=" + options.storage()
+                + " strictCharset=" + options.has("--strict-charset"), null, new JsonObject());
         options.primary().forEach(path -> input("PRIMARY", cwd.resolve(path).normalize()));
         options.reference().forEach(path -> input("REFERENCE", cwd.resolve(path).normalize()));
         options.models().forEach(name -> info("Requested model " + name));

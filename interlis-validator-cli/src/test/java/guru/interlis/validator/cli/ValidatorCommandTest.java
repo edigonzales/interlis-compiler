@@ -29,6 +29,61 @@ class ValidatorCommandTest {
     @TempDir Path directory;
 
     @Test
+    void strictCharsetRejectsOnlyTheOriginalDecomposedTextIn23() throws Exception {
+        model(directory, "2.3", "");
+        write("data.xtf", legacy("<name>au&#x308;</name>"));
+        var standard = run("--json", "--offline", "data.xtf");
+        assertCompleted(standard, 0, 0);
+        assertTrue(standard.json().getAsJsonArray("diagnostics").isEmpty());
+        var result = run("--json", "--offline", "--strict-charset", "--log", "run.log",
+                "--xtflog", "errors.xtf", "data.xtf");
+        assertCompleted(result, 1, 1);
+        var error = result.json().getAsJsonArray("diagnostics").get(0).getAsJsonObject();
+        assertEquals("ERROR", error.get("severity").getAsString());
+        assertEquals("TEXT_CHARACTER_OUTSIDE_REPERTOIRE", error.get("code").getAsString());
+        assertEquals("U+0308", error.getAsJsonArray("arguments").get(0).getAsString());
+        assertTrue(Files.readString(directory.resolve("run.log")).contains("COMBINING DIAERESIS"));
+        var entry = logEntries().stream().filter(e -> field(e, "Type").equals("Error")).findFirst().orElseThrow();
+        assertEquals("Checks.Data.Item.name", field(entry, "IliQName"));
+        assertEquals("one", field(entry, "Tid"));
+        assertEquals(error.get("arguments"), details(entry).get("arguments"));
+        assertValidLog();
+        write("data.xtf", legacy("<name>aü</name>"));
+        assertCompleted(run("--json", "--offline", "--strict-charset", "data.xtf"), 0, 0);
+    }
+
+    @Test
+    void strictCharsetInformationIn24IsBoundedInJsonAndCompleteInBothLogs() throws Exception {
+        model(directory, "2.4", "note : MTEXT;");
+        write("data.xtf", """
+                <i:transfer xmlns:i="http://www.interlis.ch/xtf/2.4/INTERLIS"
+                  xmlns:m="http://www.interlis.ch/xtf/2.4/Checks">
+                  <i:headersection><i:models><i:model>Checks</i:model></i:models><i:sender>test</i:sender></i:headersection>
+                  <i:datasection><m:Data i:bid="basket"><m:Item i:tid="one">
+                    <m:name>漢</m:name><m:note>„Titel“</m:note>
+                  </m:Item></m:Data></i:datasection>
+                </i:transfer>
+                """);
+        var result = run("--json", "--offline", "--strict-charset", "--max-diagnostics", "1",
+                "--log", "run.log", "--xtflog", "errors.xtf", "data.xtf");
+        assertCompleted(result, 0, 0);
+        var json = result.json();
+        assertTrue(json.get("diagnosticsTruncated").getAsBoolean());
+        assertEquals(1, json.getAsJsonArray("diagnostics").size());
+        assertEquals("INFO", json.getAsJsonArray("diagnostics").get(0).getAsJsonObject().get("severity").getAsString());
+        assertEquals(2, Files.readAllLines(directory.resolve("run.log")).stream()
+                .filter(line -> line.startsWith("INFO TEXT_CHARACTER_OUTSIDE_REPERTOIRE ")).count());
+        var entries = logEntries().stream().filter(e -> e.getElementsByTagName("IliQName").getLength() > 0).toList();
+        assertEquals(List.of("Checks.Data.Item.name", "Checks.Data.Item.note"),
+                entries.stream().map(e -> field(e, "IliQName")).toList());
+        for (var entry : entries) {
+            assertEquals("Info", field(entry, "Type"));
+            assertEquals("TEXT_CHARACTER_OUTSIDE_REPERTOIRE", details(entry).get("code").getAsString());
+        }
+        assertValidLog();
+    }
+
+    @Test
     void writesAllFindingsToBothLogsWhileKeepingJsonBoundedAcrossStores() throws Exception {
         model(directory, "2.3", "number : 0..10; UNIQUE name;");
         write("data.xtf", legacy("<name>same</name><number>bad&amp;&lt;&#x81;</number>")

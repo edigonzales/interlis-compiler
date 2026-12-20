@@ -271,14 +271,81 @@ dasselbe Objektpaar mit unterschiedlichen Diagnosen ab.
 
 ## Offene Prüfungen
 
-31 Lieferungen haben bei uns keine nachgewiesene Verletzung, aber den
-Status `incomplete` mit `Unsupported value in VALUE_RANGE`. ilivalidator
-akzeptiert alle 31. Betroffen sind 22 kommunale Nutzungsplanungen im
-Publikationsmodell sowie Karst, Religionsgemeinschaften, Agglomerationsprogramme,
-Planregister, Richtplan, Strassenlärm, Fischerei, Waldmassnahmen und
-Waldwanderung. Der Bericht nennt für diese offenen Regeln keine Objektstelle.
+Im Benchmark auf `7cd93c6e` endeten 31 Lieferungen ohne nachgewiesene
+Verletzung mit `incomplete` und `Unsupported value in VALUE_RANGE`.
+ilivalidator 1.15.1 akzeptierte alle 31 ohne Warnung. Die 37 gruppierten
+Meldungen enthielten keine Objektstelle. Die [Nachprüfung des Zeichenvorrats](#zeichenvorrat)
+ordnet sie den einzelnen Textwerten zu.
 
 Auch bei 107 fachlich abgelehnten Dateien bleiben Prüfungen offen.
 Bei den 104 Lieferungen des Nutzungsplanungsmodells von 2017 betrifft das
 `Missing runtime context for CARDINALITY`. Die Zählung der Ablehnungen
 hat Vorrang vor der Zählung offener Fälle.
+
+### Zeichenvorrat
+
+Die Nachprüfung vom 20. Dezember 2026 verwendete dieselben 31 XTF-2.3-Dateien
+mit geprüften SHA-256-Summen und denselben lokalen Modellen. Auf `de4a235f`
+liessen sich alle offenen Anwendungen auf 11 989 TEXT- und 71 MTEXT-Werte
+mit insgesamt 23 unterschiedlichen Zeichen ausserhalb von Anhang B zurückführen.
+Ein Text zählt bei jedem Vorkommen einmal, auch wenn mehrere Zeichen abweichen.
+
+| Lieferung | Betroffene Werte | Attribut und Beispiele |
+|---|---:|---|
+| Strassenlärm | 11 155 | `Beurteilung` mit kombinierenden Umlautpunkten U+0308 |
+| Nutzungsplanung, 22 Gemeinden im Publikationsmodell 2020 | 479 | 477 × `OffiziellerTitel`, einmal `Typ_Bezeichnung` mit `–` und einmal `Bemerkungen` mit `²` |
+| Karst | 324 | `Lithostratigraphische_Formation` mit `彦`, `瑮` und `慆` |
+| Richtplan | 38 | `Dokumente` mit Anführungszeichen und Aufzählungszeichen |
+| Agglomerationsprogramme | 25 | `Beschreibung` mit `–` |
+| Waldwanderung | 18 | `Name` mit `–` oder `’` |
+| Religionsgemeinschaften | 12 | `Name`, `Kontaktperson`, `religioese_Tradition` und `Bemerkungen`, etwa mit `ō`, `Ş` oder `ğ` |
+| Fischerei | 4 | `Beschreibung` mit `’` |
+| Waldmassnahmen | 4 | `Besonderheiten` mit `Ã` und teilweise `¤` |
+| Planregister | 1 | `Bezeichnung` mit `„Linde“ GB Nr. 65` |
+| **Total** | **12 060** | |
+
+Mit [XTF 45](../contracts/norm-decisions.md#xtf-decision-45) bestehen alle
+31 Originale die Standardprüfung. Mit `--strict-charset` lehnt der Validator
+alle 31 ab. Er meldet je betroffenem Wert das erste abweichende Zeichen
+mit `TEXT_CHARACTER_OUTSIDE_REPERTOIRE`. In beiden Modi bleibt keine
+Prüfung dieser Lieferungen offen. Die ursprüngliche Benchmarkstatistik
+bleibt unverändert.
+
+**Strassenlärm.** Bei `Belastung` mit TID
+`9895eb19-d477-457c-bcfa-ce30ce331e0c` beginnt `Beurteilung` mit
+`Planungswert überschritten`. Auf das `u` an Position 14 folgt U+0308.
+Das optisch gleiche `ü` (U+00FC) steht in Anhang B. In einer Kontrollkopie
+wurden ausschliesslich die 11 155 Folgen U+0075 U+0308 durch U+00FC ersetzt.
+Die strenge Prüfung wechselt von 11 155 Fehlern auf `passed`. Beim
+Original enthielten Textlog und IliVErrors-Log je 11 155 Befunde. Die
+JSON-Ausgabe zeigte mit der Standardgrenze 200 Beispiele.
+
+**Nutzungsplanung 2430.** Bei TID `f217acc0-8d8a-49a7-98d6-ff426de1fc86`
+steht unter `/Dokumente[1]/OffiziellerTitel` der Wert
+`Welschenrohr: Teilzonen- und Erschliessungsplan „Schürmatten“`.
+Das erste abweichende Zeichen ist U+201E an Position 49. In der Kontrollkopie
+wurden acht Paare U+201E und U+201C durch `«` und `»` ersetzt. Damit
+verschwinden alle acht Fehler der strengen Prüfung. ilivalidator 1.15.1
+akzeptierte bei beiden Gegenproben Original und Kontrollkopie.
+
+**Datenqualität.** `Calcaires 彦 Humerlais` (Karst, TID `35812`) und
+`Alte StreifschÃ¤den` (Waldmassnahmen, TID `efab6900-d6ef-4e97-b2ee-b51447b0bc68`)
+deuten auf frühere Codierungsprobleme hin. Dagegen ist `Zen Dōjō Kriegstetten`
+(Religionsgemeinschaften, TID `91`) eine plausible Schreibweise. Die
+Zeichenprüfung allein erlaubt keine Aussage über die beabsichtigte Schreibweise.
+
+**Isolierte Gegenprobe.** Ein Modell mit `name : MANDATORY TEXT*8` trennt
+die Prüfung des Zeichenvorrats von der Längen- und Steuerzeichenprüfung.
+Die [Textprüfung in iox-ili 1.24.6](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/src/main/java/ch/interlis/iox_j/validator/Validator.java#L4892-L4908)
+prüft die Maximallänge und bei TEXT Tabulator, Wagenrücklauf und Zeilenvorschub.
+
+| Eingabe in XTF 2.3 | Standard | `--strict-charset` | ilivalidator 1.15.1 |
+|---|---|---|---|
+| `ü` als U+00FC | passed | passed | passed |
+| U+0075 U+0308, `„A“` oder `漢` (je separat) | passed | rejected | passed |
+| `a&#9;b` oder `123456789` (je separat) | rejected | rejected | rejected |
+
+Beim Tabulator erkennt bereits der XTF-Reader den Darstellungsfehler
+im einzeiligen TEXT. Der Validator meldet `MALFORMED_TRANSFER_VALUE`.
+Die Bereichsprüfung dieses beschädigten Werts bleibt offen. Bei neun
+Zeichen meldet der Validator in beiden Modi `TEXT_TOO_LONG`.

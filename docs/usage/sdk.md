@@ -78,6 +78,13 @@ expliziten Speicher, etwa `InMemoryValidationStorage` oder das optionale
 `MvStoreValidationStorage`. Beispiele und Verhaltensgrenzen stehen im
 [Transfer- und Validierungsvertrag](../contracts/transfer-and-validation.md).
 
+Mit `ValidationOptions.defaults().withStrictCharset(true)` aktivierst du
+die [Prüfung des Zeichenvorrats](validator.md#zeichenvorrat-prüfen).
+Übergib die Optionen direkt an `LocalValidator` oder als ersten Parameter
+von `new DatasetOptions(options, DatasetScope.SUPPLIED_DATASET)`.
+`report.detectedDiagnostics()` zählt auch die Hinweise für INTERLIS 2.4.
+`report.detectedViolations()` zählt ausschliesslich Fehler.
+
 Für alle Befunde kannst du der Sitzung einen `ValidationDiagnosticSink`
 übergeben. Dieser Aufruf schreibt jeden Befund sofort und behält höchstens
 200 Beispiele im Bericht.

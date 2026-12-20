@@ -1,6 +1,6 @@
 package guru.interlis.validation;
 
-/** Stable codes for data violations. */
+/** Stable codes for validation diagnostics. */
 public enum ValidationCode {
     /** A supplied value has no interpretation in its transfer encoding. */
     MALFORMED_TRANSFER_VALUE,
@@ -18,5 +18,7 @@ public enum ValidationCode {
     DATASET_UNIQUE_DUPLICATE, EXISTENCE_TARGET_MISSING,
     SET_CONSTRAINT_FALSE, PLAUSIBILITY_CONSTRAINT_FALSE, INVALID_FORMATTED_VALUE, DERIVED_VALUE_MISMATCH,
     GEOMETRY_DEGENERATE_SEGMENT, GEOMETRY_INVALID_ARC, GEOMETRY_RING_NOT_CLOSED, GEOMETRY_SELF_INTERSECTION,
-    GEOMETRY_HOLE_OUTSIDE_SHELL, GEOMETRY_INTERIOR_DISCONNECTED, GEOMETRY_AREA_OVERLAP, GEOMETRY_BOUNDARY_MISMATCH, GEOMETRY_GAP
+    GEOMETRY_HOLE_OUTSIDE_SHELL, GEOMETRY_INTERIOR_DISCONNECTED, GEOMETRY_AREA_OVERLAP, GEOMETRY_BOUNDARY_MISMATCH, GEOMETRY_GAP,
+    /** First character outside the selected repertoire, an error in 2.3 and informational in 2.4. */
+    TEXT_CHARACTER_OUTSIDE_REPERTOIRE
 }

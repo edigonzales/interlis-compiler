@@ -119,7 +119,7 @@ final class ValidatorCommand {
             case ValidationPlanningResult.Rejected rejected ->
                     throw new Failure(5, output.phase, rejected.problems().toString());
         };
-        var local = new ValidationOptions(options.maxDiagnostics(), true);
+        var local = new ValidationOptions(options.maxDiagnostics(), true, options.has("--strict-charset"));
         var dataset = new DatasetOptions(local, output.scope);
         var coverage = new ActiveCoverage(plan);
         ValidationReport report;

@@ -85,6 +85,27 @@ Die Reader prüfen weiterhin XML-Tiefe, einzelne Werte und Parserfortschritt.
 Die Validierung meldet noch bestehende Grenzen der Zahlen- und
 Ausdrucksverarbeitung als technische Fehler.
 
+## Zeichenvorrat prüfen
+
+```sh
+interlis-validator --strict-charset --log zeichenvorrat.log daten.xtf
+```
+
+Ohne diese Option akzeptiert der Validator zusätzliche Zeichen ohne
+Hinweis oder offene Prüfung. In INTERLIS 2.3 setzt er dabei einen
+entsprechenden Kontrakt voraus. `--strict-charset` prüft den
+[Zeichenvorrat gemäss XTF 45](../contracts/norm-decisions.md#xtf-decision-45).
+
+| Version | Geprüfter Zeichenvorrat | Folge einer Abweichung |
+|---|---|---|
+| 2.3 | Standardvorrat gemäss Anhang B | Fehler, Exitcode 1 bei abgeschlossener Prüfung |
+| 2.4 | `CHARSET` des Modells, sonst Anhang D | Hinweis ohne Einfluss auf den Exitcode |
+
+`TEXT_CHARACTER_OUTSIDE_REPERTOIRE` nennt die erste abweichende Stelle
+je Wert. Die Position zählt Unicode-Codepunkte ab 1. Der Validator behält
+die Originalschreibweise bei. Unzulässige Steuerzeichen und zu lange
+Texte sind in beiden Modi Fehler.
+
 ## Vollständige Logdateien
 
 ```sh
@@ -93,7 +114,7 @@ interlis-validator --log pruefung.log --xtflog fehler.xtf \
 ```
 
 Das Beispiel liefert höchstens zehn Diagnosen auf stdout. Beide Dateien
-enthalten alle erkannten Verletzungen in der Reihenfolge ihrer Feststellung.
+enthalten alle Fehler und Hinweise in der Reihenfolge ihrer Feststellung.
 Du kannst jede Option auch einzeln verwenden. Ohne diese Optionen entstehen
 keine Logdateien.
 
@@ -176,8 +197,10 @@ Bei erreichtem Abschluss liefert sie Exitcode 1, `completed: true` und
 die festgestellten Wertbefunde. Offene Regelanwendungen erscheinen
 in `unchecked`. Nach abgeschlossenem
 Datenlauf folgen `objects` (geprüfte Primärobjekte), `violations`, `diagnosticsTruncated`,
-`diagnostics` und `unchecked`. Ein Diagnosebeispiel enthält den Code und die
-Meldung sowie bei Datenbefunden `arguments`, `location`, `ruleLocation` und
+`diagnostics` und `unchecked`. `violations` zählt nur Fehler. Hinweise
+belegen ebenfalls einen Platz unter den Diagnosebeispielen und zählen
+für `diagnosticsTruncated`. Ein Diagnosebeispiel enthält den Code und die
+Meldung sowie bei Datenbefunden `severity` (`ERROR` oder `INFO`), `arguments`, `location`, `ruleLocation` und
 `relatedLocations`. Ein `MALFORMED_TRANSFER_VALUE`-Befund nennt in
 `location` die Eingabe als `input`, verfügbare XML-Positionen als `line`
 und `column` und gegebenenfalls die betroffene Referenzkomponente als

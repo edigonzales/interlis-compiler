@@ -85,6 +85,7 @@ public final class ValidationSession implements AutoCloseable {
     private long objects;
     private final ValidationDiagnosticSink sink;
     private long violations;
+    private long diagnostics;
 
     ValidationSession(ValidationPlan plan, ValidationOptions options, ValidationDiagnosticSink sink) {
         this.sink = sink;
@@ -279,12 +280,12 @@ public final class ValidationSession implements AutoCloseable {
     }
 
     DatasetValidationSession.Findings findings() {
-        return new DatasetValidationSession.Findings(violations, examples);
+        return new DatasetValidationSession.Findings(violations, diagnostics, examples);
     }
 
     private ValidationReport completedReport(List<DatasetRuleCoverage> datasetCoverage, Optional<DatasetScope> scope) {
         var report = new ValidationReport(violations == 0 ? PASSED_CHECKED_SCOPE : FAILED_CHECKED_SCOPE,
-                baskets, objects, violations, examples,
+                baskets, objects, violations, diagnostics, examples,
                 new ValidationCoverage(counts(checked), plan.uncheckedRules(), counts(incomplete),
                         counts(missingRuntime), counts(unsupported),
                         unavailableFamilies(),
@@ -601,8 +602,15 @@ public final class ValidationSession implements AutoCloseable {
             }
             return Optional.empty();
         }
-        var coverage = ScalarRules.check(plan, objectContext::checkCancellation, rules, actual, textLength, field.slot().attribute().languageVersion(),
-                field.charset(), (code, arguments) -> violation(object, pending, field.slot().attribute(), code, arguments));
+        var attribute = field.slot().attribute();
+        var coverage = ScalarRules.check(plan, objectContext::checkCancellation, rules, actual, textLength,
+                attribute.languageVersion(), field.charset(), options.strictCharset(), (code, arguments) -> {
+                    var severity = code == TEXT_CHARACTER_OUTSIDE_REPERTOIRE && attribute.languageVersion() == LanguageVersion.ILI24
+                            ? Severity.INFO : Severity.ERROR;
+                    if (needsDiagnostic(severity)) {
+                        emitDiagnostic(object, pending.path(), attribute, code, arguments, severity);
+                    }
+                });
         if (coverage != ScalarRules.Coverage.NOT_APPLICABLE) {
             count(coverage == ScalarRules.Coverage.CHECKED ? checked : unsupported, pending, VALUE_RANGE);
         }
@@ -1188,20 +1196,20 @@ public final class ValidationSession implements AutoCloseable {
     private void violation(TransferObject object, PendingValue pending, Symbol declaration,
                            ValidationCode code, List<String> arguments) {
         if (needsDiagnostic()) {
-            emitViolation(object, pending.path(), declaration, code, arguments);
+            emitDiagnostic(object, pending.path(), declaration, code, arguments, Severity.ERROR);
         }
     }
 
     private void violation(TransferObject object, ValuePath at, Symbol declaration,
                            ValidationCode code, List<String> arguments) {
         if (needsDiagnostic()) {
-            emitViolation(object, at, declaration, code, arguments);
+            emitDiagnostic(object, at, declaration, code, arguments, Severity.ERROR);
         }
     }
 
-    private void emitViolation(TransferObject object, ValuePath at, Symbol declaration,
-                                     ValidationCode code, List<String> arguments) {
-        emit(new ValidationDiagnostic(code, Severity.ERROR, location(object, ValuePath.steps(at)),
+    private void emitDiagnostic(TransferObject object, ValuePath at, Symbol declaration,
+                                ValidationCode code, List<String> arguments, Severity severity) {
+        emit(new ValidationDiagnostic(code, severity, location(object, ValuePath.steps(at)),
                 ruleLocation(plan.ref(declaration.id()), declaration.origin()), arguments));
     }
 
@@ -1230,7 +1238,12 @@ public final class ValidationSession implements AutoCloseable {
     }
 
     private boolean needsDiagnostic() {
-        violations = Math.incrementExact(violations);
+        return needsDiagnostic(Severity.ERROR);
+    }
+
+    private boolean needsDiagnostic(Severity severity) {
+        diagnostics = Math.incrementExact(diagnostics);
+        if (severity == Severity.ERROR) violations = Math.incrementExact(violations);
         return sink != null || examples.size() < options.maxDiagnosticExamples();
     }
 
