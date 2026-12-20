@@ -286,8 +286,11 @@ Bei `WITHOUT OVERLAPS` erlaubt die JTS-Engine für INTERLIS 2.3 und 2.4
 Kontakte an gemeinsamen Segmentendpunkten eines Linienzugs. Der Punkt
 muss in beiden Durchgängen als Stützpunkt vorliegen. Für Schnitte im
 Segmentinneren gilt die bestehende Prüfung einschliesslich der Toleranz
-für bestimmte Bogenüberschneidungen. Flächenränder haben eigene
-Topologieregeln. Die [Normauslegung](norm-decisions.md#gemeinsame-segmentendpunkte-bei-linienzügen)
+für bestimmte Bogenüberschneidungen. Für [gemeinsame Flächenränder](norm-decisions.md#xtf-decision-43)
+gilt die Modellauflösung nicht als Fangtoleranz. Bei
+`GEOMETRY_SELF_INTERSECTION` und `GEOMETRY_BOUNDARY_MISMATCH` verwendet
+die Diagnose die konkrete Erklärung des Geometriebefunds, sofern diese
+mit einem räumlichen Nachweis vorliegt. Die [Normauslegung](norm-decisions.md#gemeinsame-segmentendpunkte-bei-linienzügen)
 dokumentiert die Kompatibilitätsentscheidung.
 
 Die Funktionen `INTERLIS_ext.areAreas2` und `INTERLIS_ext.areAreas3` des

@@ -35,6 +35,15 @@ import static guru.interlis.validation.jts.internal.CurveSegment.Point;
 import static guru.interlis.validation.jts.internal.TransferGeometryAdapter.*;
 
 final class CurveValidity {
+    private static final String BOUNDARY_CONTACT =
+            "Boundary segments intersect at a position that is not a shared support point.";
+    private static final String REPEATED_INTERVAL =
+            "The surface boundary traverses the same line interval more than once.";
+    private static final String SPLIT_BOUNDARY =
+            "Adjacent AREA boundaries must have identical segmentation. "
+                    + "A support point is missing on the neighbouring boundary.";
+    private static final String LINE_CONTACT = "Segments meet away from a common support position";
+
     private final GeometryEngine.Input input;
     private final GeometryEngine.Control control;
     private GeometryEngine.Input relatedSource;
@@ -518,15 +527,16 @@ final class CurveValidity {
                     hits.stream().filter(hit -> sharedContact(a, b, hit))
                             .map(CurveIntersections.Hit::point).forEach(allowed::add);
                 }
-                var conflict = conflicts(a.curve(), b.curve(), hits, allowed);
+                var conflict = conflicts(a.curve(), b.curve(), hits, allowed, line);
                 conflict.hit().ifPresent(hit -> {
                     if (hit.kind() == CurveIntersections.Kind.CONTACT && hit.point().isExact()) {
                         var paths = contacts.computeIfAbsent(hit.point(), ignored -> new LinkedHashSet<>());
                         paths.add(b.path());
                         paths.add(a.path());
                     } else {
-                        invalid(b.path(), a.path(), GEOMETRY_SELF_INTERSECTION,
-                                conflict.detail(), kind(hit), hit.point());
+                        var detail = !line && hit.kind() == CurveIntersections.Kind.OVERLAP
+                                ? REPEATED_INTERVAL : conflict.detail();
+                        invalid(b.path(), a.path(), GEOMETRY_SELF_INTERSECTION, detail, kind(hit), hit.point());
                     }
                 });
             }
@@ -536,7 +546,7 @@ final class CurveValidity {
             var first = locations.next();
             var related = new ArrayList<DataLocation>();
             locations.forEachRemaining(path -> related.add(dataPath(input, path)));
-            invalid(first, GEOMETRY_SELF_INTERSECTION, "Segments meet away from a common support position",
+            invalid(first, GEOMETRY_SELF_INTERSECTION, line ? LINE_CONTACT : BOUNDARY_CONTACT,
                     related, INTERSECTION, point);
         });
     }
@@ -598,13 +608,16 @@ final class CurveValidity {
                         pair.contact(left, right, hit.point());
                     }
                 }
-                var conflict = conflicts(left.curve(), right.curve(), result.hits(), allowed);
+                var conflict = conflicts(left.curve(), right.curve(), result.hits(), allowed, false);
                 if (conflict.hit().isPresent()) {
                     var hit = conflict.hit().orElseThrow();
                     boolean mismatch = hit.kind() == CurveIntersections.Kind.OVERLAP
                             || hit.kind() == CurveIntersections.Kind.CONTACT;
                     var finding = code == GEOMETRY_AREA_OVERLAP && mismatch ? GEOMETRY_BOUNDARY_MISMATCH : code;
-                    invalid(right.path(), left.path(), finding, conflict.detail(), kind(hit), hit.point());
+                    var detail = allowShared && hit.kind() == CurveIntersections.Kind.OVERLAP
+                            && left.curve() instanceof CurveSegment.Straight && right.curve() instanceof CurveSegment.Straight
+                            ? SPLIT_BOUNDARY : conflict.detail();
+                    invalid(right.path(), left.path(), finding, detail, kind(hit), hit.point());
                 }
                 conflict.lens().ifPresent(lens -> {
                     pair.add(left, lens);
@@ -626,7 +639,7 @@ final class CurveValidity {
     }
 
     private Conflict conflicts(CurveSegment a, CurveSegment b, List<CurveIntersections.Hit> hits,
-                               Set<Point> allowed) {
+                               Set<Point> allowed, boolean line) {
         var unexpected = hits.stream().filter(h -> h.kind() != CurveIntersections.Kind.CONTACT
                 || !allowed.contains(h.point())).toList();
         if (unexpected.isEmpty()) {
@@ -639,7 +652,7 @@ final class CurveValidity {
         if (hits.size() != 2 || unexpected.size() != 1 || hit.kind() != CurveIntersections.Kind.CROSSING
                 || shared.isEmpty() || !(a instanceof CircularArc || b instanceof CircularArc)) {
             var detail = switch (hit.kind()) {
-                case CONTACT -> "Segments meet away from a common support position";
+                case CONTACT -> line ? LINE_CONTACT : BOUNDARY_CONTACT;
                 case CROSSING -> "Segments cross";
                 case OVERLAP -> "Segments share a boundary interval";
             };

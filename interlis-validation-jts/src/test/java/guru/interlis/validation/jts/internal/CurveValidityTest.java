@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static guru.interlis.validation.GeometryEngine.Check.*;
@@ -380,6 +381,23 @@ class CurveValidityTest {
     }
 
     @Test
+    void distinguishesRetracedEdgesFromSubMillimetreOffsetsOnTheMillimetreGrid() {
+        // Translated Waldplan coordinates. B lies on DA, C is about 0.113 mm away.
+        var a = "0.216,-0.280";
+        var b = "0.162,-0.210";
+        var c = "0.112,-0.145";
+        var d = "0,0";
+        var thin = new Surface(ring(a, c, d, a), List.of());
+        assertEquals(VALID, check(input(thin, GeometryKind.SURFACE, true, false, LanguageVersion.ILI23, "0.001")).status());
+        var retraced = new Surface(ring(a, b, c, d, a), List.of());
+        var result = check(input(retraced, GeometryKind.SURFACE, true, false, LanguageVersion.ILI23, "0.001"));
+        assertEquals(List.of(GEOMETRY_SELF_INTERSECTION, GEOMETRY_SELF_INTERSECTION), result.codes());
+        assertEquals(Set.of("The surface boundary traverses the same line interval more than once.",
+                        "Boundary segments intersect at a position that is not a shared support point."),
+                Set.copyOf(result.findings().stream().map(GeometryEngine.Finding::detail).toList()));
+    }
+
+    @Test
     void requiresMatchingCoverageEdgesAndPreservesBothOccurrences() {
         var first = new Surface(ring("0,0", "2,0", "2,2", "0,2", "0,0"), List.of());
         var adjacent = new Surface(ring("2,0", "4,0", "4,2", "2,2", "2,0"), List.of());
@@ -388,6 +406,9 @@ class CurveValidityTest {
         var mismatch = coverage(true, false, first, split);
         assertEquals(INVALID, mismatch.status());
         assertTrue(mismatch.codes().contains(GEOMETRY_BOUNDARY_MISMATCH));
+        assertTrue(mismatch.findings().stream().anyMatch(finding -> finding.detail().equals(
+                "Adjacent AREA boundaries must have identical segmentation. "
+                        + "A support point is missing on the neighbouring boundary.")));
         assertTrue(mismatch.findings().stream().allMatch(finding -> !finding.location().tid()
                 .equals(finding.relatedData().orElseThrow().tid())));
     }

@@ -280,6 +280,33 @@ So bleibt U+0081 auch in einem gültig UTF-8-codierten Text unzulässig.
 ilivalidator 1.15.1 akzeptierte die beiden betroffenen
 [Standortnamen der Solothurner Wanderwege](../development/validator-data-findings.md#steuerzeichen-in-standortnamen).
 
+## Gemeinsame Randintervalle und Koordinatengenauigkeit in XTF 2.3
+
+<a id="xtf-decision-43"></a>**XTF 43. Benachbarte AREA-Flächen teilen sich vollständig übereinstimmende Kurvenstücke. Ein Flächenrand darf dasselbe Intervall nicht mehrfach durchlaufen.**
+
+- Bei einer Gebietseinteilung muss jedes gemeinsame Kurvenstück auf beiden
+  Seiten in Geometrie und Linienattributen genau einem Kurvenstück entsprechen.
+  A–B–C auf der einen und C–A auf der anderen Seite verletzen diese Regel
+  auch dann, wenn B exakt im Innern der Strecke AC liegt
+  ([§2.8.13.3, S. 54–55](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=55)).
+- Innerhalb einer Fläche gilt das Schnitt- und Überlappungsverbot für alle
+  Linienzüge ihres Randes. Ein Rücklauf über ein bereits durchlaufenes
+  Intervall ist unzulässig. Bei einer zulässigen punktuellen Randberührung
+  muss der Kontakt auf beiden Seiten ein Stützpunkt sein
+  ([§2.8.13.1, S. 51–54](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=52)).
+
+**Auslegung zur Präzision.** Der Validator rundet gelieferte Stützpunkte
+standardmässig auf die Modellpräzision. Diese Auflösung ist keine
+Fangtoleranz. Der Validator rundet den berechneten Abstand eines Punktes
+zu einer Strecke nicht nochmals auf das Koordinatenraster. Auch
+`WITHOUT OVERLAPS` erlaubt keine solche Gleichsetzung. Die Toleranz für
+bestimmte Überschneidungen mit Kreisbögen bezieht sich auf die Pfeilhöhe
+([§2.8.12.2, S. 49–50](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=49)).
+
+ilivalidator 1.15.1 akzeptierte die beiden [Waldplan-Lieferungen](../development/validator-data-findings.md#waldplan-2461-und-2465).
+Die Prüfung der 39 Befunde bestätigt die Unterscheidung zwischen
+gemeinsamem Randintervall und punktueller Berührung.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

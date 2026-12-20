@@ -83,7 +83,7 @@ Bei den folgenden Beispielen meldet nur unser Validator Geometriefehler.
 
 | Lieferung | Objekt und betroffener Wert | Beobachtung |
 |---|---|---|
-| Waldplan 2461 und 2465 | `Waldfunktion.Geometrie`, z. B. `b4dd637e-4c17-4512-9837-b451aa558d28`, sowie `Waldplan_Grundstueck.Geometrie`, z. B. `7dc1113f-1206-4a8a-8ca5-7f655c66988d` | Gemeinsame Randintervalle, 24 bzw. 15 Verletzungen |
+| Waldplan 2461 und 2465 | `Waldfunktion.Geometrie`, z. B. `b4dd637e-4c17-4512-9837-b451aa558d28`, sowie `Waldplan_Grundstueck.Geometrie`, z. B. `7dc1113f-1206-4a8a-8ca5-7f655c66988d` | Randintervalle und Punktkontakte, 24 bzw. 15 Verletzungen |
 | Nutzungsplanung 2471, 2517, 2534 und 2579, Modell 2017 | `Grundnutzung.Geometrie`, z. B. `af334fc1-fc17-4505-93e4-86b5d1150c9c` | `GEOMETRY_BOUNDARY_MISMATCH` |
 | Nutzungsplanung 2519 und kantonal, jeweils beide Modellfassungen | `Erschliessung_Flaechenobjekt.Geometrie`, `01bd25a4-ba4f-40a6-be64-0fa4a7bdf0ce` bzw. `4bf5282a-d24b-4d35-a14d-a69e2c4d8b69` | Als Selbstschnitt gemeldetes gemeinsames Randintervall |
 | `ch.so.afu.naturgefahren.xtf` | `Fliesstiefen.Geometrie`, u. a. `f9303c48-e488-4c89-83b0-4f6aba2fa634`, erste Fläche, Ring 2 | Zwei Meldungen `GEOMETRY_HOLE_OUTSIDE_SHELL` wegen verschachtelter Löcher |
@@ -93,6 +93,31 @@ Ein separater Lauf mit erhöhtem Limit bestätigte jeweils die Gesamtzahl
 und zeigte in 2517, 2534 und 2579 weitere Randkonflikte. Die betroffenen
 Grundnutzungen tragen unter anderem die TIDs `fbd0d145-76c6-43ea-bb83-a8e8803e6139`,
 `17264d16-6b73-4141-9566-6e2c937d1aed` und `103d831b-d766-4077-b739-b42b5047abdf`.
+
+### Waldplan 2461 und 2465
+
+Die [XTF-Normentscheidung 43](../contracts/norm-decisions.md#xtf-decision-43)
+unterscheidet die folgenden Befunde. Die Zahlen zählen Segmentpaare.
+Dieselbe Lage kann in mehreren Klassen vorkommen.
+
+| Befund | 2461 | 2465 |
+|---|---:|---:|
+| Mehrfach durchlaufenes Intervall im selben Ring von `Waldplan_Grundstueck` oder `Auswertung` | 14 | 10 |
+| Unterschiedliche Segmentierung der gemeinsamen Grenze von `Waldfunktion`-Objekten | 7 | 5 |
+| Kontakt ohne gemeinsamen Stützpunkt | 3 | 0 |
+
+Beispiel aus 2461 in LV95 (Meter), Ring A–B–C–D–A
+
+| Punkt | E | N | Senkrechter Abstand zur Strecke DA |
+|---|---:|---:|---:|
+| A | 2596856.666 | 1215865.547 | 0 mm |
+| B | 2596856.612 | 1215865.617 | 0 mm |
+| C | 2596856.562 | 1215865.682 | 0,113 mm |
+| D | 2596856.450 | 1215865.827 | 0 mm |
+
+AB liegt vollständig auf DA. BC berührt DA in B, einem inneren Punkt
+von DA. Das sind zwei Befunde. C liegt trotz des Millimeterrasters
+ausserhalb der Geraden. Der Kontrollring A–C–D–A ohne B besteht die Prüfung.
 
 ### Gemeinsame Ablehnungen
 
