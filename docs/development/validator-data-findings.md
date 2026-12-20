@@ -11,7 +11,7 @@ Die Akzeptanz durch die Referenz entscheidet keine Normfrage.
 Bei allen 103 kommunalen `ch.so.arp.nutzungsplanung.kommunal_modell_2017.xtf`
 mit Gemeindenummer und bei `ch.so.arp.nutzungsplanung.kantonal_modell_2017.xtf`
 meldet interlis-java insgesamt 27 367 Mal `REFERENCE_TARGET_BASKET`. ilivalidator akzeptiert 103
-dieser Dateien. In Gemeinde 2617 meldet er eine Flächenüberlagerung.
+dieser Dateien. In [Gemeinde 2617](#gemeinde-2617) meldet er eine Flächenüberlagerung.
 
 Beispiel aus [Gemeinde 2549](https://data.geo.so.ch/files/2549.ch.so.arp.nutzungsplanung.kommunal_modell_2017.xtf)
 im Modell `SO_Nutzungsplanung_20171118`
@@ -85,7 +85,7 @@ Bei den folgenden Beispielen meldet nur unser Validator Geometriefehler.
 |---|---|---|
 | Waldplan 2461 und 2465 | `Waldfunktion.Geometrie`, z. B. `b4dd637e-4c17-4512-9837-b451aa558d28`, sowie `Waldplan_Grundstueck.Geometrie`, z. B. `7dc1113f-1206-4a8a-8ca5-7f655c66988d` | Randintervalle und Punktkontakte, 24 bzw. 15 Verletzungen |
 | Nutzungsplanung 2471, 2517, 2534 und 2579, Modell 2017 | `Grundnutzung.Geometrie`, z. B. `af334fc1-fc17-4505-93e4-86b5d1150c9c` | `GEOMETRY_BOUNDARY_MISMATCH` |
-| Nutzungsplanung 2519 und kantonal, jeweils beide Modellfassungen | `Erschliessung_Flaechenobjekt.Geometrie`, `01bd25a4-ba4f-40a6-be64-0fa4a7bdf0ce` bzw. `4bf5282a-d24b-4d35-a14d-a69e2c4d8b69` | Als Selbstschnitt gemeldetes gemeinsames Randintervall |
+| Nutzungsplanung 2519 und kantonal, jeweils beide Modellfassungen | `Erschliessung_Flaechenobjekt.Geometrie`, `01bd25a4-ba4f-40a6-be64-0fa4a7bdf0ce` bzw. `4bf5282a-d24b-4d35-a14d-a69e2c4d8b69` | `GEOMETRY_SELF_INTERSECTION` bei einem Rücklauf mit Punktkontakt bzw. einem flächenlosen Innenring |
 | `ch.so.afu.naturgefahren.xtf` | `Fliesstiefen.Geometrie`, u. a. `f9303c48-e488-4c89-83b0-4f6aba2fa634`, erste Fläche, Ring 2 | Zwei Meldungen `GEOMETRY_HOLE_OUTSIDE_SHELL` wegen verschachtelter Löcher |
 
 Bei 55 Lieferungen war die Diagnoseausgabe auf 200 Beispiele begrenzt.
@@ -119,6 +119,91 @@ AB liegt vollständig auf DA. BC berührt DA in B, einem inneren Punkt
 von DA. Das sind zwei Befunde. C liegt trotz des Millimeterrasters
 ausserhalb der Geraden. Der Kontrollring A–C–D–A ohne B besteht die Prüfung.
 
+### Nutzungsplanung
+
+Die Nachprüfung vom 20. Dezember 2026 mit interlis-java `7eebe1f2` ergab
+20 Geometriebefunde in neun XTF-Dateien. Wie beim Waldplan zählen wir
+Segmentpaare. ilivalidator 1.15.1 akzeptierte acht Originaldateien und
+lehnte nur die Lieferung aus 2617 ab. Alle betroffenen Segmente sind
+Geraden. Die Toleranz `WITHOUT OVERLAPS > 0.001` für bestimmte
+Überschneidungen mit Kreisbögen greift hier nicht. Die Beurteilung folgt
+[XTF-Normentscheidung 43](../contracts/norm-decisions.md#xtf-decision-43).
+Alle Koordinaten sind in LV95 (E, N) in Metern angegeben.
+
+#### Grundnutzung im Modell 2017
+
+`SO_Nutzungsplanung_20171118` definiert `Grundnutzung.Geometrie` als
+`AREA`. Gemeinsame Grenzstücke müssen auf beiden Seiten dieselben
+Stützpunkte haben. Im Publikationsmodell
+`SO_ARP_Nutzungsplanung_Publikation_20201005` ist das Attribut eine
+`SURFACE`. Dort entfällt diese zusätzliche Bedingung für Nachbarflächen.
+
+In jeder der fünf Gemeinden fehlt auf einer Seite genau ein Stützpunkt B.
+Die Tabelle nennt die Stelle, an der wir in der Kontrollkopie das lange
+Segment durch zwei Segmente ersetzt haben. Die letzte Spalte zählt
+`GEOMETRY_BOUNDARY_MISMATCH` im Original.
+
+| Gemeinde | TID der Grundnutzung ohne B | Ring / Segment | Ergänzter Punkt B | Befunde |
+|---|---|---|---|---:|
+| 2471 | `3ccbdd29-3b0a-44ea-87c7-be47a2633311` | 1 / 1 | (2605275.876, 1260047.510) | 2 |
+| 2517 | `1c004bae-c770-4291-9b31-fd28fbcc5f5e` | 3 / 52 | (2610840.124, 1226724.647) | 2 |
+| 2534 | `230301cb-d54a-40d3-8e6e-27e5658d073a` | 26 / 142 | (2609898.444, 1228020.557) | 2 |
+| 2579 | `024bea50-136e-4872-8010-092ecd7e948d` | 1 / 47 | (2630992.702, 1242100.281) | 4 |
+| 2617 | `e4f062db-339b-11ea-84f4-84a93e6c8258` | 1 / 552 | (2604977.387, 1248017.508) | 2 |
+
+In **2471** verläuft die Grenze der Grundnutzung
+`af334fc1-fc17-4505-93e4-86b5d1150c9c` in Ring 1 über die Segmente 816
+und 817 von A (2605276.185, 1260045.532) über B nach C
+(2605275.567, 1260049.488). Die Nachbarfläche verbindet C direkt mit A.
+B ist exakt der Mittelpunkt von AC. Auch in den vier anderen Gemeinden
+beträgt der Abstand von B zur jeweiligen Strecke bei exakter Rechnung
+mit den gelieferten Dezimalzahlen 0 mm. Das Einfügen von B ändert also
+nur die Segmentierung. In **2579** treffen in B drei Grundnutzungen
+aufeinander. Zu den beiden gemeinsamen Randintervallen kommen zwei
+Punktkontakte im Innern von Segment 47.
+
+#### Gemeinde 2617
+
+ilivalidator meldet `polygons overlay` für die Grundnutzungen
+`9f190114-819b-491b-9eea-c3a8f404d1e1` und
+`e4f062db-339b-11ea-84f4-84a93e6c8258`. Die Segmente 7 und 8 des ersten
+Objekts decken zusammen genau das Segment 552 des zweiten Objekts ab.
+Die Schnittberechnung mit JTS 1.20.0 in ganzzahligen Millimeterkoordinaten
+ergab für die beiden Aussenpolygone eine gemeinsame Randlinie und
+**0 mm² Überlappungsfläche**. Beide Validatoren lehnen die Lieferung
+zu Recht ab. Die Ursache ist die unterschiedliche Segmentierung.
+Nach Ergänzung von B akzeptierte ilivalidator die Kontrollkopie.
+Bei uns verschwanden beide Randkonflikte. Die 159 Basket-Verweise
+und 18 offenen Prüfungen blieben bestehen.
+
+#### Erschliessungsflächen in beiden Modellfassungen
+
+Bei `Erschliessung_Flaechenobjekt.Geometrie` betreffen die Befunde
+jeweils einen einzelnen Flächenrand. In jeder Modellfassung meldet
+interlis-java pro Objekt zweimal `GEOMETRY_SELF_INTERSECTION`.
+
+| Lieferung und Ring | A | B | C | D |
+|---|---|---|---|---|
+| 2519, Ring 1 | (2610715.489, 1224660.087) | (2610714.195, 1224658.275) | (2610714.196, 1224658.276) | (2610714.194, 1224658.274) |
+| Kantonal, Ring 29 | (2610851.947, 1224719.523) | (2610851.982, 1224719.516) | (2610852.007, 1224719.511) | zurück zu A |
+
+- **2519.** Die Segmente 242 bis 244 des Objekts
+  `01bd25a4-ba4f-40a6-be64-0fa4a7bdf0ce` verlaufen A–B–C–D.
+  B ist der Mittelpunkt von CD. Der Rand durchläuft BC auf dem Rückweg
+  nochmals (rund 1,414 mm). Ausserdem trifft AB in B auf das Innere von
+  CD. In den Kontrollkopien entfiel C, sodass der Rand A–B–D verläuft.
+- **Kantonal.** Der Innenring A–B–C–A des Objekts
+  `4bf5282a-d24b-4d35-a14d-a69e2c4d8b69` hat einen Flächeninhalt von 0 m².
+  A, B und C liegen auf einer Geraden. CA durchläuft sowohl BC als auch
+  AB in Gegenrichtung. In den Kontrollkopien entfiel der gesamte Innenring.
+
+**Ergebnis der Gegenproben.** In den neun Kontrollkopien verschwanden
+alle 20 Geometriebefunde. In den sieben Dateien des Modells 2017 blieben
+Basket-Verweise und offene Prüfungen bestehen. Im Publikationsmodell
+erreichte 2519 `passed`. Die kantonale Kopie erreichte `incomplete` mit
+einer offenen Prüfung (`Unsupported value in VALUE_RANGE`). Die Originale
+und die Benchmarkstatistik blieben unverändert.
+
 ### Gemeinsame Ablehnungen
 
 In 13 Dateien aus MOpublic und Bodenfaktor stimmen alle 14 Selbstschnitte
@@ -126,10 +211,8 @@ nach TID und auf drei Nachkommastellen gerundeten Koordinaten überein.
 Beispiel aus MOpublic 2616 ist `Bodenbedeckung.Geometrie`,
 TID `1c02a534-957a-40b2-ba4a-a41048547f15`, bei (2610425.431, 1249393.535).
 
-In der Nutzungsplanung 2617 (Modell 2017) nennt ilivalidator die
-Überlagerung der Grundnutzungen `9f190114-819b-491b-9eea-c3a8f404d1e1`
-und `e4f062db-339b-11ea-84f4-84a93e6c8258`. Unser Validator meldet
-zwei Randkonflikte für dasselbe Paar und zusätzlich Basket-Verweise.
+Bei der [Nutzungsplanung 2617](#gemeinde-2617) lehnen beide Validatoren
+dasselbe Objektpaar mit unterschiedlichen Diagnosen ab.
 
 ## Offene Prüfungen
 
