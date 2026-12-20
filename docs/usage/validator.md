@@ -85,11 +85,73 @@ Die Reader prüfen weiterhin XML-Tiefe, einzelne Werte und Parserfortschritt.
 Die Validierung meldet noch bestehende Grenzen der Zahlen- und
 Ausdrucksverarbeitung als technische Fehler.
 
+## Vollständige Logdateien
+
+```sh
+interlis-validator --log pruefung.log --xtflog fehler.xtf \
+  --json --max-diagnostics 10 daten.xtf
+```
+
+Das Beispiel liefert höchstens zehn Diagnosen auf stdout. Beide Dateien
+enthalten alle erkannten Verletzungen in der Reihenfolge ihrer Feststellung.
+Du kannst jede Option auch einzeln verwenden. Ohne diese Optionen entstehen
+keine Logdateien.
+
+- `--log FILE` schreibt UTF-8-Text mit einem Eintrag pro Zeile. Bei
+  Geometriebefunden stehen dort auch die verfügbaren Koordinaten und Pfade.
+- `--xtflog FILE` schreibt für Eingaben in XTF 2.3 und 2.4 einen XTF-2.3-Transfer
+  nach [IliVErrors vom 10.06.2016](../../interlis-validator-cli/src/test/resources/IliVErrors.ili).
+  Das Modell dient auch als Testvorlage und stammt aus ilivalidator 1.15.1.
+  Die Ausgabe benötigt keinen zusätzlichen Modellabruf.
+
+Beide Logs nennen Werkzeugversion, Startzeit, Prüfumfang, Eingaben und
+Modelle. Sie enthalten auch Compiler- und Transferfehler sowie offene Prüfungen.
+Der letzte Eintrag nennt Status, Exitcode, Phase, Anzahl Verletzungen und
+Laufzeit in Millisekunden. Nach Datensatzabschluss folgen auch die Zahlen
+der Primärobjekte und offenen Prüfungen. Bei einem Eingabefehler oder
+kontrollierten Abbruch bleiben die bisherigen Befunde erhalten. Die Ursache
+und der Hinweis `Interrupted` kennzeichnen den unvollständigen Lauf.
+Die Anzahl der Verletzungen ist dann eine Untergrenze.
+
+### Fehler in einem GIS lokalisieren
+
+Öffne die Klasse `IliVErrors.ErrorLog.Error` und filtere auf `Type = Error`.
+Der Basket enthält auch Laufhinweise und Warnungen. Die TID des Logobjekts
+ist eine laufende Kennung. Das Attribut `Tid` verweist auf das betroffene
+Transferobjekt. Soweit bekannt, nennen `ObjTag`, `IliQName`, `DataSource` und
+`Line` die Klasse, die Modelldeklaration, die Quelle und die Zeile.
+Für lange Werte gelten die Feldgrenzen des Logmodells.
+
+`TechDetails` enthält JSON mit den vollständigen Diagnoseangaben, darunter
+Code, Argumente, Daten- und Regelort, verfügbare BID, TID und OID sowie
+weitere beteiligte Datenorte. Bei einem räumlichen Beleg stehen die
+Segmentpfade unter `geometryEvidence.location` und
+`geometryEvidence.relatedLocations`. Die Werte `witness.x` und `witness.y`
+behalten die Genauigkeit des gemeldeten Punkts. Ein berechneter Schnittpunkt
+kann bereits in der Geometrieengine gerundet worden sein.
+
+`Geometry` enthält den Fehlerpunkt auf Zentimeter gerundet, wenn sich
+EPSG:2056 aus dem Modell belegen lässt und der Punkt im Wertebereich von
+IliVErrors liegt. Andernfalls nennt `geometryOmitted` beim räumlichen Beleg
+den Grund. Es gibt keine Koordinatentransformation und keinen weiteren Layer.
+
+### Ausgabepfade und Schreibfehler
+
+Wähle zwei unterschiedliche Pfade in bestehenden Verzeichnissen.
+Primär- und Referenzdaten sowie verwendete lokale Modellquellen sind
+geschützt. Symbolische Links als Logziel werden abgelehnt.
+Der Validator schreibt zunächst temporäre Dateien im jeweiligen Zielverzeichnis.
+Erst wenn beide Ausgaben erfolgreich geschlossen sind, ersetzt er jedes Ziel
+einzeln atomar. Das gilt auch für ein erfolgreich geschriebenes Abbruchprotokoll.
+Ein Schreib- oder Ersetzungsfehler führt zu Exitcode 3. Das betroffene Ziel
+bleibt erhalten. Eine bereits ersetzte andere Datei wird nicht zurückgesetzt.
+Bei einem erzwungenen Prozessende ist kein Abschluss garantiert.
+
 ## Ausgabe und Exitcodes
 
 Der Textmodus schreibt auf stderr. `--json` schreibt genau ein UTF-8-Dokument
 auf stdout. `--verbose` meldet Laufhinweise auf stderr. Mit
-`--max-diagnostics N` lässt sich die Anzahl ausgegebener Diagnosebeispiele
+`--max-diagnostics N` lässt sich die Anzahl der Diagnosebeispiele in Konsole und JSON
 begrenzen. Der Standard ist 200. Die Gesamtzahl der Verletzungen bleibt
 auch bei gekürzten Beispielen sichtbar. `--help`, `--version` und
 `--version --json` benötigen keine Eingabedatei.

@@ -72,7 +72,8 @@ public final class DatasetValidationSession implements AutoCloseable {
         return terminalFindings == null ? local.findings() : terminalFindings;
     }
 
-    DatasetValidationSession(ValidationPlan plan, DatasetOptions options, ValidationStorage storage) {
+    DatasetValidationSession(ValidationPlan plan, DatasetOptions options, ValidationStorage storage,
+                             ValidationDiagnosticSink sink) {
         this.plan = plan;
         this.options = options;
         this.storage = storage;
@@ -86,7 +87,7 @@ public final class DatasetValidationSession implements AutoCloseable {
         this.metadata = new DatasetMetadata(storage, codec, plan.subjects());
         this.objectStore = new DatasetObjectStore(storage, codec, metadata);
         this.identities = new IdentityIndex(storage);
-        this.local = new ValidationSession(plan, options.localOptions());
+        this.local = new ValidationSession(plan, options.localOptions(), sink);
         this.primaryTopics = new LinkedHashSet<>(plan.subjects().rootTopics());
     }
 

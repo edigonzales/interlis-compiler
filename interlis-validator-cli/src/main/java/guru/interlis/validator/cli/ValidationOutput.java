@@ -29,6 +29,7 @@ final class ValidationOutput {
     String phase = "options";
     Path currentInput;
     SemanticGraph graph;
+    ValidationLogs logs;
     DatasetValidationSession.Findings provisional;
     int maxDiagnostics = ValidationOptions.defaults().maxDiagnosticExamples();
 
@@ -49,9 +50,16 @@ final class ValidationOutput {
     }
 
     int failure(int code, String phase, List<String> messages, String diagnosticCode) {
+        return failure(code, phase, messages, diagnosticCode, -1, -1);
+    }
+
+    int failure(int code, String phase, List<String> messages, String diagnosticCode, int line, int column) {
         long violations = provisional == null ? 0 : provisional.detectedViolations();
         int resultCode = code == 5 && violations > 0 ? 1 : code;
         var result = base(resultCode, phase, false);
+        if (logs != null && code != 2) {
+            logs.failure(result, messages, diagnosticCode, currentInput, violations, line, column);
+        }
         var errors = new JsonArray();
         for (var message : messages.stream().limit(maxDiagnostics).toList()) {
             var error = new JsonObject();
@@ -69,7 +77,7 @@ final class ValidationOutput {
             var examples = provisional.examples().stream().limit(maxDiagnostics - shown).toList();
             for (var diagnostic : examples) {
                 if (json) errors.add(jsonDiagnostic(diagnostic, graph));
-                else render(diagnostic, graph);
+                else err.println(textDiagnostic(diagnostic, graph));
             }
             shown += examples.size();
             if (!json && violations > 0) err.println("Violations observed before interruption: " + violations);
@@ -83,10 +91,11 @@ final class ValidationOutput {
     int report(ValidationReport report, List<String> gaps, SemanticGraph graph) {
         int code = report.detectedViolations() > 0 ? 1 : gaps.isEmpty() ? 0 : 5;
         var result = base(code, "validation", true);
+        if (logs != null) logs.report(result, report, gaps);
         var diagnostics = new JsonArray();
         for (var diagnostic : report.examples()) {
             if (json) diagnostics.add(jsonDiagnostic(diagnostic, graph));
-            else render(diagnostic, graph);
+            else err.println(textDiagnostic(diagnostic, graph));
         }
         var unchecked = new JsonArray();
         gaps.forEach(unchecked::add);
@@ -154,12 +163,12 @@ final class ValidationOutput {
         return code;
     }
 
-    private static String versionString() {
+    static String versionString() {
         var module = Main.class.getModule().getDescriptor();
         return module == null ? "development" : module.rawVersion().orElse("development");
     }
 
-    private static JsonObject jsonDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
+    static JsonObject jsonDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
         var result = new JsonObject();
         result.addProperty("code", diagnostic.code().name());
         result.addProperty("message", diagnostic.message());
@@ -217,13 +226,13 @@ final class ValidationOutput {
         return result;
     }
 
-    private void render(ValidationDiagnostic diagnostic, SemanticGraph graph) {
+    static String textDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
         var rule = diagnostic.rule();
-        err.println(diagnostic.code() + " " + diagnostic.message() + location(diagnostic.data(), graph)
+        return diagnostic.code() + " " + diagnostic.message() + location(diagnostic.data(), graph)
                 + " | model rule " + name(rule.declaration(), graph)
                 + rule.range().map(range -> " at " + range.source().value() + ":" + range.startOffset()).orElse("")
                 + diagnostic.relatedData().map(other -> " | related:" + location(other, graph)).orElse("")
-                + diagnostic.geometryEvidence().map(evidence -> geometryText(diagnostic, evidence, graph)).orElse(""));
+                + diagnostic.geometryEvidence().map(evidence -> geometryText(diagnostic, evidence, graph)).orElse("");
     }
 
     private static String geometryText(ValidationDiagnostic diagnostic, GeometryEvidence evidence, SemanticGraph graph) {

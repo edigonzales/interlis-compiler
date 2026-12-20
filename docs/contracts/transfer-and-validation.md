@@ -318,6 +318,28 @@ halten. Die Tiefe des SDK-Wertbaums ist von der XML-Tiefengrenze der Reader
 getrennt. Einzelne Werte sowie Modell- und Ausdrucksauswertung können
 weiterhin technische Implementierungsgrenzen erreichen.
 
+### Laufende Befunde
+
+`LocalValidator.session(plan, options, sink)` und
+`DatasetValidator.session(plan, options, storage, sink)` liefern jede
+festgestellte Verletzung genau einmal synchron an den angegebenen
+`ValidationDiagnosticSink`. Die Reihenfolge entspricht der Feststellung,
+einschliesslich der Prüfungen in `finish`. Die Grenze
+`ValidationOptions.maxDiagnosticExamples` gilt nur für die im Bericht und
+in `findings()` aufbewahrten Beispiele. Ohne Empfänger erzeugt die Sitzung
+nach Erreichen der Grenze keine weiteren Diagnoseobjekte für die Ausgabe.
+
+Der Host besitzt den Empfänger und darf die Sitzung aus dem Rückruf heraus
+nicht aufrufen. Eine `RuntimeException` des Empfängers beendet die Sitzung
+und wird an den Aufrufer weitergegeben. Frühere Meldungen bleiben vorläufig.
+Abschlussstatus und offene Prüfungen ergeben sich aus dem Bericht.
+Dateiformate, Ressourcenverwaltung und die Darstellung eines Abbruchs
+liegen beim Host.
+
+Die öffentliche Java-API bleibt bei `0.23`. Die Schnittstelle und die beiden
+Überladungen sind additive Erweiterungen. Bestehende Aufrufe, Berichte,
+Diagnosecodes und das JSON-Format der CLI bleiben kompatibel.
+
 ## Datensatzvalidierung
 
 Ein `DATASET`-Plan verwendet denselben geprüften Schema-Snapshot. Der Host

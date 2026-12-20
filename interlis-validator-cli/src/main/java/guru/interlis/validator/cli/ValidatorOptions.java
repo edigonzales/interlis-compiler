@@ -11,12 +11,12 @@ import java.util.Set;
 
 record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> repositories,
                         List<String> models, Set<String> flags, Storage storage, Optional<Path> tempDir,
-                        int maxDiagnostics) {
+                        int maxDiagnostics, Optional<Path> log, Optional<Path> xtfLog) {
     enum Storage { MEMORY, MVSTORE, FILE_POOL }
 
     private static final Set<String> FLAGS = Set.of("--help", "--version", "--offline", "--verbose", "--partial", "--json");
     private static final Set<String> VALUES = Set.of("--repository", "--model", "--refdata", "--storage",
-            "--temp-dir", "--max-diagnostics");
+            "--temp-dir", "--max-diagnostics", "--log", "--xtflog");
     private static final Set<String> REPEATABLE = Set.of("--repository", "--model", "--refdata");
 
     static ValidatorOptions parse(List<String> args) {
@@ -28,6 +28,8 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
         var reference = new ArrayList<Path>();
         Storage storage = Storage.MEMORY;
         Optional<Path> tempDir = Optional.empty();
+        Optional<Path> log = Optional.empty();
+        Optional<Path> xtfLog = Optional.empty();
         int maxDiagnostics = ValidationOptions.defaults().maxDiagnosticExamples();
         boolean positional = false;
         for (int i = 0; i < args.size(); i++) {
@@ -48,6 +50,8 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
                     case "--repository" -> repositories.add(value);
                     case "--model" -> models.add(value);
                     case "--refdata" -> reference.add(Path.of(value));
+                    case "--log" -> log = Optional.of(Path.of(value));
+                    case "--xtflog" -> xtfLog = Optional.of(Path.of(value));
                     case "--temp-dir" -> tempDir = Optional.of(Path.of(value));
                     case "--storage" -> storage = switch (value) {
                         case "memory" -> Storage.MEMORY;
@@ -78,7 +82,7 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
             throw new IllegalArgumentException("--temp-dir requires --storage mvstore or --storage file-pool");
         }
         return new ValidatorOptions(List.copyOf(primary), List.copyOf(reference), List.copyOf(repositories),
-                List.copyOf(models), Set.copyOf(flags), storage, tempDir, maxDiagnostics);
+                List.copyOf(models), Set.copyOf(flags), storage, tempDir, maxDiagnostics, log, xtfLog);
     }
 
     private static int diagnosticLimit(String value) {
@@ -99,9 +103,13 @@ record ValidatorOptions(List<Path> primary, List<Path> reference, List<String> r
         return """
                 Usage: interlis-validator [--repository LOCATION] [--model NAME] [--refdata FILE]
                        [--offline] [--partial] [--storage memory|mvstore|file-pool] [--temp-dir DIRECTORY]
-                       [--max-diagnostics N] [--json] [--verbose] [--] FILE [FILE ...]
+                       [--log FILE] [--xtflog FILE] [--max-diagnostics N] [--json] [--verbose] [--] FILE [FILE ...]
                        interlis-validator --help
                        interlis-validator --version [--json]
+
+                --log FILE           Write a full UTF-8 validation log.
+                --xtflog FILE        Write a full IliVErrors log in XTF 2.3.
+                --max-diagnostics N  Limit console and JSON examples only (default 200).
                 """;
     }
 }

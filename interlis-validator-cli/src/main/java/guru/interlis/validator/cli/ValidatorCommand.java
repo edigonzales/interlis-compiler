@@ -34,21 +34,34 @@ final class ValidatorCommand {
     static int run(List<String> args, Path cwd, PrintWriter out, PrintWriter err, CancellationToken token) {
         boolean json = args.stream().takeWhile(arg -> !arg.equals("--")).anyMatch("--json"::equals);
         var output = new ValidationOutput(json, out, err);
+        ValidatorOptions options;
         try {
-            ValidatorOptions options;
-            try {
-                options = ValidatorOptions.parse(args);
-            } catch (IllegalArgumentException invalid) {
-                if (!json) err.print(ValidatorOptions.usage());
-                throw new Failure(2, "options", invalid.getMessage());
-            }
-            if (options.has("--help")) {
-                err.print(ValidatorOptions.usage());
-                return output.flush(0);
-            }
-            if (options.has("--version")) return output.version();
-            output.maxDiagnostics = options.maxDiagnostics();
-            output.scope = options.has("--partial") ? DatasetScope.PARTIAL_DATASET : DatasetScope.SUPPLIED_DATASET;
+            options = ValidatorOptions.parse(args);
+        } catch (IllegalArgumentException invalid) {
+            if (!json) err.print(ValidatorOptions.usage());
+            return output.failure(2, "options", List.of(invalid.getMessage()));
+        }
+        if (options.has("--help")) {
+            err.print(ValidatorOptions.usage());
+            return output.flush(0);
+        }
+        if (options.has("--version")) return output.version();
+        output.maxDiagnostics = options.maxDiagnostics();
+        output.scope = options.has("--partial") ? DatasetScope.PARTIAL_DATASET : DatasetScope.SUPPLIED_DATASET;
+        if (options.log().isEmpty() && options.xtfLog().isEmpty()) return invoke(options, cwd, output, err, token);
+        try (var logs = new ValidationLogs()) {
+            logs.open(options, cwd, output.scope);
+            output.logs = logs;
+            return invoke(options, cwd, output, err, token);
+        } catch (ValidationLogs.WriteFailure | IOException failure) {
+            output.logs = null;
+            return output.failure(3, "output", List.of(failure.getMessage()));
+        }
+    }
+
+    private static int invoke(ValidatorOptions options, Path cwd, ValidationOutput output, PrintWriter err,
+                              CancellationToken token) {
+        try {
             return execute(options, cwd, output, err, token);
         } catch (Failure failure) {
             return output.failure(failure.code, failure.phase, failure.messages);
@@ -61,9 +74,11 @@ final class ValidatorCommand {
             return output.failure(mismatch.getSuppressed().length == 0 ? 1 : 3,
                     "transfer", List.of(mismatch.getMessage()), "PRIMARY_MODEL_MISMATCH");
         } catch (Xtf23Exception invalid) {
-            return wireFailure(invalid.reason().name(), invalid, output);
+            return wireFailure(invalid.reason().name(), invalid, invalid.line(), invalid.column(), output);
         } catch (Xtf24Exception invalid) {
-            return wireFailure(invalid.reason().name(), invalid, output);
+            return wireFailure(invalid.reason().name(), invalid, invalid.line(), invalid.column(), output);
+        } catch (ValidationLogs.WriteFailure failure) {
+            throw failure;
         } catch (IOException | RuntimeException failure) {
             return output.failure(3, output.phase,
                     List.of(failure.getClass().getSimpleName() + ": " + failure.getMessage()));
@@ -83,8 +98,11 @@ final class ValidatorCommand {
             inputs.forEach(input -> err.println("Preparing " + input.path() + " as " + input.format()));
         }
         output.phase = "model resolution";
-        var models = ModelPreparation.prepare(options, inputs, cwd, token);
+        var models = output.logs == null ? ModelPreparation.prepare(options, inputs, cwd, token)
+                : ModelPreparation.prepare(options, inputs, cwd, token, output.logs::protect);
         var schema = models.schema();
+        output.graph = schema.semanticGraph();
+        if (output.logs != null) output.logs.models(output.graph);
         output.phase = "transfer planning";
         var transfer = switch (TransferPlanner.plan(schema)) {
             case TransferPlanningResult.Ready ready -> ready.plan();
@@ -107,8 +125,8 @@ final class ValidatorCommand {
         ValidationReport report;
         output.phase = "storage";
         try (var storage = openStorage(options, cwd);
-             var run = DatasetValidator.session(plan, dataset, storage)) {
-            output.graph = schema.semanticGraph();
+             var run = output.logs == null ? DatasetValidator.session(plan, dataset, storage)
+                     : DatasetValidator.session(plan, dataset, storage, output.logs)) {
             try {
                 output.phase = "transfer";
                 for (var input : inputs) {
@@ -141,6 +159,7 @@ final class ValidatorCommand {
             output.phase = "header";
             var input = new ValidationInput(path, role, XtfHeaderProbe.inspect(path, token));
             output.inputs.add(input);
+            if (output.logs != null) output.logs.header(input);
             output.currentInput = null;
         }
     }
@@ -168,13 +187,14 @@ final class ValidatorCommand {
         }
     }
 
-    private static int wireFailure(String reason, RuntimeException failure, ValidationOutput output) {
+    private static int wireFailure(String reason, RuntimeException failure, int line, int column,
+                                   ValidationOutput output) {
         int code = failure.getSuppressed().length > 0 ? 3 : switch (reason) {
             case "MALFORMED_XML", "UNSAFE_XML", "INVALID_WIRE", "DUPLICATE_ID" -> 1;
             case "UNSUPPORTED" -> 5;
             default -> 3;
         };
-        return output.failure(code, "transfer", List.of(failure.getMessage()), reason);
+        return output.failure(code, "transfer", List.of(failure.getMessage()), reason, line, column);
     }
 
     static final class Failure extends Exception {

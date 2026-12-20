@@ -83,9 +83,11 @@ public final class ValidationSession implements AutoCloseable {
     private BasketContext basket;
     private long baskets;
     private long objects;
+    private final ValidationDiagnosticSink sink;
     private long violations;
 
-    ValidationSession(ValidationPlan plan, ValidationOptions options) {
+    ValidationSession(ValidationPlan plan, ValidationOptions options, ValidationDiagnosticSink sink) {
+        this.sink = sink;
         this.plan = plan;
         this.options = options;
         this.relations = new RelationProjector(plan);
@@ -922,12 +924,12 @@ public final class ValidationSession implements AutoCloseable {
     }
 
     void geometryFinding(AttributeSymbol attribute, GeometryEngine.Finding finding) {
-        if (!retainExample()) {
+        if (!needsDiagnostic()) {
             return;
         }
         var evidence = finding.geometryEvidence();
         var data = evidence.map(GeometryEvidence::location).orElseGet(finding::diagnosticLocation);
-        examples.add(new ValidationDiagnostic(finding.code(), Severity.ERROR, data,
+        emit(new ValidationDiagnostic(finding.code(), Severity.ERROR, data,
                 ruleLocation(plan.ref(attribute.id()), attribute.origin()), List.of(finding.detail()),
                 finding.relatedData(), evidence));
     }
@@ -1142,7 +1144,7 @@ public final class ValidationSession implements AutoCloseable {
 
     private void reportMalformedValue(TransferObject object, Optional<SourceId> inputSource, Optional<InputId> input,
                                       ValuePath path, String component, TransferValue.Invalid invalid) {
-        if (!retainExample()) {
+        if (!needsDiagnostic()) {
             return;
         }
         var identity = object.identity();
@@ -1162,7 +1164,7 @@ public final class ValidationSession implements AutoCloseable {
         if (lexeme.length() > 120) {
             lexeme = lexeme.substring(0, 120) + "…";
         }
-        examples.add(new ValidationDiagnostic(MALFORMED_TRANSFER_VALUE, Severity.ERROR, data,
+        emit(new ValidationDiagnostic(MALFORMED_TRANSFER_VALUE, Severity.ERROR, data,
                 ruleLocation(declaration, symbol.origin()), List.of(invalid.reason(), lexeme)));
     }
 
@@ -1185,27 +1187,27 @@ public final class ValidationSession implements AutoCloseable {
 
     private void violation(TransferObject object, PendingValue pending, Symbol declaration,
                            ValidationCode code, List<String> arguments) {
-        if (retainExample()) {
-            addViolationExample(object, pending.path(), declaration, code, arguments);
+        if (needsDiagnostic()) {
+            emitViolation(object, pending.path(), declaration, code, arguments);
         }
     }
 
     private void violation(TransferObject object, ValuePath at, Symbol declaration,
                            ValidationCode code, List<String> arguments) {
-        if (retainExample()) {
-            addViolationExample(object, at, declaration, code, arguments);
+        if (needsDiagnostic()) {
+            emitViolation(object, at, declaration, code, arguments);
         }
     }
 
-    private void addViolationExample(TransferObject object, ValuePath at, Symbol declaration,
+    private void emitViolation(TransferObject object, ValuePath at, Symbol declaration,
                                      ValidationCode code, List<String> arguments) {
-        examples.add(new ValidationDiagnostic(code, Severity.ERROR, location(object, ValuePath.steps(at)),
+        emit(new ValidationDiagnostic(code, Severity.ERROR, location(object, ValuePath.steps(at)),
                 ruleLocation(plan.ref(declaration.id()), declaration.origin()), arguments));
     }
 
     private void diagnostic(ValidationCode code, Supplier<DataLocation> data, Symbol declaration, List<String> arguments) {
-        if (retainExample()) {
-            examples.add(new ValidationDiagnostic(code, Severity.ERROR, data.get(),
+        if (needsDiagnostic()) {
+            emit(new ValidationDiagnostic(code, Severity.ERROR, data.get(),
                     ruleLocation(plan.ref(declaration.id()), declaration.origin()), arguments));
         }
     }
@@ -1221,15 +1223,20 @@ public final class ValidationSession implements AutoCloseable {
 
     private void diagnostic(ValidationCode code, DataLocation data, RuleLocation rule, List<String> arguments,
                             Optional<DataLocation> related, Optional<GeometryEvidence> geometryEvidence) {
-        if (retainExample()) {
-            examples.add(new ValidationDiagnostic(code, Severity.ERROR, data, rule, arguments, related,
+        if (needsDiagnostic()) {
+            emit(new ValidationDiagnostic(code, Severity.ERROR, data, rule, arguments, related,
                     geometryEvidence));
         }
     }
 
-    private boolean retainExample() {
+    private boolean needsDiagnostic() {
         violations = Math.incrementExact(violations);
-        return examples.size() < options.maxDiagnosticExamples();
+        return sink != null || examples.size() < options.maxDiagnosticExamples();
+    }
+
+    private void emit(ValidationDiagnostic diagnostic) {
+        if (examples.size() < options.maxDiagnosticExamples()) examples.add(diagnostic);
+        if (sink != null) sink.accept(diagnostic);
     }
 
     private DataLocation location(TransferObject object, List<DataLocation.Step> path) {

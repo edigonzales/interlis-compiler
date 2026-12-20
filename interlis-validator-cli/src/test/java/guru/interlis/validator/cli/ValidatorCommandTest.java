@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import guru.interlis.execution.CancellationToken;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.w3c.dom.Element;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -26,6 +27,166 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ValidatorCommandTest {
     @TempDir Path directory;
+
+    @Test
+    void writesAllFindingsToBothLogsWhileKeepingJsonBoundedAcrossStores() throws Exception {
+        model(directory, "2.3", "number : 0..10; UNIQUE name;");
+        write("data.xtf", legacy("<name>same</name><number>bad&amp;&lt;&#x81;</number>")
+                .replace("</Checks.Data>", """
+                        <Checks.Data.Item TID="two"><name>same</name><number>bad</number></Checks.Data.Item>
+                        </Checks.Data>
+                        """));
+        var expected = run("--json", "--offline", "--max-diagnostics", "1", "data.xtf");
+        assertEquals(1, expected.exit());
+        assertTrue(expected.json().get("completed").getAsBoolean());
+        assertEquals(2, expected.json().get("objects").getAsInt());
+        assertEquals(3, expected.json().get("violations").getAsInt());
+        var gaps = expected.json().getAsJsonArray("unchecked");
+        assertFalse(gaps.isEmpty());
+        assertEquals(1, expected.json().getAsJsonArray("diagnostics").size());
+        write("run.log", "previous log");
+        write("errors.xtf", "previous log");
+        for (var store : List.of("memory", "mvstore", "file-pool")) {
+            var result = run("--json", "--offline", "--max-diagnostics", "1", "--storage", store,
+                    "--log", "run.log", "--xtflog", "errors.xtf", "data.xtf");
+            assertEquals(expected.output(), result.output());
+            var lines = Files.readAllLines(directory.resolve("run.log"));
+            assertEquals(2, lines.stream().filter(line -> line.startsWith("MALFORMED_TRANSFER_VALUE ")).count());
+            assertEquals(1, lines.stream().filter(line -> line.startsWith("DATASET_UNIQUE_DUPLICATE ")).count());
+            assertTrue(lines.getLast().contains("violations=3"));
+            var entries = logEntries();
+            var errors = entries.stream().filter(entry -> field(entry, "Type").equals("Error")).toList();
+            assertEquals(List.of("MALFORMED_TRANSFER_VALUE", "MALFORMED_TRANSFER_VALUE", "DATASET_UNIQUE_DUPLICATE"),
+                    errors.stream().map(entry -> details(entry).get("code").getAsString()).toList());
+            var first = errors.getFirst();
+            assertEquals("Checks.Data.Item", field(first, "ObjTag"));
+            assertEquals("Checks.Data.Item.number", field(first, "IliQName"));
+            assertEquals("one", field(first, "Tid"));
+            assertEquals("7", field(first, "Line"));
+            assertTrue(field(first, "DataSource").endsWith("data.xtf"));
+            assertTrue(details(first).getAsJsonArray("arguments").asList().stream()
+                    .anyMatch(value -> value.getAsString().contains("bad&<\u0081")));
+            assertEquals(3, details(entries.getLast()).get("violations").getAsInt());
+            assertEquals(gaps.size(), details(entries.getLast()).get("uncheckedCount").getAsInt());
+            assertEquals(gaps.size(), entries.stream().filter(entry -> field(entry, "Type").equals("Warning")).count());
+        }
+        assertValidLog();
+    }
+
+    @Test
+    void preservesSegmentPathsAndUnroundedOrdinatesForXtf24AndOnlyMapsKnownLv95Points() throws Exception {
+        projectedModel("2.4", "shape : SURFACE WITH (STRAIGHTS) VERTEX Point;");
+        var model = Files.readString(directory.resolve("Checks.ili"));
+        var tid = "long" + "x".repeat(60);
+        write("crossed.xtf", surface24(ring24("exterior", 0, 0, 2, 2, 2, 0, 0, 2, 0, 0))
+                .replace("2600002", "2600002.014").replace("i:tid=\"ring\"", "i:tid=\"" + tid + "\""));
+        for (String crs : List.of("", "EPSG:21781", "EPSG:2056")) {
+            if (!crs.isEmpty()) write("Checks.ili", model.replace("DOMAIN Point", "DOMAIN\n!!@CRS=" + crs + "\nPoint"));
+            var result = run("--json", "--offline", "--xtflog", "errors.xtf", "crossed.xtf");
+            assertCompleted(result, 1, 1);
+            var error = logEntries().stream().filter(entry -> field(entry, "Type").equals("Error")).findFirst().orElseThrow();
+            assertEquals(40, field(error, "Tid").length());
+            assertEquals(tid, details(error).getAsJsonObject("location").get("tid").getAsString());
+            var evidence = details(error).getAsJsonObject("geometryEvidence");
+            assertWitness(evidence, "2600001.007", "1200001");
+            assertTrue(evidence.getAsJsonObject("location").get("path").getAsString().contains("/SEGMENT["));
+            assertTrue(evidence.getAsJsonArray("relatedLocations").get(0).getAsJsonObject()
+                    .get("path").getAsString().contains("/SEGMENT["));
+            if (crs.equals("EPSG:2056")) {
+                assertEquals("2600001.01", field(error, "C1"));
+                assertEquals("1200001.00", field(error, "C2"));
+                assertEquals(crs, evidence.get("crs").getAsString());
+            } else {
+                assertTrue(evidence.has("geometryOmitted"));
+                assertEquals(0, error.getElementsByTagName("Geometry").getLength());
+            }
+        }
+        assertValidLog();
+    }
+
+    @Test
+    void preservesFindingsBeforeAnInterruptedTransferAndReplacesOnlyAfterClosing() throws Exception {
+        model(directory, "2.3", "");
+        write("bad.xtf", legacy("<name>too many characters</name>") + "<trailing/>");
+        var result = run("--offline", "--json", "--max-diagnostics", "1", "--log", "run.log",
+                "--xtflog", "errors.xtf", "bad.xtf");
+        assertFailed(result, 1, "transfer");
+        var entries = logEntries();
+        var errors = entries.stream().filter(entry -> field(entry, "Type").equals("Error")).toList();
+        assertEquals("10", field(errors.getLast(), "Line"));
+        assertEquals(List.of("TEXT_TOO_LONG", "MALFORMED_XML"),
+                errors.stream().map(entry -> details(entry).get("code").getAsString()).toList());
+        assertFalse(details(entries.getLast()).get("completed").getAsBoolean());
+        assertEquals(1, details(entries.getLast()).get("violations").getAsInt());
+        var text = Files.readString(directory.resolve("run.log"));
+        assertTrue(text.contains("TEXT_TOO_LONG") && text.contains("MALFORMED_XML") && text.contains("Interrupted"));
+        assertValidLog();
+        var missing = run("--offline", "--json", "--log", "run.log", "missing.xtf");
+        assertFailed(missing, 3, "input");
+        var replacement = Files.readString(directory.resolve("run.log"));
+        assertFalse(replacement.contains("TEXT_TOO_LONG"));
+        assertTrue(replacement.contains("missing.xtf") && replacement.contains("Interrupted"));
+    }
+
+    @Test
+    void protectsInputsAndPreviousLogsAgainstOutputFailuresAndAliases() throws Exception {
+        model(directory, "2.3", "");
+        var model = Files.readString(directory.resolve("Checks.ili"));
+        write("primary.xtf", legacy("<name>ok</name>"));
+        write("ref.xtf", legacy("<name>ok</name>").replace("BID=\"basket\"", "BID=\"ref\""));
+        write("previous.log", "keep");
+        Files.createLink(directory.resolve("alias"), directory.resolve("ref.xtf"));
+        Files.createLink(directory.resolve("model-alias"), directory.resolve("Checks.ili"));
+        for (String path : List.of("model-alias", "primary.xtf", "ref.xtf", "alias", "Checks.ili", "./previous.log", ".", "missing/file")) {
+            var result = run("--json", "--offline", "--log", "previous.log", "--xtflog", path,
+                    "primary.xtf", "--refdata", "ref.xtf");
+            assertFailed(result, 3, "output");
+            assertEquals("keep", Files.readString(directory.resolve("previous.log")));
+        }
+        if (Files.exists(directory.resolve("CHECKS.ILI"))) {
+            assertFailed(run("--json", "--offline", "--log", "new.log", "--xtflog", "NEW.log", "primary.xtf"),
+                    3, "output");
+            assertFalse(Files.exists(directory.resolve("new.log")));
+        }
+        assertEquals(model, Files.readString(directory.resolve("Checks.ili")));
+        assertEquals(legacy("<name>ok</name>"), Files.readString(directory.resolve("primary.xtf")));
+        assertTrue(Files.isSameFile(directory.resolve("alias"), directory.resolve("ref.xtf")));
+        assertEquals(2, run("--log", "previous.log", "--log", "other.log", "primary.xtf").exit());
+        assertEquals("keep", Files.readString(directory.resolve("previous.log")));
+        try (var files = Files.list(directory)) {
+            assertTrue(files.noneMatch(path -> path.toString().endsWith(".tmp")));
+        }
+    }
+
+    private List<Element> logEntries() throws Exception {
+        var doc = javax.xml.parsers.DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder()
+                .parse(directory.resolve("errors.xtf").toFile());
+        assertEquals(1, doc.getElementsByTagName("IliVErrors.ErrorLog").getLength());
+        var entries = doc.getElementsByTagName("IliVErrors.ErrorLog.Error");
+        var result = new ArrayList<Element>();
+        for (int i = 0; i < entries.getLength(); i++) {
+            var entry = (Element) entries.item(i);
+            assertEquals("e" + (i + 1), entry.getAttribute("TID"));
+            result.add(entry);
+        }
+        return result;
+    }
+
+    private static String field(Element entry, String name) {
+        return entry.getElementsByTagName(name).item(0).getTextContent();
+    }
+
+    private static JsonObject details(Element entry) {
+        return JsonParser.parseString(field(entry, "TechDetails")).getAsJsonObject();
+    }
+
+    private void assertValidLog() throws Exception {
+        try (var resource = getClass().getResourceAsStream("/IliVErrors.ili")) {
+            Files.copy(resource, directory.resolve("IliVErrors.ili"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        var validation = run("--json", "--offline", "errors.xtf");
+        assertCompleted(validation, 0, 0, logEntries().size());
+    }
 
     @Test
     void validatesXtf23UsingANeighbouringModelAndExplicitModelSelection() throws Exception {
@@ -67,8 +228,13 @@ class ValidatorCommandTest {
                 END Checks.
                 """);
         write("input.xtf", legacy("<name>valid</name>"));
-        var result = run("--json", "--offline", "input.xtf");
+        var result = run("--json", "--offline", "--xtflog", "errors.xtf", "input.xtf");
         assertFailed(result, 1, "compilation");
+        var entries = logEntries();
+        assertTrue(entries.stream().anyMatch(entry -> field(entry, "Type").equals("Error")
+                && details(entry).get("message").getAsString().contains("ILI-SEM-0010")));
+        assertEquals("compilation", details(entries.getLast()).get("phase").getAsString());
+        assertFalse(details(entries.getLast()).get("completed").getAsBoolean());
         assertTrue(result.output().contains("ILI-SEM-0010"), result.output());
         assertTrue(result.output().contains("OID_ABSTRACT"), result.output());
     }
@@ -1014,10 +1180,14 @@ class ValidatorCommandTest {
     }
 
     private static void assertCompleted(Result result, int exit, int violations) {
+        assertCompleted(result, exit, violations, 1);
+    }
+
+    private static void assertCompleted(Result result, int exit, int violations, int objects) {
         assertEquals(exit, result.exit(), result.output());
         var report = result.json();
         assertTrue(report.get("completed").getAsBoolean(), result.output());
-        assertEquals(1, report.get("objects").getAsInt());
+        assertEquals(objects, report.get("objects").getAsInt());
         assertEquals(violations, report.get("violations").getAsInt());
         assertTrue(report.getAsJsonArray("unchecked").isEmpty());
     }
@@ -1124,9 +1294,13 @@ class ValidatorCommandTest {
             }
         };
         int code = ValidatorCommand.run(List.of("--json", "--offline", "--storage", "mvstore",
-                "--temp-dir", ".", "ok.xtf"), directory, new PrintWriter(output), new PrintWriter(errors), afterStorageOpened);
+                "--temp-dir", ".", "--xtflog", "errors.xtf", "ok.xtf"), directory, new PrintWriter(output), new PrintWriter(errors), afterStorageOpened);
         assertFailed(new Result(code, output.toString(), errors.toString()), 4, "transfer");
         assertNoRunDirectories();
+        var entries = logEntries();
+        assertEquals("cancelled", details(entries.getLast()).get("status").getAsString());
+        assertFalse(details(entries.getLast()).get("completed").getAsBoolean());
+        assertValidLog();
     }
 
     @Test

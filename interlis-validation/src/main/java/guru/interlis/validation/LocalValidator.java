@@ -58,10 +58,25 @@ public final class LocalValidator {
 
     /** Creates an independent, single-caller session from a shareable plan. */
     public static ValidationSession session(ValidationPlan plan, ValidationOptions options) {
+        return start(plan, options, null);
+    }
+
+    /**
+     * Starts a single-caller session delivering all violations to the non-null,
+     * caller-owned sink. Only the retained examples are subject to the limit.
+     * All arguments are required. The caller closes the session.
+     */
+    public static ValidationSession session(ValidationPlan plan, ValidationOptions options,
+            ValidationDiagnosticSink sink) {
+        return start(plan, options, Objects.requireNonNull(sink, "sink"));
+    }
+
+    private static ValidationSession start(ValidationPlan plan, ValidationOptions options,
+            ValidationDiagnosticSink sink) {
         Objects.requireNonNull(plan, "plan");
         if (plan.profile() != ValidationProfile.LOCAL_ONLY) {
             throw new IllegalArgumentException("Local validation requires a LOCAL_ONLY plan");
         }
-        return new ValidationSession(plan, Objects.requireNonNull(options, "options"));
+        return new ValidationSession(plan, Objects.requireNonNull(options, "options"), sink);
     }
 }

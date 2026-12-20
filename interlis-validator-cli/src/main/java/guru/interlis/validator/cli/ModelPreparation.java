@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 
 final class ModelPreparation {
     private static final String DEFAULT_REPOSITORY = "https://models.interlis.ch/";
@@ -61,6 +62,11 @@ final class ModelPreparation {
 
     static Prepared prepare(ValidatorOptions options, List<ValidationInput> inputs, Path cwd,
                             CancellationToken token) throws ValidatorCommand.Failure {
+        return prepare(options, inputs, cwd, token, ignored -> { });
+    }
+
+    static Prepared prepare(ValidatorOptions options, List<ValidationInput> inputs, Path cwd,
+                            CancellationToken token, Consumer<Path> protect) throws ValidatorCommand.Failure {
         var declarations = new LinkedHashMap<String, Optional<String>>();
         var primary = new LinkedHashSet<>(options.models());
         var directories = new LinkedHashSet<String>();
@@ -95,7 +101,7 @@ final class ModelPreparation {
                     RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> { });
             var offline = new FetchPolicy(true, policy.maxBytes(), policy.connectTimeout(),
                     policy.readTimeout(), policy.requestTimeout());
-            var loader = new LocalDirectories(access.loader(), options.has("--offline") ? offline : policy);
+            var loader = new LocalDirectories(access.loader(), options.has("--offline") ? offline : policy, protect);
             var repositories = configure(locations, cwd, token);
             var service = access.closureService(loader);
             var result = service.resolve(workspace, new AnalysisRequest(workspace.currentRevision(), roots),
@@ -171,7 +177,10 @@ final class ModelPreparation {
         private long scanRemaining = budget.maxSemanticWorkUnits();
         private long sourceUnits;
 
-        LocalDirectories(SourceLoader delegate, FetchPolicy remotePolicy) {
+        private final Consumer<Path> protect;
+
+        LocalDirectories(SourceLoader delegate, FetchPolicy remotePolicy, Consumer<Path> protect) {
+            this.protect = protect;
             this.delegate = delegate;
             this.remotePolicy = remotePolicy;
         }
@@ -190,6 +199,7 @@ final class ModelPreparation {
                         : delegate.load(locator, limits, request, token);
             }
             var path = Path.of(URI.create(locator.location()));
+            protect.accept(path);
             if (path.getFileName() != null && path.getFileName().toString().equals("ilimodels.xml") && Files.notExists(path)
                     && Files.isDirectory(path.getParent())) {
                 return indexes.computeIfAbsent(locator, key -> index(key, path.getParent(), limits, token));
@@ -218,6 +228,7 @@ final class ModelPreparation {
                 token.throwIfCancellationRequested();
                 var sourceLocator = new SourceLocator(file.toUri().toString());
                 var source = files.computeIfAbsent(sourceLocator, key -> {
+                    protect.accept(file);
                     var loaded = delegate.load(key, limits, token);
                     sourceUnits += loaded.text().length();
                     if (loaded.text().length() > budget.maxSourceUtf16Length()

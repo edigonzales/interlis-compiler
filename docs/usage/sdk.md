@@ -78,6 +78,26 @@ expliziten Speicher, etwa `InMemoryValidationStorage` oder das optionale
 `MvStoreValidationStorage`. Beispiele und Verhaltensgrenzen stehen im
 [Transfer- und Validierungsvertrag](../contracts/transfer-and-validation.md).
 
+Für alle Befunde kannst du der Sitzung einen `ValidationDiagnosticSink`
+übergeben. Dieser Aufruf schreibt jeden Befund sofort und behält höchstens
+200 Beispiele im Bericht.
+
+```java
+ValidationDiagnosticSink sink = diagnostic ->
+        System.err.println(diagnostic.code() + " " + diagnostic.message());
+try (var storage = new InMemoryValidationStorage();
+     var run = DatasetValidator.session(plan, DatasetOptions.defaults(), storage, sink)) {
+    run.readInput(input, reader, cancellation);
+    var report = run.finish(cancellation);
+    System.err.println(report.detectedViolations());
+}
+```
+
+Auch `LocalValidator.session(plan, options, sink)` unterstützt den Empfänger.
+Er wird synchron aufgerufen. Werte das Ergebnis erst nach erfolgreichem
+`finish` als abgeschlossenen Lauf. Die [CLI](validator.md#vollständige-logdateien)
+stellt fertige Text- und XTF-Logs bereit.
+
 ## Getrennte Versionen
 
 | Vertrag | Wert | Bedeutung |
