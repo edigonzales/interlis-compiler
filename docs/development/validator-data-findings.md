@@ -86,7 +86,7 @@ Bei den folgenden Beispielen meldet nur unser Validator Geometriefehler.
 | Waldplan 2461 und 2465 | `Waldfunktion.Geometrie`, z. B. `b4dd637e-4c17-4512-9837-b451aa558d28`, sowie `Waldplan_Grundstueck.Geometrie`, z. B. `7dc1113f-1206-4a8a-8ca5-7f655c66988d` | Randintervalle und Punktkontakte, 24 bzw. 15 Verletzungen |
 | Nutzungsplanung 2471, 2517, 2534 und 2579, Modell 2017 | `Grundnutzung.Geometrie`, z. B. `af334fc1-fc17-4505-93e4-86b5d1150c9c` | `GEOMETRY_BOUNDARY_MISMATCH` |
 | Nutzungsplanung 2519 und kantonal, jeweils beide Modellfassungen | `Erschliessung_Flaechenobjekt.Geometrie`, `01bd25a4-ba4f-40a6-be64-0fa4a7bdf0ce` bzw. `4bf5282a-d24b-4d35-a14d-a69e2c4d8b69` | `GEOMETRY_SELF_INTERSECTION` bei einem Rücklauf mit Punktkontakt bzw. einem flächenlosen Innenring |
-| `ch.so.afu.naturgefahren.xtf` | `Fliesstiefen.Geometrie`, u. a. `f9303c48-e488-4c89-83b0-4f6aba2fa634`, erste Fläche, Ring 2 | Zwei Meldungen `GEOMETRY_HOLE_OUTSIDE_SHELL` wegen verschachtelter Löcher |
+| [Naturgefahren](#naturgefahren) | `Fliesstiefen.Geometrie` am Chalmbach und Seichelbach | `GEOMETRY_HOLE_OUTSIDE_SHELL` bei verschachtelten Innenrändern. Zwei Meldungen im Benchmark, sechs in der Nachprüfung |
 
 Bei 55 Lieferungen war die Diagnoseausgabe auf 200 Beispiele begrenzt.
 Ein separater Lauf mit erhöhtem Limit bestätigte jeweils die Gesamtzahl
@@ -203,6 +203,61 @@ Basket-Verweise und offene Prüfungen bestehen. Im Publikationsmodell
 erreichte 2519 `passed`. Die kantonale Kopie erreichte `incomplete` mit
 einer offenen Prüfung (`Unsupported value in VALUE_RANGE`). Die Originale
 und die Benchmarkstatistik blieben unverändert.
+
+### Naturgefahren
+
+Die [Solothurner Naturgefahren-XTF](https://data.geo.so.ch/files/ch.so.afu.naturgefahren.xtf)
+enthält zwei betroffene `Fliesstiefen`-Objekte. Beide tragen im Attribut
+`Ueberschwemmung_Tiefe` den Wert `von_50_bis_75cm`.
+Im Modell `SO_AFU_Naturgefahren_Publikation_20241025` ist `Geometrie`
+eine `GeometryCHLV95_V1.MultiSurface`. Beide Objekte enthalten darin
+je eine einzige `SURFACE` mit fünf Rändern.
+
+| Prozessquelle | TID |
+|---|---|
+| Chalmbach | `f9303c48-e488-4c89-83b0-4f6aba2fa634` |
+| Seichelbach | `c7a1a8b1-279d-4a41-a307-ca97af96adfb` |
+
+Die folgende Abbildung zeigt die Originalkoordinaten im gleichen Massstab.
+Der orange Innenrand 5 spart einen Teil der Fläche innerhalb des türkisen
+Aussenrands 1 aus. Die violetten Ringe 2, 3 und 4 liegen vollständig in
+dieser Aussparung. Damit sind pro Objekt drei Innenränder unzulässig
+verschachtelt, wie in [XTF-Normentscheidung 44](../contracts/norm-decisions.md#xtf-decision-44)
+erläutert.
+
+![Chalmbach links und Seichelbach rechts. Bei beiden Fliesstiefen umschliesst Innenrand 5 die drei getrennten Innenränder 2, 3 und 4.](images/naturgefahren-ringe.png)
+
+Im Benchmark vom 19. Dezember 2026 meldete interlis-java pro Objekt nur
+das erste Ringpaar (2 und 5). Der Fehlerstatus der gesamten Fläche
+verhinderte weitere Lageprüfungen. Nach der Korrektur meldet der Validator
+in der vollständigen Lieferung mit 140 348 Objekten alle sechs Ringpaare.
+Die Tabelle nennt die Belegpunkte in LV95 (E, N in Metern). Der erste
+Pfad lautet jeweils `/Geometrie/Surfaces[1]/Surface/RING[n]` mit der
+angegebenen Ringnummer n. Der zweite Pfad endet jeweils auf `RING[5]`.
+
+| Eingeschlossener Ring | Chalmbach | Seichelbach |
+|---|---|---|
+| 2 | (2613390.386, 1249344.221) | (2613396.026, 1249344.685) |
+| 3 | (2613400.951, 1249350.200) | (2613405.164, 1249351.609) |
+| 4 | (2613406.205, 1249358.408) | (2613407.988, 1249357.129) |
+
+**Gegenproben vom 20. Dezember 2026.** Die Kontrolltransfers enthalten
+nur die beiden oben genannten Objekte. Die Ringnummern beziehen sich
+immer auf die Abbildung. Die Tabelle nennt die Summe der Befunde für beide Objekte.
+
+| Variante je Objekt | interlis-java | ilivalidator 1.15.1 |
+|---|---:|---|
+| Ringe unverändert wie im Original | 6 | Akzeptiert |
+| Ring 5 vor den drei anderen Innenrändern | 6 | Akzeptiert |
+| Ring 5 mit jeweils nur einem der Ringe 2, 3 oder 4 (drei Läufe) | je 2 | Alle akzeptiert |
+| Ring 5 entfernt | 0 | Akzeptiert |
+| Ringe 2, 3 und 4 entfernt | 0 | Akzeptiert |
+| Eine Fläche mit den Ringen 1 und 5 sowie drei eigene Flächen für die Ringe 2, 3 und 4 | 0 | Akzeptiert |
+
+Falls die drei violett umrandeten Bereiche zur Überschwemmungsfläche
+gehören, kann das Modell sie als eigene Einzelflächen im selben
+`Surfaces`-BAG darstellen. Welche Bereiche tatsächlich überschwemmt
+sind, lässt sich aus den Ringen allein nicht ableiten.
 
 ### Gemeinsame Ablehnungen
 

@@ -39,6 +39,9 @@ final class CurveValidity {
             "Boundary segments intersect at a position that is not a shared support point.";
     private static final String REPEATED_INTERVAL =
             "The surface boundary traverses the same line interval more than once.";
+    private static final String NESTED_HOLES =
+            "An interior boundary lies entirely inside another interior boundary of the same surface. "
+                    + "Nested holes are not permitted.";
     private static final String SPLIT_BOUNDARY =
             "Adjacent AREA boundaries must have identical segmentation. "
                     + "A support point is missing on the neighbouring boundary.";
@@ -66,6 +69,7 @@ final class CurveValidity {
         private final Map<Segment, List<Span>> permitted = new IdentityHashMap<>();
         private final Map<Segment, Set<Point>> contacts = new IdentityHashMap<>();
         private boolean contactFree = true;
+        private boolean hasConflict;
 
         void contact(Segment a, Segment b, Point point) {
             contacts.computeIfAbsent(a, ignored -> new HashSet<>()).add(point);
@@ -259,13 +263,15 @@ final class CurveValidity {
                     incident.add(j);
                     incident.add(i);
                 }
-                if (status == INVALID) {
+                // A crossing invalidates the containment probe for this pair only.
+                if (contactsAndLenses.hasConflict) {
                     continue;
                 }
                 var probe = location(prepared.get(j)::locateWithExistingIndex, hole, contacts, contactsAndLenses.permitted);
                 if (j == 0 && probe.position() == Position.OUTSIDE) {
                     invalid(rings.get(i).path(), rings.get(j).path(), GEOMETRY_HOLE_OUTSIDE_SHELL,
-                            "Hole is outside its shell", OUTSIDE_BOUNDARY, probe.point());
+                            "An interior boundary lies outside the exterior boundary of the surface.",
+                            OUTSIDE_BOUNDARY, probe.point());
                 }
                 if (j > 0) {
                     boolean currentInside = probe.position() == Position.INSIDE;
@@ -275,7 +281,7 @@ final class CurveValidity {
                         int contained = currentInside ? i : j;
                         int container = currentInside ? j : i;
                         invalid(rings.get(contained).path(), rings.get(container).path(), GEOMETRY_HOLE_OUTSIDE_SHELL,
-                                "Holes are nested", CONTAINED_BOUNDARY, inside.point());
+                                NESTED_HOLES, CONTAINED_BOUNDARY, inside.point());
                     }
                 }
             }
@@ -610,6 +616,7 @@ final class CurveValidity {
                 }
                 var conflict = conflicts(left.curve(), right.curve(), result.hits(), allowed, false);
                 if (conflict.hit().isPresent()) {
+                    pair.hasConflict = true;
                     var hit = conflict.hit().orElseThrow();
                     boolean mismatch = hit.kind() == CurveIntersections.Kind.OVERLAP
                             || hit.kind() == CurveIntersections.Kind.CONTACT;

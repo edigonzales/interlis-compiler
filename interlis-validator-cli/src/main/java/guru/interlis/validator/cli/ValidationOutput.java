@@ -242,7 +242,10 @@ final class ValidationOutput {
             display.append(evidence.code()).append(' ');
         }
         display.append(witnessKind(point)).append(" XY=(").append(point.x().toPlainString()).append(", ")
-                .append(point.y().toPlainString()).append(") ").append(evidence.detail());
+                .append(point.y().toPlainString()).append(")");
+        if (!evidence.detail().equals(diagnostic.message())) {
+            display.append(' ').append(evidence.detail());
+        }
         if (!evidence.location().equals(diagnostic.data())) {
             display.append(location(evidence.location(), graph));
         }

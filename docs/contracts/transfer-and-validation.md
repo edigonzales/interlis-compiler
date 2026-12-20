@@ -288,9 +288,14 @@ muss in beiden Durchgängen als Stützpunkt vorliegen. Für Schnitte im
 Segmentinneren gilt die bestehende Prüfung einschliesslich der Toleranz
 für bestimmte Bogenüberschneidungen. Für [gemeinsame Flächenränder](norm-decisions.md#xtf-decision-43)
 gilt die Modellauflösung nicht als Fangtoleranz. Bei
-`GEOMETRY_SELF_INTERSECTION` und `GEOMETRY_BOUNDARY_MISMATCH` verwendet
+`GEOMETRY_SELF_INTERSECTION`, `GEOMETRY_BOUNDARY_MISMATCH` und
+`GEOMETRY_HOLE_OUTSIDE_SHELL` verwendet
 die Diagnose die konkrete Erklärung des Geometriebefunds, sofern diese
-mit einem räumlichen Nachweis vorliegt. Die [Normauslegung](norm-decisions.md#gemeinsame-segmentendpunkte-bei-linienzügen)
+mit einem räumlichen Nachweis vorliegt. Bei
+[verschachtelten Innenrändern](norm-decisions.md#xtf-decision-44) zeigt
+`contained-boundary` einen Punkt auf dem eingeschlossenen Ring.
+`outside-boundary` bezeichnet dagegen einen Punkt ausserhalb des Aussenrands.
+Die [Normauslegung](norm-decisions.md#gemeinsame-segmentendpunkte-bei-linienzügen)
 dokumentiert die Kompatibilitätsentscheidung.
 
 Die Funktionen `INTERLIS_ext.areAreas2` und `INTERLIS_ext.areAreas3` des

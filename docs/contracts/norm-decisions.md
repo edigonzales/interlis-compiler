@@ -307,6 +307,32 @@ ilivalidator 1.15.1 akzeptierte die beiden [Waldplan-Lieferungen](../development
 Die Prüfung der 39 Befunde bestätigt die Unterscheidung zwischen
 gemeinsamem Randintervall und punktueller Berührung.
 
+## Verschachtelte Innenränder in XTF 2.3
+
+<a id="xtf-decision-44"></a>**XTF 44. Innerhalb derselben `SURFACE` darf ein Innenrand keinen weiteren Innenrand umschliessen.**
+
+Das erste `BOUNDARY`-Element einer vollständigen Einzelfläche beschreibt ihren
+Aussenrand. Alle weiteren `BOUNDARY`-Elemente sind Innenränder dieser
+Fläche. Weder die Reihenfolge der Innenränder noch ihre Umlaufrichtung
+macht einen davon zum Aussenrand einer weiteren Fläche
+([§3.3.11.13, S. 92](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=92)).
+
+Die Unzulässigkeit der Verschachtelung folgt aus der Flächendefinition.
+Jeder Innenrand begrenzt eine Aussparung. Innerhalb dieser Aussparung
+kann ein weiterer Ring kein Loch derselben Fläche begrenzen. Soll sein
+Inneres wieder zur dargestellten Fläche gehören, wäre es vom übrigen
+Flächeninneren getrennt. Eine solche Insel braucht eine eigene Einzelfläche
+([§2.8.13.1, S. 51–52](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=51)
+und [§2.8.13.2, S. 54](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=54)).
+
+Der XTF-Reader liest die Ränder in der gelieferten Reihenfolge. Der
+Validator meldet jedes nachgewiesene verschachtelte Ringpaar mit
+`GEOMETRY_HOLE_OUTSIDE_SHELL`. Der Datenpfad bezeichnet den eingeschlossenen
+Innenrand, der zugehörige zweite Pfad den umschliessenden Innenrand.
+ilivalidator 1.15.1 akzeptierte die
+[Naturgefahren-Lieferung und die Gegenproben](../development/validator-data-findings.md#naturgefahren)
+auch mit verschachtelten Innenrändern.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

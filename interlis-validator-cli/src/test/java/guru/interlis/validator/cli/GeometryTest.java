@@ -169,6 +169,8 @@ class GeometryTest {
                 "GEOMETRY_HOLE_OUTSIDE_SHELL", "GEOMETRY_HOLE_OUTSIDE_SHELL", "contained-boundary", "review",
                 participant("outer", "/shape/RING[2]"), participant("outer", "/shape/RING[3]"));
         assertPoint(nested, "4", "4");
+        assertEquals("An interior boundary lies entirely inside another interior boundary of the same surface. "
+                + "Nested holes are not permitted.", nested.get("detail").getAsString());
         assertEquals("/shape/RING[2]", nested.getAsJsonObject("location").get("path").getAsString());
     }
 
@@ -179,6 +181,8 @@ class GeometryTest {
                 participant("1", "/shape/RING[2]"), participant("1", "/shape/RING[1]"));
         // The lower semicircle has centre (5,0), radius 3 and lies outside the square.
         assertPoint(outside, "5", "-3");
+        assertEquals("An interior boundary lies outside the exterior boundary of the surface.",
+                outside.get("detail").getAsString());
 
         var inside = evidence("curved-contacts", "OutsideLens.ili", "inside.xtf",
                 "GEOMETRY_INTERIOR_DISCONNECTED", "GEOMETRY_INTERIOR_DISCONNECTED", "vertex", "b",
@@ -275,6 +279,12 @@ class GeometryTest {
         String xy = "XY=(" + ordinate(evidence, "x").toPlainString() + ", " + ordinate(evidence, "y").toPlainString() + ")";
         var message = text.error().lines().filter(line -> line.startsWith(code + " ") && line.contains(xy))
                 .findFirst().orElseThrow(() -> new AssertionError(text.description()));
+        if (code.equals("GEOMETRY_HOLE_OUTSIDE_SHELL")) {
+            var detail = evidence.get("detail").getAsString();
+            assertEquals(detail, diagnostic.get("message").getAsString());
+            assertTrue(message.startsWith(code + " " + detail), message);
+            assertEquals(message.indexOf(detail), message.lastIndexOf(detail), message);
+        }
         assertTrue(message.contains(transfer + " BID=" + basket), message);
         for (var participant : participants) {
             assertTrue(message.contains("TID=" + participant.tid()) && message.contains(participant.path()), message);

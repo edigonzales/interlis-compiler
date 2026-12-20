@@ -65,7 +65,9 @@ public record ValidationDiagnostic(ValidationCode code, Severity severity, DataL
             case GEOMETRY_SELF_INTERSECTION -> geometryEvidence.map(GeometryEvidence::detail)
                     .filter(detail -> !detail.isBlank())
                     .orElse("Geometry contains an invalid segment intersection.");
-            case GEOMETRY_HOLE_OUTSIDE_SHELL -> "Surface hole is outside its allowed region.";
+            case GEOMETRY_HOLE_OUTSIDE_SHELL -> geometryEvidence.map(GeometryEvidence::detail)
+                    .filter(detail -> !detail.isBlank())
+                    .orElse("Surface hole is outside its allowed region.");
             case GEOMETRY_INTERIOR_DISCONNECTED -> "Surface interior is disconnected.";
             case GEOMETRY_GAP -> "Area coverage has a bounded uncovered region.";
             case GEOMETRY_BOUNDARY_MISMATCH -> geometryEvidence.map(GeometryEvidence::detail)

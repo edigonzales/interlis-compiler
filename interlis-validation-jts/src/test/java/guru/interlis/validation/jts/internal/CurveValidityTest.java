@@ -192,6 +192,45 @@ class CurveValidityTest {
     }
 
     @Test
+    void reportsEachNestedHoleWithItsOwnWitnessRegardlessOfRingOrder() {
+        var shell = ring("0,0", "20,0", "20,20", "0,20", "0,0");
+        var container = ring("1,1", "18,1", "18,18", "1,18", "1,1");
+        var first = ring("2,2", "4,2", "4,4", "2,2");
+        var second = ring("6,2", "8,2", "8,4", "6,2");
+        var third = ring("10,2", "12,2", "12,4", "10,2");
+        for (var holes : List.of(List.of(first, second, third, container), List.of(container, first, second, third))) {
+            var outcome = check(input(new Surface(shell, holes), GeometryKind.SURFACE, true, false,
+                    LanguageVersion.ILI23, "0.001"));
+            assertEquals(INVALID, outcome.status());
+            assertEquals(3, outcome.findings().size());
+            int containerRing = holes.indexOf(container) + 2;
+            for (int i = 0; i < 3; i++) {
+                var finding = outcome.findings().get(i);
+                assertEquals(GEOMETRY_HOLE_OUTSIDE_SHELL, finding.code());
+                assertEquals(holes.indexOf(first) + 2 + i, finding.path().getLast().position());
+                var related = finding.relatedData().orElseThrow().path().getLast();
+                assertEquals(containerRing, ((DataLocation.GeometryComponent) related).position());
+                var witness = finding.witness().orElseThrow();
+                assertEquals(GeometryWitness.Kind.CONTAINED_BOUNDARY, witness.kind());
+                assertEquals(2 + 4 * i, witness.x().intValueExact());
+                assertEquals(2, witness.y().intValueExact());
+            }
+        }
+    }
+
+    @Test
+    void skipsContainmentOnlyForTheCrossingBoundaryPair() {
+        var shell = ring("0,0", "20,0", "20,20", "0,20", "0,0");
+        var container = ring("2,2", "18,2", "18,18", "2,18", "2,2");
+        var crossing = ring("3,3", "3,6", "1,6", "1,3", "3,3");
+        var nested = ring("8,8", "9,8", "9,9", "8,8");
+        var outcome = check(new Surface(shell, List.of(container, crossing, nested)), GeometryKind.SURFACE, true, false);
+        assertEquals(List.of(GEOMETRY_SELF_INTERSECTION, GEOMETRY_SELF_INTERSECTION, GEOMETRY_HOLE_OUTSIDE_SHELL),
+                outcome.codes());
+        assertEquals(4, outcome.findings().getLast().path().getLast().position());
+    }
+
+    @Test
     void comparesAnEscapedHoleAgainstASpatiallySeparateComponent() {
         var invalid = new Surface(ring("0,0", "2,0", "2,2", "0,2", "0,0"),
                 List.of(ring("6,0", "8,0", "8,2", "6,2", "6,0")));
