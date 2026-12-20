@@ -159,8 +159,21 @@ final class ActiveCoverage {
             }
         }
         coverage.unsupportedValues().forEach(rule -> gaps.add("Unsupported value in " + rule.family()));
-        coverage.missingRuntimeContext().forEach(rule -> gaps.add("Missing runtime context for " + rule.family()));
+        coverage.missingRuntimeContext().forEach(rule -> gaps.add(rule.relationGap()
+                .map(gap -> relationMessage(gap, rule.occurrences()))
+                .orElseGet(() -> "Missing runtime context for " + rule.family())));
         coverage.incompleteContext().forEach(rule -> gaps.add("Incomplete context for " + rule.family()));
         return gaps;
+    }
+
+    private static String relationMessage(ValidationCoverage.RelationGap gap, long occurrences) {
+        var message = new StringBuilder("Undetermined CARDINALITY for ").append(gap.rule())
+                .append(" (").append(occurrences).append(") ").append(gap.reason());
+        var example = gap.example();
+        example.source().ifPresent(source -> message.append(" | ").append(source.value()));
+        example.basket().ifPresent(id -> message.append(" BID=").append(id.value()));
+        example.tid().ifPresent(id -> message.append(" TID=").append(id.value()));
+        example.oid().ifPresent(id -> message.append(" OID=").append(id.value()));
+        return message.toString();
     }
 }

@@ -135,7 +135,14 @@ class OrderedRelationTest {
 
     @Test
     void reportsBlockedRelationshipCountsWhenTheCounterpartCannotBeRead() {
-        var plan = plan(MODEL.replace("END Links;", "  CARDINALITY = {0..1};\nEND Links;"));
+        // Both order and a finite upper bound need the missing owner. Only order needs it for {0..*}.
+        checkBlockedCounts("0..2", 2);
+        checkBlockedCounts("0..*", 1);
+    }
+
+    private static void checkBlockedCounts(String bounds, int expected) {
+        var plan = plan(MODEL.replace("(ORDERED) -- {0..*}", "(ORDERED) -- {" + bounds + "}")
+                .replace("END Links;", "  CARDINALITY = {0..1};\nEND Links;"));
         var basket = new TransferIdentity.BasketId("relation", SOURCE);
         var invalid = new TransferValue.InvalidReference(
                 Map.of("ref", new TransferValue.Invalid("", "Invalid reference target", 3, 18)));
@@ -148,10 +155,15 @@ class OrderedRelationTest {
         var association = plan.transferPlan().object(type(plan, "Links")).orElseThrow();
         var items = association.slots().getLast().symbol();
         var blocked = report.coverage().missingRuntimeContext();
-        assertEquals(2, blocked.stream().filter(count -> count.family() == ValidationCoverage.RuleFamily.CARDINALITY
+        assertEquals(expected, blocked.stream().filter(count -> count.family() == ValidationCoverage.RuleFamily.CARDINALITY
                 && count.slot().equals(items)).mapToLong(ValidationCoverage.RuleCount::occurrences).sum());
         assertEquals(1, blocked.stream().filter(count -> count.family() == ValidationCoverage.RuleFamily.CARDINALITY
                 && count.slot().equals(association.symbol())).mapToLong(ValidationCoverage.RuleCount::occurrences).sum());
+        assertEquals(2, blocked.stream().filter(count -> count.family() == ValidationCoverage.RuleFamily.CARDINALITY).count());
+        var gap = blocked.stream().filter(count -> count.slot().equals(items)).findFirst().orElseThrow()
+                .relationGap().orElseThrow();
+        assertEquals("Links.items", gap.rule());
+        assertEquals("i1", gap.example().tid().orElseThrow().value());
     }
 
     @Test

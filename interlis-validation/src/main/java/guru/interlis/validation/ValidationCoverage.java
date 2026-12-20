@@ -58,9 +58,25 @@ public record ValidationCoverage(List<RuleCount> checked, List<UncheckedRuleInfo
         UNSUPPORTED_EXPRESSION
     }
 
-    /** Count for one effective slot, owned by the plan snapshot. */
-    public record RuleCount(SymbolRef objectType, SymbolRef slot, RuleFamily family, long occurrences) {
+    /** First unresolved application of an association or role rule, in observation order. */
+    public record RelationGap(String rule, DataLocation example, String reason) {
+        public RelationGap {
+            Objects.requireNonNull(rule, "rule");
+            Objects.requireNonNull(example, "example");
+            Objects.requireNonNull(reason, "reason");
+        }
+    }
+
+    /** Count for one effective slot in the plan snapshot, with at most one unresolved relation example. */
+    public record RuleCount(SymbolRef objectType, SymbolRef slot, RuleFamily family, long occurrences,
+                            Optional<RelationGap> relationGap) {
+        /** Creates a count without a relation example. */
+        public RuleCount(SymbolRef objectType, SymbolRef slot, RuleFamily family, long occurrences) {
+            this(objectType, slot, family, occurrences, Optional.empty());
+        }
+
         public RuleCount {
+            Objects.requireNonNull(relationGap, "relationGap");
             Objects.requireNonNull(objectType, "objectType");
             Objects.requireNonNull(slot, "slot");
             Objects.requireNonNull(family, "family");

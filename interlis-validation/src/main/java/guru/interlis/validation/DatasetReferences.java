@@ -37,7 +37,7 @@ final class DatasetReferences {
     private final IdentityIndex identities;
     private final RelationProjector relations;
     private final ValidationTable links;
-    private final ValidationTable temporary;
+    private final RelationGroups groups;
     private final Set<SymbolRef> embeddedTypes = new HashSet<>();
     private final Set<SymbolRef> selectedEmbeddedTypes = new HashSet<>();
     private long linkOrdinal;
@@ -55,7 +55,7 @@ final class DatasetReferences {
         this.identities = identities;
         this.relations = new RelationProjector(plan);
         this.links = storage.table(StorageArea.LINKS);
-        this.temporary = storage.table(StorageArea.TEMPORARY);
+        this.groups = new RelationGroups(storage, plan);
     }
 
     void check(boolean hasReferencesOrLinks, CancellationToken cancellation) {
@@ -126,8 +126,10 @@ final class DatasetReferences {
             if (link.isEmpty() && (field.getValue() instanceof TransferValue.Reference
                     || field.getValue() instanceof TransferValue.Structured
                     || field.getValue() instanceof TransferValue.Malformed)) {
-                // An unprojected link leaves relationship counts incomplete, independent of object identities.
-                temporary.put(DatasetValidationSession.metadataKey((byte) 4, basket.handle().ordinal()), new byte[0]);
+                // The embedding may be ambiguous, but the owning object and its role slot are known.
+                if (plan.symbol(field.getKey().symbol()).orElseThrow() instanceof RoleSymbol role) {
+                    groups.markIncomplete(role.id(), List.of(handle));
+                }
             }
             if (basket.selected() && field.getValue() instanceof TransferValue.Reference reference) {
                 var path = List.<DataLocation.Step>of(new DataLocation.Slot(field.getKey()));

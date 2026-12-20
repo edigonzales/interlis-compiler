@@ -29,6 +29,73 @@ class ValidatorCommandTest {
     @TempDir Path directory;
 
     @Test
+    void missingDocumentBasketDoesNotHideAnUnrelatedMandatoryTypeIn23() throws Exception {
+        write("Checks.ili", """
+                INTERLIS 2.3;
+                MODEL Checks AT "https://example.org/checks" VERSION "1" =
+                  TOPIC Catalog =
+                    CLASS Document = END Document;
+                  END Catalog;
+                  TOPIC Data =
+                    DEPENDS ON Catalog;
+                    CLASS ZoneType = END ZoneType;
+                    CLASS Item = END Item;
+                    ASSOCIATION Documents =
+                      zone -- {0..*} ZoneType;
+                      document (EXTERNAL) -- {0..*} Catalog.Document;
+                    END Documents;
+                    ASSOCIATION Assignment =
+                      kind -- {1} ZoneType;
+                      items -- {0..*} Item;
+                    END Assignment;
+                  END Data;
+                END Checks.
+                """);
+        var data = legacy("").replace("</Checks.Data>", """
+                <Checks.Data.ZoneType TID="z"/>
+                <Checks.Data.Documents><zone REF="z"/><document REF="d"/></Checks.Data.Documents>
+                </Checks.Data>
+                <Checks.Catalog BID="catalog"><Checks.Catalog.Document TID="d"/></Checks.Catalog>
+                """);
+        write("data.xtf", data);
+        for (var store : List.of("memory", "file-pool", "mvstore")) {
+            var result = run("--json", "--offline", "--storage", store, "data.xtf");
+            assertCompleted(result, 1, 2, 4);
+            var errors = result.json().getAsJsonArray("diagnostics");
+            assertEquals("REFERENCE_TARGET_BASKET", errors.get(0).getAsJsonObject().get("code").getAsString());
+            var cardinality = errors.get(1).getAsJsonObject();
+            assertEquals("CARDINALITY_VIOLATION", cardinality.get("code").getAsString());
+            assertEquals("one", cardinality.getAsJsonObject("location").get("tid").getAsString());
+            assertEquals("/kind", cardinality.getAsJsonObject("location").get("path").getAsString());
+        }
+        var assigned = data.replace("</Checks.Data.Item>", "<kind REF=\"z\"/></Checks.Data.Item>");
+        write("data.xtf", assigned);
+        assertCompleted(run("--json", "--offline", "data.xtf"), 1, 1, 4);
+
+        // The document is uniquely identifiable. Both links count towards the limit for this pair.
+        write("data.xtf", assigned.replace("</Checks.Data>", """
+                <Checks.Data.Documents><zone REF="z"/><document REF="d" BID="catalog"/></Checks.Data.Documents>
+                </Checks.Data>
+                """));
+        var duplicate = run("--json", "--offline", "data.xtf");
+        assertCompleted(duplicate, 1, 2, 5);
+        var repeated = duplicate.json().getAsJsonArray("diagnostics").get(1).getAsJsonObject();
+        assertEquals("CARDINALITY_VIOLATION", repeated.get("code").getAsString());
+        assertEquals("Documents", repeated.getAsJsonObject("ruleLocation").get("declaration").getAsString());
+
+        write("data.xtf", data.replace("</Checks.Data.Item>", "<kind REF=\"unknown\"/></Checks.Data.Item>"));
+        var result = run("--json", "--offline", "--log", "run.log", "--xtflog", "errors.xtf", "data.xtf");
+        assertEquals(1, result.exit());
+        assertEquals(2, result.json().get("violations").getAsInt());
+        var gap = result.json().getAsJsonArray("unchecked").asList().stream().map(e -> e.getAsString())
+                .filter(s -> s.contains("Assignment.kind")).findFirst().orElseThrow();
+        assertTrue(gap.contains("unresolved role target") && gap.contains("BID=basket TID=one"), gap);
+        assertTrue(Files.readString(directory.resolve("run.log")).contains(gap));
+        assertTrue(logEntries().stream().anyMatch(e -> field(e, "Type").equals("Warning")
+                && field(e, "Message").contains(gap)));
+    }
+
+    @Test
     void strictCharsetRejectsOnlyTheOriginalDecomposedTextIn23() throws Exception {
         model(directory, "2.3", "");
         write("data.xtf", legacy("<name>au&#x308;</name>"));

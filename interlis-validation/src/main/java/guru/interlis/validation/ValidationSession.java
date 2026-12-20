@@ -201,18 +201,19 @@ public final class ValidationSession implements AutoCloseable {
         return completedReport(coverage, Optional.of(scope));
     }
 
-    /** Evaluates the location synchronously, only for a violation. */
+    /** Evaluates the location synchronously for violations and the first example of an open rule. */
     void relationCardinality(SymbolRef type, Symbol declaration, Supplier<DataLocation> location, long targets,
-                             guru.interlis.model.Cardinality bounds, boolean complete) {
+                             guru.interlis.model.Cardinality bounds, Optional<String> gap) {
         var actual = BigInteger.valueOf(targets);
         var upper = bounds.upper();
         boolean over = upper instanceof CardinalityUpper.Finite maximum && actual.compareTo(maximum.value()) > 0;
-        if (!complete && !over) {
-            count(missingRuntime, type, declaration.id(), CARDINALITY);
+        boolean satisfiedMinimum = actual.compareTo(bounds.lower()) >= 0;
+        if (gap.isPresent() && !over && !(satisfiedMinimum && upper instanceof CardinalityUpper.Unbounded)) {
+            relationGap(type, declaration, location, gap.orElseThrow());
             return;
         }
         count(checked, type, declaration.id(), CARDINALITY);
-        if (over || actual.compareTo(bounds.lower()) < 0) {
+        if (over || !satisfiedMinimum) {
             diagnostic(CARDINALITY_VIOLATION, location, declaration,
                     List.of(actual.toString(), bounds.lower().toString(),
                             upper instanceof CardinalityUpper.Finite maximum ? maximum.value().toString() : "*"));
@@ -224,7 +225,23 @@ public final class ValidationSession implements AutoCloseable {
         if (violation.isPresent()) {
             diagnostic(violation.orElseThrow(), location, declaration, arguments);
         }
-        count(complete || violation.isPresent() ? checked : missingRuntime, type, declaration.id(), CARDINALITY);
+        if (complete || violation.isPresent()) {
+            count(checked, type, declaration.id(), CARDINALITY);
+        } else {
+            relationGap(type, declaration, location, "incomplete ordering or missing position");
+        }
+    }
+
+    void relationGap(SymbolRef type, Symbol declaration, Supplier<DataLocation> location, String reason) {
+        var counter = count(missingRuntime, type, declaration.id(), CARDINALITY);
+        if (counter.value == 1) {
+            String rule = declaration.name().value();
+            if (declaration instanceof RoleSymbol role) {
+                var association = plan.symbol(role.header().owner().orElseThrow()).orElseThrow();
+                rule = association.name().value() + "." + rule;
+            }
+            counter.gap = new ValidationCoverage.RelationGap(rule, location.get(), reason);
+        }
     }
 
     void datasetViolation(Symbol declaration, ValidationCode code, DataLocation data, List<String> arguments) {
@@ -1071,7 +1088,7 @@ public final class ValidationSession implements AutoCloseable {
         count(counts, pending.owner(), pending.field().slot().symbol().symbol(), family);
     }
 
-    private void count(Map<SlotKey, Counter> counts, SymbolRef owner, SymbolId slot,
+    private Counter count(Map<SlotKey, Counter> counts, SymbolRef owner, SymbolId slot,
                        ValidationCoverage.RuleFamily family) {
         slotLookup.set(owner, slot, family);
         var counter = counts.get(slotLookup);
@@ -1082,6 +1099,7 @@ public final class ValidationSession implements AutoCloseable {
             counts.put(key, counter);
         }
         counter.value = Math.incrementExact(counter.value);
+        return counter;
     }
 
     static boolean containsMalformed(TransferValue value, CancellationToken cancellation) {
@@ -1271,7 +1289,9 @@ public final class ValidationSession implements AutoCloseable {
     private List<ValidationCoverage.RuleCount> counts(Map<SlotKey, Counter> counts) {
         return counts.entrySet().stream().map(entry -> {
             var key = entry.getKey();
-            return new ValidationCoverage.RuleCount(key.owner, plan.ref(key.slot), key.family, entry.getValue().value);
+            var count = entry.getValue();
+            return new ValidationCoverage.RuleCount(key.owner, plan.ref(key.slot), key.family, count.value,
+                    Optional.ofNullable(count.gap));
         }).toList();
     }
 
@@ -1305,6 +1325,7 @@ public final class ValidationSession implements AutoCloseable {
 
     private static final class Counter {
         private long value;
+        private ValidationCoverage.RelationGap gap;
     }
 
     private static final class SlotKey {

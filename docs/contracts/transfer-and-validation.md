@@ -360,8 +360,9 @@ Dateiformate, Ressourcenverwaltung und die Darstellung eines Abbruchs
 liegen beim Host.
 
 Die öffentliche Java-API bleibt bei `0.23`. Die bisherigen Konstruktoren
-und Zugriffsmethoden von `ValidationOptions`, `ValidationReport` und
-`DatasetValidationSession.Findings` bleiben binär kompatibel. Bei erneuter
+und Zugriffsmethoden von `ValidationOptions`, `ValidationReport`,
+`ValidationCoverage.RuleCount` und `DatasetValidationSession.Findings`
+bleiben binär kompatibel. Bei erneuter
 Kompilierung sind Record-Patterns um die neue Komponente und erschöpfende
 Switches über `ValidationCode` um den neuen Code zu ergänzen. Der
 Compiler-Diagnosekatalog bleibt unverändert.
@@ -451,6 +452,16 @@ Verstösse und vorhandene Zeugen zählen in beiden Betriebsarten. Eine geschloss
 Basketregel kann auch im partiellen Lauf abschliessend geprüft werden.
 Unvollständige oder inkonsistente Transferdaten begrenzen die betroffenen
 Aussagen in beiden Betriebsarten.
+
+Bei Beziehungen gilt [XTF 46](norm-decisions.md#xtf-decision-46).
+Ein unbestimmtes Ziel schränkt die Zählung für die betroffenen Rollen und
+Teilnehmer ein. Nachweisbare Überschreitungen und erfüllte Mindestzahlen
+ohne Obergrenze bleiben entscheidbar. Für offene Beziehungsprüfungen in
+`ValidationCoverage.missingRuntimeContext()` liefert
+`RuleCount.relationGap()` die erste betroffene Stelle mit Regelname und
+Grund. `occurrences()` zählt weiterhin alle offenen Anwendungen derselben
+Regelfamilie für Bezugstyp und Deklaration. Der bisherige vierstellige
+Konstruktor erzeugt einen Zähler ohne Beispiel.
 
 Der Bericht nennt den vereinbarten Lieferumfang. Die Modellroots bestimmen
 die Prüfsubjekte in den Primäreingaben. Referenzeingaben liefern Ziele und Zeugen

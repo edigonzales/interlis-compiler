@@ -361,6 +361,40 @@ Transfer in beiden Fällen gleich. Die Prüfung normalisiert den Text
 nicht. So unterscheidet sie `ü` (U+00FC) von `u` mit nachfolgendem
 U+0308. Das zeigen die [Solothurner Gegenproben](../development/validator-data-findings.md#zeichenvorrat).
 
+## Kardinalitäten bei unvollständigen Beziehungen
+
+<a id="xtf-decision-46"></a>**XTF 46. Ein unklarer Beziehungsteilnehmer lässt nur die Kardinalitätsprüfungen offen, deren Ergebnis von ihm abhängt.**
+
+**Normgrundlage.** Für eine Rolle zählt man die verschiedenen Zielobjekte
+bei festgehaltenen Teilnehmern aller übrigen Rollen. Für die Assoziation
+selbst zählt man die Beziehungen mit derselben vollständigen Kombination
+von Teilnehmern. Zwei Links zwischen denselben Objekten können also die
+Kardinalität der Assoziation verletzen, obwohl die Anzahl verschiedener
+Rollenziele stimmt. Das gilt nach
+[INTERLIS 2.3 §2.7.3, S. 36](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=36)
+und [INTERLIS 2.4 §3.7.3, S. 45](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=45).
+
+**Entscheidung für die Fehlerbehandlung.** Der Validator prüft unabhängige
+Beziehungen im selben Basket weiter. Fehlt in einem vollständigen Bestand
+ein obligatorischer Verweis, ist die Untergrenze verletzt. Ist ein Verweis
+vorhanden, sein Ziel aber unklar, bleibt die betroffene Zählung offen,
+soweit der bekannte Teil keine Entscheidung erlaubt.
+
+- Eine bereits überschrittene Obergrenze bleibt eine Verletzung.
+- Ohne Obergrenze genügt eine bereits erreichte Mindestzahl. Die reine
+  Anzahl erfüllt `{0..*}` immer. Referenzen und Reihenfolge werden separat geprüft.
+- Eine unterschrittene Mindestzahl ist erst bei vollständiger Zählung
+  nachgewiesen. Bei einer mehrstelligen Beziehung kommt es auf die
+  konkrete Kombination der übrigen Teilnehmer an.
+
+Fehlt in XTF 2.3 allein die Ziel-`BID`, bleibt die Referenz gemäss
+[XTF 38](#xtf-decision-38) fehlerhaft. Ist das Ziel eindeutig identifiziert,
+typgerecht und über die externe Rolle im anderen Basket zulässig, zählt
+es für die Kardinalität. Das macht die Referenz für Objektpfade nicht
+gültig. Für ein fehlendes, mehrdeutiges oder unzulässiges Ziel gilt diese
+Ausnahme nicht. Die [Gegenproben zur Nutzungsplanung](../development/validator-data-findings.md#kardinalitäten-in-der-nutzungsplanung)
+zeigen den Unterschied an derselben Lieferung.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

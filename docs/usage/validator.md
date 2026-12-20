@@ -195,8 +195,13 @@ Datensatzabschluss und das Schliessen der Ressourcen. Die Prüfung läuft bei
 abgrenzbaren Darstellungsfehlern in bekannten Feldern bis zum Ende weiter.
 Bei erreichtem Abschluss liefert sie Exitcode 1, `completed: true` und
 die festgestellten Wertbefunde. Offene Regelanwendungen erscheinen
-in `unchecked`. Nach abgeschlossenem
-Datenlauf folgen `objects` (geprüfte Primärobjekte), `violations`, `diagnosticsTruncated`,
+in `unchecked`. Bei einer offenen Beziehungsprüfung nennt die Meldung
+die Assoziation, gegebenenfalls die Rolle, die Anzahl offener Anwendungen
+und den Grund für das erste Beispiel. Die verfügbaren Angaben zu Quelle,
+Basket und Objekt helfen beim Auffinden. Textlog und IliVErrors-Log
+enthalten dieselbe gruppierte Meldung.
+
+Nach abgeschlossenem Datenlauf folgen `objects` (geprüfte Primärobjekte), `violations`, `diagnosticsTruncated`,
 `diagnostics` und `unchecked`. `violations` zählt nur Fehler. Hinweise
 belegen ebenfalls einen Platz unter den Diagnosebeispielen und zählen
 für `diagnosticsTruncated`. Ein Diagnosebeispiel enthält den Code und die

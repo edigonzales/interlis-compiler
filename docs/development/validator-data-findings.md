@@ -26,7 +26,8 @@ im Modell `SO_Nutzungsplanung_20171118`
   gemäss [XTF-Normentscheidung 38](../contracts/norm-decisions.md#xtf-decision-38).
   In einer Kontrollkopie mit ergänzten Ziel-BIDs an den basketübergreifenden
   Referenzen verschwanden alle 26 Verletzungen und 15 offenen Prüfungen.
-  Die Kopie erreichte `passed`.
+  Die Kopie erreichte `passed`. Seit der [Korrektur der Kardinalitätsprüfung](#kardinalitäten-in-der-nutzungsplanung)
+  sind schon im Original alle 15 Gruppen entscheidbar. Die 26 BID-Fehler bleiben.
 
 ## Fixpunkte der Kategorie 3
 
@@ -277,10 +278,81 @@ ilivalidator 1.15.1 akzeptierte alle 31 ohne Warnung. Die 37 gruppierten
 Meldungen enthielten keine Objektstelle. Die [Nachprüfung des Zeichenvorrats](#zeichenvorrat)
 ordnet sie den einzelnen Textwerten zu.
 
-Auch bei 107 fachlich abgelehnten Dateien bleiben Prüfungen offen.
-Bei den 104 Lieferungen des Nutzungsplanungsmodells von 2017 betrifft das
-`Missing runtime context for CARDINALITY`. Die Zählung der Ablehnungen
-hat Vorrang vor der Zählung offener Fälle.
+Auch bei 107 fachlich abgelehnten Dateien blieben im ursprünglichen Benchmark
+Prüfungen offen. Die Zählung der Ablehnungen hatte Vorrang vor der Zählung
+offener Fälle. Bei 104 dieser Dateien betraf das die Nutzungsplanung von 2017.
+
+### Kardinalitäten in der Nutzungsplanung
+
+Die Nachprüfung vom 20. Dezember 2026 verwendete die 103 kommunalen und die
+kantonale XTF-2.3-Lieferung zu `SO_Nutzungsplanung_20171118` mit den
+Prüfsummen und lokalen Modellen des Benchmarks. Auf `19863d2d` markierte
+bereits ein einziger nicht aufgelöster Dokumentverweis den ganzen
+Quellbasket als unvollständig. Die betroffenen Dokumentbeziehungen wurden
+vor der Zählung übersprungen. Die Meldung `Missing runtime context for CARDINALITY`
+betraf im Original deshalb sieben **andere** Assoziationen zwischen
+Planungsobjekten und ihren Typen.
+
+| Prüfung | Offene Gruppen vorher | Einzelprüfungen vorher | Offene Gruppen nach XTF 46 |
+|---|---:|---:|---:|
+| Typ je Planungsobjekt `{1}` | 598 | 159 178 | 0 |
+| Planungsobjekte je Typ `{0..*}` | 598 | 9 701 | 0 |
+| Links je Teilnehmerpaar `{0..1}` | 598 | 159 178 | 0 |
+| **Total** | **1 794** | **328 057** | **0** |
+
+Eine Gruppe fasst Anwendungen derselben Regel je Bezugsklasse und Datei
+zusammen. Mit [XTF 46](../contracts/norm-decisions.md#xtf-decision-46)
+blieb in den 104 Originalen keine Prüfung offen. Alle 27 367
+[BID-Fehler](#basket-verweise-in-der-nutzungsplanung) und alle 16
+Geometriebefunde blieben unverändert. In 104 Kontrollkopien wurden
+ausschliesslich die fehlenden Ziel-BIDs ergänzt. 97 bestanden die Prüfung.
+In den Gemeinden 2471, 2517, 2519, 2534, 2579, 2617 und in der kantonalen
+Lieferung blieben insgesamt zwölf `GEOMETRY_BOUNDARY_MISMATCH` und vier
+`GEOMETRY_SELF_INTERSECTION`. Auch in den Kopien blieb keine Prüfung offen.
+
+ilivalidator 1.15.1 mit `--allObjectsAccessible` akzeptierte 103 Originale.
+In [Gemeinde 2617](#gemeinde-2617) beanstandete er eine AREA-Überlagerung.
+Er prüfte die Rollenkardinalitäten trotz fehlender Ziel-BIDs. Die verwendete
+Bibliothek iox-ili 1.24.6 erfasst die Links im
+[LinkPool](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/src/main/java/ch/interlis/iox_j/validator/LinkPool.java#L20-L66)
+nach Rolle und Objektidentifikation und prüft
+[Referenzen und Rollenkardinalitäten getrennt](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/src/main/java/ch/interlis/iox_j/validator/Validator.java#L2995-L3027).
+
+**Gegenproben in Kammersrohr (2549).** In Zeile 56 der
+[Lieferung](https://data.geo.so.ch/files/2549.ch.so.arp.nutzungsplanung.kommunal_modell_2017.xtf)
+verweist die `Grundnutzung` mit TID `90c3b54b-9c60-4749-bebc-ef452e9cff19`
+auf den Typ `f942d32f-babc-4079-80e6-9fafb36d79b4`.
+`Typ_Grundnutzung_Grundnutzung.Typ_Grundnutzung` verlangt genau einen Typ
+(Modellzeilen 471–474). Für die Gegenprobe entfiel nur das Rollenelement
+dieser Grundnutzung. Das Typobjekt blieb erhalten.
+
+Die Spalte «offen» zählt die Kardinalitätsgruppen vor und nach der Korrektur.
+Die 15 Gruppen im Original umfassten 138 Einzelprüfungen.
+
+| Variante | interlis-java auf `19863d2d` | interlis-java mit XTF 46 | Offen | ilivalidator 1.15.1 |
+|---|---|---|---:|---|
+| Original | 26 BID-Fehler | 26 BID-Fehler | 15 → 0 | bestanden |
+| Alle Ziel-BIDs ergänzt | bestanden | bestanden | 0 → 0 | bestanden |
+| Nur eine Ziel-BID fehlt bei `Typ_Grundnutzung_Dokument` | 1 BID-Fehler | 1 BID-Fehler | 18 → 0 | bestanden |
+| Original ohne Typverweis | 26 BID-Fehler | 26 BID-Fehler und Typ fehlt | 15 → 0 | Typ fehlt |
+| Ohne Typverweis, nur eine Ziel-BID fehlt beim Dokument desselben Typs | 1 BID-Fehler | 1 BID-Fehler und Typ fehlt | 18 → 0 | Typ fehlt |
+| Ohne Typverweis, nur eine Ziel-BID fehlt im selben Basket bei `Typ_Ueberlagernd_Flaeche_Dokument` | 1 BID-Fehler | 1 BID-Fehler und Typ fehlt | 18 → 0 | Typ fehlt |
+| Ohne Typverweis, nur eine Ziel-BID fehlt im anderen Basket `Erschliessungsplanung` | 1 BID-Fehler und Typ fehlt | 1 BID-Fehler und Typ fehlt | 5 → 0 | Typ fehlt |
+| Alle Ziel-BIDs ergänzt, Typverweis fehlt | Typ fehlt | Typ fehlt | 0 → 0 | Typ fehlt |
+| Alle Ziel-BIDs ergänzt, eine unbekannte Dokument-TID | Dokument fehlt | Dokument fehlt | 18 → 1 | Dokument fehlt |
+
+Die Teilkorrektur von 25 Ziel-BIDs machte weitere Dokumentbeziehungen
+zählbar. Deshalb stieg die Zahl offener Gruppen früher von 15 auf 18.
+Jetzt meldet der Validator bei jedem entfernten Typverweis
+`CARDINALITY_VIOLATION` am Pfad `/Typ_Grundnutzung` mit Istwert 0 und
+Grenzen 1 und 1. ilivalidator meldet dieselbe Verletzung in Zeile 56.
+
+In der letzten Variante erhielt `Dokument` in Zeile 32 die unbekannte
+TID `10000000-0000-0000-0000-000000000000`. Neben `REFERENCE_TARGET_MISSING`
+bleibt genau die Linkkardinalität von `Typ_Grundnutzung_Dokument` offen.
+Ohne das zweite Objekt ist das Teilnehmerpaar unbestimmt. Die Meldung
+nennt die Rolle `Dokument` und die TID des bekannten Typs. Für beide
+Rollen ist die reine Anzahl mit `{0..*}` bereits entschieden.
 
 ### Zeichenvorrat
 
