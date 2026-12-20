@@ -11,6 +11,66 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DatasetUniqueTest {
     @Test
+    void checksMetaobjectNamesAcrossConcreteReferenceSystemsIn23() {
+        checkMetaobjectNames("2.3", "<Checks.Data BID='data' CONSISTENCY='%s'>%s</Checks.Data>", """
+                <Checks.Data.Datum TID='a'><Name>Alpha</Name></Checks.Data.Datum>
+                <Checks.Data.Frame TID='b'><Name>Beta</Name></Checks.Data.Frame>
+                """);
+    }
+
+    @Test
+    void checksMetaobjectNamesAcrossConcreteReferenceSystemsIn24() {
+        checkMetaobjectNames("2.4", "<Data i:bid='data' i:consistency='%s'>%s</Data>", """
+                <Datum i:tid='a'><i:Name>Alpha</i:Name></Datum>
+                <Frame i:tid='b'><i:Name>Beta</i:Name></Frame>
+                """);
+    }
+
+    private static void checkMetaobjectNames(String version, String basket, String objects) {
+        var schema = ValidationPlannerTest.compile("""
+                INTERLIS %s;
+                REFSYSTEM MODEL Checks AT "https://example.org/checks" VERSION "1" =
+                  TOPIC Data =
+                    CLASS Datum EXTENDS INTERLIS.REFSYSTEM = END Datum;
+                    CLASS Frame EXTENDS INTERLIS.REFSYSTEM = END Frame;
+                  END Data;
+                END Checks.
+                """.formatted(version));
+        var plan = assertInstanceOf(ValidationPlanningResult.Ready.class,
+                ValidationPlanner.plan(ValidationPlannerTest.transfer(schema), ValidationProfile.DATASET)).plan();
+        var rule = plan.datasetRules().getFirst().key();
+        assertTrue(rule.declaration().symbol().value().endsWith(":METAOBJECT.NameUnique"));
+        assertTrue(plan.transferPlan().object(rule.applicationRoot()).isEmpty());
+
+        var empty = validate(plan, DatasetScope.SUPPLIED_DATASET, primary("empty", basket.formatted("COMPLETE", "")));
+        assertEquals(List.of(new DatasetRuleCoverage(rule, DatasetRuleCoverage.ScopeKind.DATASET,
+                DatasetRuleCoverage.Outcome.SATISFIED, 1, 0, 0, 0, 0)), empty.coverage().datasetRules());
+
+        var incomplete = validate(plan, DatasetScope.SUPPLIED_DATASET,
+                primary("incomplete", basket.formatted("INCOMPLETE", objects)));
+        assertEquals(List.of(new DatasetRuleCoverage(rule, DatasetRuleCoverage.ScopeKind.DATASET,
+                DatasetRuleCoverage.Outcome.NO_VIOLATION_IN_AVAILABLE_SCOPE, 1, 2, 2, 0, 0)),
+                incomplete.coverage().datasetRules());
+
+        var distinct = primary("distinct", basket.formatted("COMPLETE", objects));
+        var duplicate = primary("duplicate", basket.formatted("COMPLETE", objects.replace("Beta", "Alpha")));
+        for (var scope : DatasetScope.values()) {
+            var result = validate(plan, scope, distinct);
+            assertEquals(0, result.detectedViolations());
+            var expected = scope == DatasetScope.SUPPLIED_DATASET ? DatasetRuleCoverage.Outcome.SATISFIED
+                    : DatasetRuleCoverage.Outcome.NO_VIOLATION_IN_AVAILABLE_SCOPE;
+            assertEquals(List.of(new DatasetRuleCoverage(rule, DatasetRuleCoverage.ScopeKind.DATASET,
+                    expected, 1, 2, 2, 0, 0)), result.coverage().datasetRules());
+
+            var conflict = validate(plan, scope, duplicate);
+            assertEquals(List.of(new DatasetRuleCoverage(rule, DatasetRuleCoverage.ScopeKind.DATASET,
+                    DatasetRuleCoverage.Outcome.VIOLATED, 1, 2, 2, 1, 0)), conflict.coverage().datasetRules());
+            assertEquals(1, conflict.detectedViolations());
+            assertEquals(ValidationCode.DATASET_UNIQUE_DUPLICATE, conflict.examples().getFirst().code());
+        }
+    }
+
+    @Test
     void detectsDuplicateTerminalReferencesWhenTheTargetIsMissing() {
         var plan = plan("""
                 CLASS Peer = END Peer;

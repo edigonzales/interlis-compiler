@@ -364,7 +364,7 @@ area_cells() {
         cell without-gaps-24 "$backend" 1315
     done
     for backend in mvstore file-pool; do
-        cell fff-ag-complete "$backend" 19123 5 fff-ag-complete
+        cell fff-ag-complete "$backend" 19123
     done
 }
 

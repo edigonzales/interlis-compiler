@@ -395,6 +395,35 @@ gültig. Für ein fehlendes, mehrdeutiges oder unzulässiges Ziel gilt diese
 Ausnahme nicht. Die [Gegenproben zur Nutzungsplanung](../development/validator-data-findings.md#kardinalitäten-in-der-nutzungsplanung)
 zeigen den Unterschied an derselben Lieferung.
 
+## Vollständigkeit bei geerbten Eindeutigkeitsbedingungen
+
+<a id="xtf-decision-47"></a>**XTF 47. Für eine geerbte Eindeutigkeitsbedingung zählen die Objekte aller konkreten Unterklassen gemeinsam. Die Basisklasse braucht keinen eigenen Transferdeskriptor.**
+
+**Normgrundlage.** Die abstrakte Klasse `INTERLIS.METAOBJECT` verlangt
+`UNIQUE Name` nach [INTERLIS 2.3 §2.10.3, S. 58](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=58)
+und [INTERLIS 2.4 §3.10.3, S. 76](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=76).
+Die Bedingung gilt global, also auch über Basketgrenzen hinweg
+([2.3 §2.11, S. 60](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=60)
+und [2.4 §3.11, S. 78](https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=78)).
+
+**Entscheidung für die Validierung.** Der Validator beurteilt die
+Vollständigkeit im vereinbarten Prüfumfang. Fehlt der Basisklasse ein
+eigener Transferdeskriptor, kann der Transferplan ihre Objektmenge über
+die übertragbaren Unterklassen bestimmen. Ob in der Lieferung tatsächlich
+Instanzen vorkommen, entscheidet dabei nicht über die Vollständigkeit.
+
+- Bei vollständigem Bestand erfüllt auch eine leere Objektmenge die
+  anwendbare Eindeutigkeitsbedingung (`SATISFIED`).
+- Bei einem Teilbestand oder einem als unvollständig gekennzeichneten
+  Basket bleibt die globale Aussage ohne nachgewiesenes Duplikat offen
+  (`NO_VIOLATION_IN_AVAILABLE_SCOPE`).
+- Ein nachgewiesenes Duplikat verletzt die Bedingung in beiden Fällen
+  (`VIOLATED`). Der Validator meldet `DATASET_UNIQUE_DUPLICATE` mit
+  beiden Objektstellen.
+
+Die [Gegenproben mit DMAV, CoordSys und Fruchtfolgeflächen](../development/validator-data-findings.md#eindeutigkeit-von-metaobjektnamen)
+decken beide Sprachversionen ab.
+
 ## Lokale Datenwerte
 
 Der Validator zählt TEXT und MTEXT gemäss 2.3 §2.8.1 und 2.4 §3.8.1

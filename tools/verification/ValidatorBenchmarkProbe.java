@@ -176,12 +176,6 @@ class ValidatorBenchmarkProbe {
         var diagnostics = report.getAsJsonArray("diagnostics");
         var unchecked = report.getAsJsonArray("unchecked");
         boolean truncated = report.get("diagnosticsTruncated").getAsBoolean();
-        return switch (variant) {
-            case "" -> diagnostics.isEmpty() && unchecked.isEmpty() && !truncated;
-            case "fff-ag-complete" -> diagnostics.isEmpty() && !truncated && unchecked.size() == 1
-                    && unchecked.get(0).getAsString()
-                        .equals("NO_VIOLATION_IN_AVAILABLE_SCOPE predefined:ILI23:METAOBJECT.NameUnique");
-            default -> throw new IllegalArgumentException("Unknown input variant " + variant);
-        };
+        return variant.isEmpty() && diagnostics.isEmpty() && unchecked.isEmpty() && !truncated;
     }
 }

@@ -46,8 +46,9 @@ Probleme beim Modell `DMAV_FixpunkteAVKategorie3_V1_0`.
   `INVALID_OID` bei 17 Objekten. Beispiel ist `LFP3Nachfuehrung` mit TID
   `6A3C48B3-4060-4B42-8629-FB150D8BBDBF` und Domäne `INTERLIS.UUIDOID`.
   Nach Kleinschreibung der TIDs und zugehörigen Referenzen in einer Kopie
-  verschwanden alle 17 Verletzungen. Eine Prüfung blieb offen
-  (`METAOBJECT.NameUnique`). Die Prüfung der stabilen OIDs entspricht
+  verschwanden alle 17 Verletzungen. Die damals offene Prüfung
+  [`METAOBJECT.NameUnique`](#eindeutigkeit-von-metaobjektnamen) ist seit
+  XTF 47 abgeschlossen. Die Prüfung der stabilen OIDs entspricht
   [XTF-Normentscheidung 40](../contracts/norm-decisions.md#xtf-decision-40).
   In den Gemeinden 2545, 2547, 2548, 2551 und 2553 traten OID-Meldungen
   bereits vor dem Abbruch am Kreisbogen auf.
@@ -281,6 +282,9 @@ ordnet sie den einzelnen Textwerten zu.
 Auch bei 107 fachlich abgelehnten Dateien blieben im ursprünglichen Benchmark
 Prüfungen offen. Die Zählung der Ablehnungen hatte Vorrang vor der Zählung
 offener Fälle. Bei 104 dieser Dateien betraf das die Nutzungsplanung von 2017.
+Die drei übrigen Fälle verteilen sich auf die
+[DMAV-Fixpunkte von Kammersrohr](#eindeutigkeit-von-metaobjektnamen) und
+den [Zeichenvorrat zweier Publikationsmodelle](#zeichenvorrat).
 
 ### Kardinalitäten in der Nutzungsplanung
 
@@ -354,9 +358,77 @@ Ohne das zweite Objekt ist das Teilnehmerpaar unbestimmt. Die Meldung
 nennt die Rolle `Dokument` und die TID des bekannten Typs. Für beide
 Rollen ist die reine Anzahl mit `{0..*}` bereits entschieden.
 
+### Eindeutigkeit von Metaobjektnamen
+
+**Kammersrohr (2549), INTERLIS 2.4.** Die
+[Fixpunktlieferung](https://data.geo.so.ch/files/2549.ch.so.agi.dmav.relational.fixpunkteavkategorie3.xtf)
+nennt `CoordSys` im XTF-Header. Seine Referenzsystemklassen erben von
+`INTERLIS.METAOBJECT` die Regel `UNIQUE Name`. Die Lieferung enthält
+14 `LFP3` und drei `LFP3Nachfuehrung`. Keines dieser 17 Objekte ist
+ein Metaobjekt.
+
+Auf `b64eb504` zeigte der Prüfbericht einen globalen Prüfbereich mit
+null Kandidaten, null Auswertungen und null unentscheidbaren Kandidaten.
+Weil die vordefinierte Basisklasse keinen eigenen Transferdeskriptor hat,
+meldete der Validator dennoch
+`NO_VIOLATION_IN_AVAILABLE_SCOPE predefined:ILI24:METAOBJECT.NameUnique`.
+Seit [XTF 47](../contracts/norm-decisions.md#xtf-decision-47) ist diese
+leere Menge im vollständigen Lieferbestand abschliessend geprüft.
+
+| Variante | interlis-java auf `b64eb504` | interlis-java mit XTF 47 | ilivalidator 1.15.1 |
+|---|---|---|---|
+| Original | 17 UUID-Fehler, eine offene Prüfung | 17 UUID-Fehler, keine offene Prüfung | bestanden |
+| TIDs und Referenzen kleingeschrieben | `incomplete` | bestanden | bestanden |
+| Zusätzlich nur `CoordSys` aus der Modellliste im Header entfernt | bestanden | bestanden | bestanden |
+| Kleingeschriebene UUIDs, doppeltes Paar `NBIdent, Identifikator` bei `LFP3Nachfuehrung` | Fehler `CH020101`, eine offene Prüfung | Fehler `CH020101` | Fehler `CH020101` |
+| Kleingeschriebene UUIDs, doppeltes Paar `NBIdent, Nummer` in `LFP3_Gueltig` | Fehler `CH020502`, eine offene Prüfung | Fehler `CH020502` | Fehler `CH020502` |
+
+Im Nummerierungsbereich `SO0200002549` ersetzten wir in einer Kopie den
+Identifikator `44` durch `1` und in einer anderen die Nummer `25490024`
+durch `11075350`.
+Die Duplikate betreffen die fachlichen DMAV-Schlüssel. Die Prüfung der
+Metaobjektnamen ist davon unabhängig.
+
+**Gegenprobe mit zwei Metaobjekten.** Für beide Sprachversionen enthielt
+ein eigener Basket `b1` zwei Objekte `CoordSys.CoordsysTopic.GravityModel`
+mit TIDs `o1` und `o2`. Verwendet wurden `CoordSys` vom 24. November 2015
+für 2.3 und vom 25. Februar 2026 für 2.4. Der zweite Name war die einzige
+Änderung zwischen den Varianten. Die Ergebnisse waren in beiden Versionen gleich.
+
+| Namen | interlis-java auf `b64eb504` | interlis-java mit XTF 47 | ilivalidator 1.15.1 mit `--allObjectsAccessible` |
+|---|---|---|---|
+| `Alpha`, `Beta` | `incomplete` | bestanden | bestanden |
+| `Alpha`, `Alpha` | `DATASET_UNIQUE_DUPLICATE` | `DATASET_UNIQUE_DUPLICATE` | bestanden |
+
+ilivalidator las jeweils beide Objekte. In der mitgelieferten Version
+[ili2c 5.6.9](https://github.com/claeis/ili2c/blob/ili2c-5.6.9/ili2c-core/src/main/java/ch/interlis/ili2c/metamodel/PredefinedModel.java#L564-L573)
+erhält die vordefinierte Klasse das Attribut `Name`, aber keine zugehörige
+Eindeutigkeitsbedingung. Damit entgeht ilivalidator der doppelte Name.
+
+**Fruchtfolgeflächen Aargau, INTERLIS 2.3.** In der vollständigen
+Benchmarklieferung `fff-ag-complete` mit 19 123 Objekten war zuvor
+`predefined:ILI23:METAOBJECT.NameUnique` die einzige offene Prüfung.
+Mit XTF 47 erreichten `mvstore` und `file-pool` jeweils `passed` ohne
+Verletzungen und ohne offene Prüfungen. ilivalidator akzeptierte die
+Lieferung ebenfalls. Dieser zusätzliche Test gehört nicht zur Solothurner Statistik.
+
 ### Zeichenvorrat
 
-Die Nachprüfung vom 20. Dezember 2026 verwendete dieselben 31 XTF-2.3-Dateien
+**Zwei bereits abgelehnte Lieferungen.** Bei der kantonalen Nutzungsplanung
+im Publikationsmodell 2020 und bei den Wanderwegen entfiel die offene
+Prüfung `Unsupported value in VALUE_RANGE` bereits mit
+[XTF 45](../contracts/norm-decisions.md#xtf-decision-45). Im strengen Modus
+meldete die Nachprüfung auf `b64eb504` zusätzlich 24 Werte von
+`Dokumente.OffiziellerTitel` mit typografischen Anführungszeichen oder
+Gedankenstrichen sowie bei den Wanderwegen das Gradzeichen in
+`Sainte-Croix GARE 2 (N°5)` (TID `1138024`). Im Standardmodus blieben
+nur die beiden Geometriebefunde am kantonalen Innenring 29 bzw. die
+[zwei Steuerzeichen](#steuerzeichen-in-standortnamen) bestehen. Separate
+Kopien ohne diesen Ring bzw. ohne die beiden U+0081 bestanden die Prüfung.
+ilivalidator akzeptierte beide Originale und beide Kontrollkopien.
+
+**31 Lieferungen ohne weitere Verletzungen.** Die Nachprüfung vom
+20. Dezember 2026 verwendete dieselben 31 XTF-2.3-Dateien
 mit geprüften SHA-256-Summen und denselben lokalen Modellen. Auf `de4a235f`
 liessen sich alle offenen Anwendungen auf 11 989 TEXT- und 71 MTEXT-Werte
 mit insgesamt 23 unterschiedlichen Zeichen ausserhalb von Anhang B zurückführen.

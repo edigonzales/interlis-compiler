@@ -68,7 +68,14 @@ final class DatasetRuleContext {
     }
 
     boolean populationClosed(SymbolRef root) {
-        return closedDelivery && plan.transferPlan().object(root).isPresent();
+        if (!closedDelivery) {
+            return false;
+        }
+        var transfer = plan.transferPlan();
+        // A predefined ancestor can have no transfer descriptor of its own. Its population
+        // still includes all planned concrete descendants, even when none were delivered.
+        return transfer.object(root).isPresent() || transfer.objects().stream()
+                .anyMatch(type -> type.transferable() && target(root, type.symbol()));
     }
 
     boolean geometryPopulationClosed() {

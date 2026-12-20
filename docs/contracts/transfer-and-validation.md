@@ -453,6 +453,13 @@ Basketregel kann auch im partiellen Lauf abschliessend geprüft werden.
 Unvollständige oder inkonsistente Transferdaten begrenzen die betroffenen
 Aussagen in beiden Betriebsarten.
 
+Bei einer geerbten globalen `UNIQUE`-Regel kann der Transferplan die
+Objektmenge über die konkreten Unterklassen bestimmen, auch wenn die
+Basisklasse keinen eigenen Transferdeskriptor hat. Für eine anwendbare
+Regel mit vollständiger, leerer Objektmenge meldet `DatasetRuleCoverage`
+`SATISFIED` mit null Kandidaten und Auswertungen. Ohne anwendbaren
+Prüfbereich bleibt es bei `NOT_APPLICABLE` (siehe [XTF 47](norm-decisions.md#xtf-decision-47)).
+
 Bei Beziehungen gilt [XTF 46](norm-decisions.md#xtf-decision-46).
 Ein unbestimmtes Ziel schränkt die Zählung für die betroffenen Rollen und
 Teilnehmer ein. Nachweisbare Überschreitungen und erfüllte Mindestzahlen
