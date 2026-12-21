@@ -263,17 +263,19 @@ final class IqlPaths {
     ExpandedScope expand(Scope parent, IqlSyntax.Expansion expansion) {
         var field = value(resolve(parent, expansion.path()), expansion.path().last());
         var name = expansion.alias();
+        var filter = sql.bound.paths().get(expansion.path()).filter();
         var positionName = expansion.position();
         if (field.role() != null && field.role().multiple()) {
             var rows = roleRows(field);
-            if (expansion.optional()) {
+            if (expansion.optional() || filter != null) {
                 // Resolve and type-check inside the lateral relation. An unmatched link
                 // must not remove the owner or produce extra placeholder rows.
                 String table = sql.alias();
                 String end = rows.endpoint();
                 String from = "LATERAL (SELECT " + rows.target().objectTable() + ".*, "
                         + end + ".order_position, " + end + ".invalid, " + end + ".association_id FROM "
-                        + rows.from() + " WHERE " + rows.restriction() + ") " + table + " ON TRUE";
+                        + elements(parent, rows.from(), rows.restriction(), rows.target(), filter).source()
+                        + ") " + table + (expansion.optional() ? " ON TRUE" : "");
                 rows = new RoleRows(from, "TRUE", objectRow(rows.target().type(), table), table);
             }
             var target = rows.target();
@@ -294,7 +296,16 @@ final class IqlPaths {
                     + target.position() + ", " + rows.endpoint() + ".association_id";
             return new ExpandedScope(scope, order, occurrence);
         }
-        var rows = collectionRows(field, (CollectionType) field.type(), name);
+        var type = (CollectionType) field.type();
+        String item = sql.alias();
+        var rows = collectionRows(field, type, name, item);
+        if (filter != null) {
+            var elements = elements(parent, rows.from(), rows.restriction(), rows.element(), filter);
+            String table = sql.alias();
+            String from = "LATERAL (SELECT " + item + ".* FROM " + elements.source() + ") " + table;
+            var output = collectionRows(field, type, name, table);
+            rows = new CollectionRows(from, "TRUE", output.element(), output.position());
+        }
         var scope = expansion.optional()
                 ? new Scope(parent, rows.from() + " ON " + rows.restriction(), "TRUE", name.text(), rows.element())
                 : new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
@@ -319,13 +330,25 @@ final class IqlPaths {
         return value.owner() != null && value.owner().inspectable();
     }
 
-    Scope collectionScope(Scope parent, Value value, IqlSyntax.Token name) {
-        var rows = collectionRows(value, (CollectionType) value.type(), name);
-        return new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.element());
+    record Elements(Scope scope, Binding item, String condition) {
+        // Render after resolving the aggregate argument, which may add projection joins.
+        String source() { return scope.sourceSql() + " WHERE " + scope.restriction + condition; }
     }
 
-    CollectionRows collectionRows(Value value, CollectionType type, IqlSyntax.Token name) {
-        return collectionRows(value, type, name, sql.alias());
+    Elements elements(Scope parent, Value field, IqlSyntax.Path path) {
+        var filter = sql.bound.paths().get(path).filter();
+        if (field.role() != null) {
+            var rows = roleRows(field);
+            return elements(parent, rows.from(), rows.restriction(), rows.target(), filter);
+        }
+        var rows = collectionRows(field, (CollectionType) field.type(), field.token(), sql.alias());
+        return elements(parent, rows.from(), rows.restriction(), rows.element(), filter);
+    }
+
+    private Elements elements(Scope parent, String from, String restriction, Binding item, IqlBinder.BoundFilter filter) {
+        var scope = new Scope(parent, from, restriction, filter == null ? "" : filter.syntax().alias().text(), item);
+        String condition = filter == null ? "" : " AND (" + sql.predicate(scope, filter.syntax().condition()) + ")";
+        return new Elements(scope, item, condition);
     }
 
     private CollectionRows collectionRows(Value value, CollectionType type, IqlSyntax.Token name, String item) {
@@ -344,11 +367,6 @@ final class IqlPaths {
             return new CollectionRows(from, restriction, row, position);
         }
         return new CollectionRows(from, restriction, element, position);
-    }
-
-    Scope roleScope(Scope parent, Value value, IqlSyntax.Token name) {
-        var rows = roleRows(value);
-        return new Scope(parent, rows.from(), rows.restriction(), name.text(), rows.target());
     }
 
     RoleRows roleRows(Value value) {

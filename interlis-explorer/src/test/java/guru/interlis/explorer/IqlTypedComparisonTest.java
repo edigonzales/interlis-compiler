@@ -49,6 +49,7 @@ class IqlTypedComparisonTest {
                   length : 0..100 [INTERLIS.m];
                   width : 0..200 [INTERLIS.m];
                   duration : 0..100 [INTERLIS.s];
+                  distances : LIST {0..*} OF 0..100 [INTERLIS.m];
                   lengthKm : 0.000..1.000 [km];
                   unitless : 0..100;
                   primaryState : State;
@@ -72,6 +73,14 @@ class IqlTypedComparisonTest {
         assertComparisonError(plan, "length = lengthKm", "requires unit conversion");
         assertComparisonError(plan, "unitless = length", "matching units");
         assertComparisonError(plan, "primaryState = unrelatedState", "related enumeration types");
+    }
+
+    @Test
+    void checksElementUnitsInsideAndAfterFiltering() {
+        var plan = plan();
+        Iql.compile(plan, SELECT + "ELEMENT_SUM(distances[THIS + Item.width > Item.length]) = width", 10);
+        assertComparisonError(plan, "EXISTS(distances[THIS = Item.duration])", "matching units");
+        assertComparisonError(plan, "ELEMENT_SUM(distances[THIS >= 1]) = duration", "matching units");
     }
 
     @Test

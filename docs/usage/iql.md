@@ -46,7 +46,7 @@ query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
-              [GROUP BY value {"," value}] [HAVING predicate]
+              [GROUP BY (ALL | value {"," value})] [HAVING predicate]
               [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
 column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
@@ -64,12 +64,13 @@ term        = path | aggregate | number | ":" name | "(" value ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
 qualifiedName = name {"." name}
-path        = name [index] {"." name [index]}
-index       = "[" (positiveInteger | FIRST | LAST) "]"
+path        = name [selector] {"." name [selector]}
+selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
 predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
 condition   = NOT condition | "(" predicate ")" | operand
               | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+              | path IS [NOT] EMPTY
               | path IS [NOT] OF [ONLY] qualifiedName
               | path IS [NOT] (DEFINED | MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
               | value [NOT] IN "(" literal {"," literal} ")"
@@ -179,6 +180,55 @@ SELECT g.Nummer,
        ELEMENT_COUNT(g.Liegenschaft AS l WHERE l.Flaechenmass > 1000) AS Anzahl
 FROM Grundstueck g
 WHERE EXISTS(g.Liegenschaft)
+```
+
+### Sammlungen am Pfad filtern
+
+Eine Bedingung in eckigen Klammern gilt für genau ein LIST-, BAG- oder
+Rollenvorkommen. Nur TRUE übernimmt das Element. FALSE und UNKNOWN lassen
+es weg. Unqualifizierte Namen beziehen sich auf das Element. Äussere
+Aliase bleiben sichtbar. `THIS` bezeichnet das aktuelle Element, etwa
+in `ELEMENT_SUM(i.scores[THIS >= 5])`. Verschachtelte Filter eröffnen
+jeweils einen neuen Elementkontext.
+
+```sql
+SELECT g.EGID, ELEMENT_COUNT(g.Gebaeudeeingang[PLZ = :plz]) AS Anzahl
+FROM Gebaeude g
+WHERE EXISTS(g.Gebaeudeeingang[Strassenname = 'Hauptstrasse' AND Hausnummer = '1'])
+```
+
+Strasse und Hausnummer müssen hier zum selben Eingang gehören. Zwei
+getrennte EXISTS-Prüfungen können auch an verschiedenen Eingängen zutreffen.
+
+```sql
+SELECT g.Nummer, ELEMENT_SUM(g.Liegenschaft[Flaechenmass > 100].Flaechenmass)
+FROM Grundstueck g
+WHERE EXISTS(g.Liegenschaft[Flaechenmass > g.Gesamtflaechenmass])
+```
+
+Alle Elementaggregate sowie EXPAND und LEFT EXPAND verwenden dieselbe
+Auswahl. Bei LEFT EXPAND bleibt der Besitzer auch ohne Treffer erhalten.
+AT gibt die ursprüngliche Position zurück. Doppelte Werte und Links bleiben
+einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ = :plz]` gleichwertig
+zu `AS e WHERE e.PLZ = :plz`.
+
+Pro Schritt ist nur ein Selektor zulässig. Position und Filter sowie beide
+Filterschreibweisen lassen sich am selben Schritt nicht kombinieren.
+Gefilterte Sammlungen lassen sich über EXPAND oder Elementaggregate ausgeben.
+Gruppenaggregate und EXISTS mit eigener FROM-Quelle sind im Filter unzulässig.
+
+### Leere Sammlungen prüfen
+
+`items IS EMPTY` prüft, ob kein Element erreichbar ist. Ein fehlendes
+Feld und eine vorhandene leere Sammlung zählen als leer. Bei Rollen zählen
+nur aufgelöste, typkompatible Ziele. `IS MISSING` prüft dagegen, ob überhaupt
+ein Link vorliegt. Bei einer undefinierten oder fehlerhaften Sammlung oder
+einem unerreichbaren Besitzer liefern sowohl IS EMPTY als auch IS NOT EMPTY
+UNKNOWN. Einzelwerte und einwertige Rollen sind hier unzulässig.
+
+```sql
+SELECT g.EGID FROM Gebaeude g
+WHERE g.Gebaeudeeingang[PLZ = 4500] IS EMPTY
 ```
 
 ### Konkrete Klassen prüfen
@@ -381,11 +431,26 @@ GROUP BY CLASSNAME(i)
 ORDER BY n DESC
 ```
 
+```sql
+SELECT g.BFS_Nr, ELEMENT_COUNT(g.Gebaeudeeingang[PLZ = 4500]) AS Anzahl,
+       COUNT(*) AS Gebaeude
+FROM Gebaeude g
+GROUP BY ALL
+ORDER BY Gebaeude DESC
+```
+
 - GROUP BY fasst die Zeilen nach EXPAND und WHERE zusammen. Werte
   ausserhalb eines Aggregats müssen Gruppenschlüssel oder daraus
   berechnete arithmetische Ausdrücke sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
   dedupliziert skalare Projektionen. Gruppierung und DISTINCT unterscheiden
   die Zustände fehlender, undefinierter und ungültiger Werte.
+- `GROUP BY ALL` übernimmt die ausgewählten skalaren Ausdrücke ohne
+  Gruppenaggregate in SELECT-Reihenfolge. Identische Schlüssel zählen einmal.
+  Berechnungen wie `YEAR(datum)` und Elementaggregate bleiben ganze Schlüssel.
+  Reine Aggregatabfragen liefern weiterhin eine globale Zeile. In gemischten
+  Ausdrücken müssen die übrigen Operanden gruppiert sein. Sterne und
+  zusätzliche explizite Schlüssel sind mit ALL unzulässig. Ein Modellattribut
+  namens `all` lässt sich qualifiziert als `i.all` verwenden.
 - GROUP BY akzeptiert eindeutige SELECT-Aliase für Gruppenschlüssel.
   Ein gleichnamiger Modellpfad hat hier Vorrang. HAVING filtert nach der
   Gruppierung und akzeptiert Gruppenschlüssel, Aggregate und eindeutige

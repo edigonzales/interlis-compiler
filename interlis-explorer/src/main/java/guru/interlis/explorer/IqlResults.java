@@ -83,7 +83,7 @@ final class IqlResults {
 
     Columns render(Scope scope, Occurrence occurrence, boolean navigable) {
         var query = sql.bound.query();
-        boolean grouped = !query.group().isEmpty();
+        boolean grouped = sql.bound.aggregate() && !sql.bound.groups().isEmpty();
         boolean aggregate = sql.bound.aggregate();
         var cursor = new CursorMetadata(sql.bound.columns().size());
         var rowSource = navigable ? cursor.source(occurrence.position(), occurrence.path()) : null;

@@ -38,9 +38,9 @@ final class IqlScalars {
         if (function.name().is("ELEMENT_COUNT")) {
             var path = function.path();
             var field = value(sql.resolve(scope, path), path.last());
-            if (function.filter() != null) {
+            if (sql.bound.paths().get(path).filter() != null) {
                 String count = scope.filteredCounts.computeIfAbsent(IqlBinder.key(function, sql.bound.paths()), ignored -> {
-                    var source = sql.filteredSource(scope, field, function.filter());
+                    var source = sql.paths.elements(scope, field, path).source();
                     String table = sql.alias();
                     scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + source + ") " + table + " ON TRUE");
                     return table + ".n";
@@ -96,6 +96,7 @@ final class IqlScalars {
     Computed elementAggregate(Scope parent, IqlSyntax.Path path, IqlSyntax.Aggregate op) {
         var resolved = sql.bound.paths().get(path);
         Scope scope = parent;
+        IqlPaths.Elements elements = null;
         Binding binding = scope.alias(resolved.root());
         int start = path.segments().size() - resolved.steps().size();
         for (int i = 0; i < resolved.steps().size(); i++) {
@@ -104,14 +105,15 @@ final class IqlScalars {
             Value field = sql.paths.member(scope, row, token, resolved.steps().get(i));
             binding = sql.paths.indexed(scope, field, resolved.indices().get(i));
             if (i == resolved.expansionIndex()) {
-                scope = field.role() == null ? sql.paths.collectionScope(parent, field, token) : sql.paths.roleScope(parent, field, token);
-                binding = scope.alias(token.text());
+                elements = sql.paths.elements(parent, field, path);
+                scope = elements.scope();
+                binding = elements.item();
             }
         }
         var result = aggregate(op, sql.scalar(scope, binding, path.last()), path.last());
         String table = sql.alias();
         parent.joins.add(" LEFT JOIN LATERAL (SELECT " + result.sql() + " AS result FROM "
-                + scope.sourceSql() + " WHERE " + scope.restriction + ") " + table + " ON TRUE");
+                + elements.source() + ") " + table + " ON TRUE");
         String value = table + ".result";
         if (op == IqlSyntax.Aggregate.SUM || op == IqlSyntax.Aggregate.AVG) value = IqlNumbers.canonical(value);
         return new Computed(result.kind(), value);

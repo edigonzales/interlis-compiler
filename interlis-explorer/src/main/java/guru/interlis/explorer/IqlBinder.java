@@ -27,7 +27,18 @@ final class IqlBinder {
         boolean scalar() { return kind != Kind.GEOMETRY && kind != Kind.OBJECT && kind != Kind.VALUE; }
     }
 
-    record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex, Map<Integer, PathIndex> indices) {
+    // The tokens identify the predicate (including parameter names) independently of source offsets.
+    record BoundFilter(int step, Type element, ElementFilter syntax) {
+        @Override public boolean equals(Object other) {
+            return other instanceof BoundFilter f && step == f.step && element.equals(f.element)
+                    && syntax.signature().equals(f.syntax.signature());
+        }
+
+        @Override public int hashCode() { return java.util.Objects.hash(step, element, syntax.signature()); }
+    }
+
+    record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex,
+                     Map<Integer, PathIndex> indices, BoundFilter filter) {
         BoundPath { steps = List.copyOf(steps); }
     }
 
@@ -95,7 +106,7 @@ final class IqlBinder {
             if (previous != null && !expansion.path().first().text().equals(previous.text())) {
                 throw expansion.path().first().error("A following EXPAND must start at " + previous.text());
             }
-            var field = path(scope, expansion.path());
+            var field = path(scope, expansion.path(), PathUse.COLLECTION);
             var element = element(field, expansion.path().last(), false);
             var name = expansion.alias();
             if (scope.aliases().containsKey(name.text())) throw name.error("Duplicate EXPAND alias");
@@ -130,7 +141,15 @@ final class IqlBinder {
         var input = input(source, root, query.expansions());
         var scope = input.scope();
         boolean navigable = input.navigable();
-        boolean grouped = !query.group().isEmpty();
+        var grouping = query.group();
+        if (query.groupAll() != null) {
+            if (query.selections().isEmpty() || query.selections().stream().anyMatch(Selection::wildcard)) {
+                throw query.groupAll().error("GROUP BY ALL requires explicit SELECT columns");
+            }
+            grouping = query.selections().stream().map(Selection::expression)
+                    .filter(expression -> !containsAggregate(expression)).toList();
+        }
+        boolean grouped = !grouping.isEmpty();
         var selections = new ArrayList<Selection>();
         if (query.selections().isEmpty()) selections.addAll(star(source, query.source().last(), root));
         for (var selection : query.selections()) {
@@ -160,10 +179,15 @@ final class IqlBinder {
             var filter = where(scope, query.filter(), columns);
             predicate(scope, filter);
             query = new Query(query.selections(), query.source(), query.alias(), query.expansions(), filter,
-                    query.group(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
+                    query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
         }
         var groups = new LinkedHashMap<Key, Expression>();
-        for (var group : query.group()) {
+        for (var group : grouping) {
+            if (query.groupAll() != null) {
+                // Selected expressions are already bound and scalar. Do not reinterpret them as aliases.
+                groups.putIfAbsent(key(group), group);
+                continue;
+            }
             // An existing model path takes precedence over a projection alias in GROUP BY.
             if (group instanceof Path p && p.segments().size() == 1 && !scope.aliases().containsKey(p.name())
                     && model.member(source, p.name()).isEmpty()) {
@@ -249,7 +273,7 @@ final class IqlBinder {
     }
 
     private static int aliasIndex(List<Projection> columns, Expression expression) {
-        if (!(expression instanceof Path p) || p.indexed() || p.segments().size() != 1) return -1;
+        if (!(expression instanceof Path p) || !p.selectors().isEmpty() || p.segments().size() != 1) return -1;
         int match = -1;
         for (int i = 0; i < columns.size(); i++) {
             var alias = columns.get(i).selection().alias();
@@ -340,28 +364,32 @@ final class IqlBinder {
                     m.point() == null ? List.of() : List.of(m.point()));
         }
         if (expression instanceof Function f) {
-            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()),
-                    f.filter() == null ? List.of() : f.filter().signature());
+            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), List.of());
         }
         return new Key("", paths.get((Path) expression), List.of());
     }
 
+    private enum PathUse { VALUE, COLLECTION, ELEMENT_AGGREGATE, EXISTS }
+
     private Type path(Scope scope, Path path) {
-        return path(scope, path, false);
+        return path(scope, path, PathUse.VALUE);
     }
 
-    private Type path(Scope scope, Path path, boolean aggregateElements) {
+    private Type path(Scope scope, Path path, PathUse use) {
         int expansionIndex = -1;
-        boolean explicit = scope.aliases().containsKey(path.first().text());
-        if (explicit && path.indices().containsKey(0)) throw path.first().error("Cannot index an alias");
+        BoundFilter filter = null;
+        boolean current = scope.implicit().equals("THIS") && path.first().is("THIS");
+        boolean explicit = current || scope.aliases().containsKey(path.first().text());
+        if (explicit && path.selectors().containsKey(0)) throw path.first().error("Cannot select elements of an alias");
         var indices = new HashMap<Integer, PathIndex>();
-        String root = explicit ? path.first().text() : scope.implicit();
+        String root = explicit && !current ? path.first().text() : scope.implicit();
         Type type = scope.aliases().get(root);
         var steps = new ArrayList<IqlModel.Member>();
         for (int i = explicit ? 1 : 0; i < path.segments().size(); i++) {
             Token token = path.segments().get(i);
             var owner = type.row();
             if (owner == null) {
+                if (i == 0) throw token.error("Use THIS for a scalar element or qualify an outer attribute");
                 var previous = path.segments().get(i - 1);
                 if (type.role() != null && type.role().multiple() || type.value() instanceof CollectionType) {
                     throw previous.error("Use EXISTS or EXPAND for a multi-valued path");
@@ -370,30 +398,41 @@ final class IqlBinder {
                 owner = (type.role() == null ? model.target(type.value()) : model.target(type.role()))
                         .orElseThrow(() -> previous.error("No common model type is known for this path"));
             }
-            var member = model.member(owner, token.text()).orElseThrow(() ->
-                    token.error("Unknown or ambiguous member " + token.text()));
+            var member = model.member(owner, token.text()).orElse(null);
+            if (member == null) {
+                boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(token.text()));
+                throw token.error((ambiguous ? "Ambiguous" : "Unknown") + " member " + token.text()
+                        + " on " + owner.name().declared());
+            }
             steps.add(member);
             type = switch (member) {
                 case IqlModel.Attribute a -> Type.attribute(a.type());
                 case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
-            if (path.indices().containsKey(i)) {
+            if (path.selectors().get(i) instanceof PositionSelector position) {
                 boolean ordered = type.role() == null ? type.value() instanceof CollectionType collection
                         && collection.collectionKind() == CollectionKind.LIST
                         : type.role().multiple() && type.role().target().role().ordered();
                 if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role");
-                indices.put(steps.size() - 1, path.indices().get(i));
+                indices.put(steps.size() - 1, position.index());
                 type = element(type, token, false);
+            } else if (path.selectors().get(i) instanceof ElementFilter selector) {
+                if (use == PathUse.VALUE || use != PathUse.ELEMENT_AGGREGATE && i != path.segments().size() - 1) {
+                    throw token.error("Use a filtered collection in EXISTS, EXPAND, IS EMPTY or an element aggregate");
+                }
+                var item = element(type, token, use == PathUse.EXISTS && !selector.implicit());
+                predicate(scope.with(selector.alias(), item, selector.implicit() || item.row() != null), selector.condition());
+                filter = new BoundFilter(steps.size() - 1, item, selector);
             }
-            if (aggregateElements && (type.value() instanceof CollectionType
+            if (use == PathUse.ELEMENT_AGGREGATE && (type.value() instanceof CollectionType
                     || type.role() != null && type.role().multiple())) {
                 if (expansionIndex >= 0) throw token.error("An element aggregate requires exactly one collection step");
                 expansionIndex = steps.size() - 1;
                 type = element(type, token, false);
             }
         }
-        if (aggregateElements && expansionIndex < 0) throw path.last().error("Expected a LIST, BAG or multi-valued role");
-        paths.put(path, new BoundPath(root, steps, type, expansionIndex, Map.copyOf(indices)));
+        if (use == PathUse.ELEMENT_AGGREGATE && expansionIndex < 0) throw path.last().error("Expected a LIST, BAG or multi-valued role");
+        paths.put(path, new BoundPath(root, steps, type, expansionIndex, Map.copyOf(indices), filter));
         return type;
     }
 
@@ -463,9 +502,9 @@ final class IqlBinder {
         var fn = (Function) expression;
         var operation = fn.elementAggregate();
         if (operation != null) {
-            return aggregateType(operation, path(scope, fn.path(), true), fn.path().last());
+            return aggregateType(operation, path(scope, fn.path(), PathUse.ELEMENT_AGGREGATE), fn.path().last());
         }
-        var type = path(scope, fn.path());
+        var type = path(scope, fn.path(), fn.name().is("ELEMENT_COUNT") ? PathUse.COLLECTION : PathUse.VALUE);
         if (fn.name().is("ENUM_ROOT")) {
             if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error("ENUM_ROOT requires an enumeration");
             return Type.computed(Kind.TEXT);
@@ -479,7 +518,6 @@ final class IqlBinder {
                     && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {
                 throw fn.path().last().error("ELEMENT_COUNT requires a LIST, BAG or navigable multi-valued role");
             }
-            if (fn.filter() != null) bindFilter(scope, element(type, fn.path().last(), false), fn.filter());
             return Type.computed(Kind.NUMBER);
         }
         requireObject(type, fn.path());
@@ -512,10 +550,6 @@ final class IqlBinder {
         return type instanceof StructureValueType
                 ? Type.object(model.target(type).orElseThrow(() -> token.error("No common element type")))
                 : Type.attribute(type);
-    }
-
-    private void bindFilter(Scope scope, Type type, ElementFilter filter) {
-        predicate(scope.with(filter.alias(), type, type.row() != null), filter.condition());
     }
 
     private void correlate(Scope outer, SpatialExists exists) {
@@ -586,6 +620,10 @@ final class IqlBinder {
                 classes.put(test, test.only() ? matches : model.descendants(matches.getFirst()));
             }
             case Test t -> {
+                if (t.state() == State.EMPTY) {
+                    element(path(scope, t.path(), PathUse.COLLECTION), t.path().last(), false);
+                    break;
+                }
                 var field = path(scope, t.path());
                 if (field.row() != null && !t.path().indexed()) {
                     throw t.path().last().error("Expected an attribute, role or position");
@@ -633,10 +671,7 @@ final class IqlBinder {
                 if (!(path(scope, search.path()).value() instanceof TextType)) throw search.path().last().error("Expected text");
             }
             case SpatialExists exists -> correlate(scope, exists);
-            case Exists exists -> {
-                var type = element(path(scope, exists.path()), exists.path().last(), true);
-                if (exists.filter() != null) bindFilter(scope, type, exists.filter());
-            }
+            case Exists exists -> element(path(scope, exists.path(), PathUse.EXISTS), exists.path().last(), true);
             case Intersects spatial -> geometry(scope, spatial.path());
             case SpatialRelation relation -> {
                 geometry(scope, relation.path());

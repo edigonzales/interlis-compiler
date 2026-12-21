@@ -109,11 +109,19 @@ dem Fehlen eines typisierten Vorkommens und eines Eintrags in `value_state`
 bei vorhandenem Besitzer. Ein unerreichbarer Besitzer ergibt UNKNOWN.
 Ein unmögliches Datum bleibt über die Kombination aus Text und fehlendem
 Datumswert als INVALID erkennbar. Gruppierung und DISTINCT berücksichtigen
-dieselben Zustände. EXPAND, EXISTS und ELEMENT_COUNT verwenden die gespeicherten
-Sammlungselemente und erhalten auch doppelte BAG-Einträge. Bei mehrwertigen
-Rollen verwenden alle drei Operationen dieselben typkompatiblen, eindeutig
-aufgelösten Linkvorkommen. Die Erweiterung von ELEMENT_COUNT ist additiv
-und benötigt keine Änderung am Store oder an veröffentlichten Verträgen.
+dieselben Zustände. EXPAND, EXISTS und Elementaggregate verwenden dieselben
+gespeicherten Sammlungselemente bzw. typkompatiblen, eindeutig aufgelösten
+Linkvorkommen. Ein Filter gehört zum gebundenen Sammlungsschritt. Die
+SQL-Erzeugung wertet ihn vor der optionalen Erweiterung im Elementkontext
+aus und erhält Mehrfachvorkommen, ursprüngliche Positionen und Wertpfade.
+Der Schlüssel für wiederverwendete Ausdrücke umfasst den Filter einschliesslich
+Parameternamen. Die Projektionen bleiben auf Version 4. Die Erweiterungen
+betreffen die Abfragesprache, die öffentliche Java-API bleibt unverändert.
+
+IS EMPTY verwendet die Existenz eines passenden Vorkommens, die Erreichbarkeit
+des Besitzers und bei LIST und BAG die Zustände aus `value_state`. GROUP BY ALL
+leitet die Schlüssel aus den gebundenen skalaren SELECT-Ausdrücken ab und
+verwendet die Zustandssemantik der expliziten Gruppierung.
 
 Der Import verwendet eine eigene Transaktion bis einschliesslich
 Referenzauflösung, Geometrieprojektion und Indizes. Fehler und erkannter

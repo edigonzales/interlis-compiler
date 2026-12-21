@@ -212,6 +212,7 @@ final class IqlSql {
         }
         var scope = new Scope(null, root, types, rootAlias.text(), row);
         var occurrence = association ? null : new Occurrence(row.position(), row.valuePath());
+        int firstExpansionCheck = checks.size();
         var expansionOrder = new ArrayList<String>();
         for (var expansion : query.expansions()) {
             var expanded = paths.expand(scope, expansion);
@@ -226,6 +227,7 @@ final class IqlSql {
             expansionOrder.add(expanded.order());
         }
         boolean aggregate = bound.aggregate();
+        int afterExpansionChecks = checks.size();
         boolean navigable = bound.navigable() && occurrence != null;
         var output = results.render(scope, occurrence, navigable);
         int firstFilterCheck = checks.size();
@@ -272,7 +274,9 @@ final class IqlSql {
         // Checks inside WHERE already have their own boolean guards.
         if (filter != null) {
             var guard = new Guard(scope, filter);
+            // Expansion predicates run before the resulting alias is visible to WHERE.
             for (int i = 0; i < checks.size(); i++) {
+                if (i >= firstExpansionCheck && i < afterExpansionChecks) continue;
                 if (i < firstFilterCheck || i >= lastFilterCheck) checks.get(i).guards().add(guard);
             }
         }
@@ -471,6 +475,16 @@ final class IqlSql {
 
     String test(Scope scope, IqlSyntax.Test test) {
         var binding = resolve(scope, test.path());
+        if (test.state() == IqlSyntax.State.EMPTY) {
+            var field = value(binding, test.path().last());
+            String owner = field.owner() == null ? field.position() : ownerKey(field.owner());
+            String known = owner + " IS NOT NULL";
+            if (field.role() == null) {
+                known += " AND " + projectionTable(scope, field, scope.projectedStates, "value_state") + ".state IS NULL";
+            }
+            String exists = exists(scope, field, test.path());
+            return "(CASE WHEN " + known + " THEN " + (test.negated() ? "" : "NOT ") + exists + " END)";
+        }
         if (test.state() == IqlSyntax.State.DEFINED) {
             return (test.negated() ? "NOT " : "") + defined(scope, binding);
         }
@@ -534,14 +548,11 @@ final class IqlSql {
 
     String exists(Scope parent, IqlSyntax.Exists exists) {
         var value = value(resolve(parent, exists.path()), exists.path().last());
-        return "EXISTS (SELECT 1 FROM " + filteredSource(parent, value, exists.filter()) + ")";
+        return exists(parent, value, exists.path());
     }
 
-    String filteredSource(Scope parent, Value value, IqlSyntax.ElementFilter filter) {
-        var name = filter == null ? value.token() : filter.alias();
-        Scope scope = value.role() == null ? paths.collectionScope(parent, value, name) : paths.roleScope(parent, value, name);
-        String condition = filter == null ? "" : " AND (" + predicate(scope, filter.condition()) + ")";
-        return scope.sourceSql() + " WHERE " + scope.restriction + condition;
+    private String exists(Scope parent, Value value, IqlSyntax.Path path) {
+        return "EXISTS (SELECT 1 FROM " + paths.elements(parent, value, path).source() + ")";
     }
 
     static Row objectRow(ObjectDescriptor type, String alias) {

@@ -54,6 +54,174 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void filtersEachOccurrenceBeforeCountingAggregatingAndExpanding() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("label : TEXT*20;", "label : TEXT*20; amount : 0..10; grade : (low,high);")
+                .replace("count : 0..10;", "count : 0..10; scores : BAG {0..*} OF 0..10;"));
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</count>", "</count><scores>2</scores><scores>5</scores><scores>5</scores>")
+                .replace("<label>first</label>", "<label>first</label><amount>6</amount><grade>high</grade>")
+                .replace("</Data>", "<Item i:tid=\"empty\"/></Data>"));
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("10", "5", "5", "5", "6")), execute(queries, """
+                    SELECT ELEMENT_SUM(scores[THIS >= i.count]), ELEMENT_AVG(scores[this >= 5]),
+                           ELEMENT_MIN(scores[THIS > 2]), ELEMENT_MAX(scores[THIS > 2]),
+                           ELEMENT_SUM(details[grade = #high].amount)
+                    FROM Item i WHERE EXISTS(details[amount > i.count])""").rows());
+            assertEquals(List.of(List.of("0")), execute(queries, """
+                    SELECT COUNT(*) FROM Item i WHERE EXISTS(details[label = 'second' AND amount > 5])""").rows());
+            assertEquals(List.of(List.of("1")), execute(queries, """
+                    SELECT COUNT(*) FROM Item i WHERE EXISTS(details[label = 'second']) AND EXISTS(details[amount > 5])""").rows());
+            var parameters = QueryOptions.defaults().withParameters(Map.of("a", 2, "b", 5));
+            try (var rows = store.query("""
+                    SELECT ELEMENT_COUNT(scores[THIS >= :a]) AS n, ELEMENT_COUNT(scores[THIS >= :b]), COUNT(*)
+                    FROM Item WHERE n > 0
+                    GROUP BY ELEMENT_COUNT(scores[THIS>=:a]), ELEMENT_COUNT(scores[THIS >= :b])
+                    ORDER BY ELEMENT_COUNT(scores[THIS >= :a])
+                    """, parameters, RUN)) {
+                assertTrue(rows.next());
+                assertEquals("3", rows.getString(0));
+                assertEquals("2", rows.getString(1));
+                assertFalse(rows.next());
+            }
+            String expanded = """
+                    SELECT d.label, pos FROM Item i LEFT EXPAND i.details[amount > i.count] AS d AT pos
+                    """;
+            try (var rows = store.query(expanded, QueryOptions.defaults(), RUN)) {
+                assertTrue(rows.next());
+                assertEquals("2", rows.getString(1));
+                assertTrue(rows.occurrence(0).orElseThrow().valuePath().contains("/1/"));
+                assertEquals(new TransferValue.Text("first"), rows.sourceValue(0).orElseThrow());
+                assertTrue(rows.next());
+                assertTrue(rows.occurrence(0).isEmpty());
+                assertTrue(rows.sourceValue(0).isEmpty());
+                assertFalse(rows.next());
+            }
+            assertThrows(OperationCancelledException.class, () -> store.query(expanded, QueryOptions.defaults(), () -> true));
+        }
+        assertTrue(completionTexts(plan, "SELECT ELEMENT_SUM(i.scores[|]) FROM Item i").contains("THIS"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Item i EXPAND i.details[|] AS d")
+                .containsAll(List.of("FIRST", "LAST", "amount", "grade", "i")));
+        assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE EXISTS(i.details[amount |])").contains(">="));
+        assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE EXISTS(i.details[amount IS |])").contains("MISSING"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE EXISTS(i.details[grade = #|])").contains("high"));
+        assertTrue(completionTexts(plan, "SELECT ELEMENT_SUM(i.details[grade = #high].|) FROM Item i").contains("amount"));
+    }
+
+    @Test
+    void distinguishesAbsentEmptyAndUnknownCollectionsInBothPolarities() throws Exception {
+        var plan = plan("Reference24");
+        var file = directory.resolve("states.duckdb");
+        var xml = Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
+                <Item i:tid="absent"/>
+                <Item i:tid="empty"><details><Detail><label>empty</label></Detail></details></Item>
+                <Item i:tid="undefined"><details><Detail><label>undefined</label></Detail></details></Item>
+                <Item i:tid="invalid"><details><Detail><label>invalid</label></Detail></details></Item>
+                </Data>""");
+        // Inject states the XTF representation cannot distinguish.
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+             var transfer = new TransferReader(plan) {
+                 @Override protected Optional<TransferEvent> readEvent(CancellationToken token) {
+                     return reader.readNext(token).map(event -> {
+                         if (!(event instanceof TransferEvent.ObjectEvent row)) return event;
+                         var item = row.object();
+                         var fields = item.data().values();
+                         if (fields.size() != 1 || !(fields.values().iterator().next() instanceof TransferValue.Repeated list)) {
+                             return event;
+                         }
+                         var detail = (TransferValue.Structured) list.values().getFirst();
+                         var label = (TransferValue.Text) detail.values().values().iterator().next();
+                         TransferValue value = switch (label.value()) {
+                             case "empty" -> new TransferValue.Repeated(list.kind(), List.of());
+                             case "undefined" -> TransferValue.Undefined.INSTANCE;
+                             default -> new TransferValue.Invalid("?", "bad collection", 1, 1);
+                         };
+                         var data = new TransferValue.Structured(item.type(), Map.of(fields.keySet().iterator().next(), value));
+                         return new TransferEvent.ObjectEvent(new TransferObject(item.identity(), data),
+                                 row.operation(), row.consistency());
+                     });
+                 }
+                 @Override protected void release() { }
+             }) {
+            store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        String select = "SELECT TID(i) FROM Item i WHERE ";
+        assertEquals(List.of("absent", "empty"), values(file, plan, select + "details IS EMPTY"));
+        assertEquals(List.of("i1"), values(file, plan, select + "details IS NOT EMPTY"));
+        assertEquals(List.of("absent"), values(file, plan, select + "details IS MISSING"));
+        assertEquals(List.of("i1", "absent", "empty"), values(file, plan, select + "details[label = 'x'] IS EMPTY"));
+        assertEquals(List.of("undefined", "invalid"), values(file, plan, select + "details IS UNDEFINED OR details IS INVALID"));
+        assertEquals(List.of("i1"), values(file, plan, select + "NOT (parent.items IS EMPTY)"));
+        assertEquals(List.of(), values(file, plan, select + "parent.items IS EMPTY"));
+        for (String field : List.of("required", "parent", "details[1]")) {
+            var ex = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, select + field + " IS EMPTY", 10));
+            assertEquals(Iql.Code.BINDING, ex.code());
+        }
+        assertTrue(completionTexts(plan, select + "details IS |").containsAll(List.of("EMPTY", "MISSING")));
+        assertTrue(completionTexts(plan, select + "details[label='x'] IS NOT |").contains("EMPTY"));
+        assertFalse(completionTexts(plan, select + "required IS |").contains("EMPTY"));
+    }
+
+    @Test
+    void infersGroupingKeysFromCompleteSelectedExpressions() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("count : 0..10;", "count : 0..10; all : TEXT; day : INTERLIS.XMLDate;"));
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
+                <Item i:tid="a"><count>2</count><day>2026-01-02</day></Item>
+                <Item i:tid="b"><count>2</count><day>2026-03-04</day></Item>
+                </Data>"""));
+        String select = """
+                SELECT YEAR(day) AS yr, ELEMENT_COUNT(details[label = 'first']) AS n,
+                       YEAR(i.day), COUNT(*) AS total FROM Item i GROUP BY
+                """;
+        String having = " HAVING total >= 1 ORDER BY total DESC";
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var queries = new ExplorerQueries(store);
+            var inferred = execute(queries, select + "ALL" + having).rows();
+            assertEquals(execute(queries, select + "yr, n" + having).rows(), inferred);
+            assertEquals(List.of("2026", "0", "2026", "2"), inferred.getFirst());
+            assertEquals(2, inferred.size());
+            assertEquals(List.of(List.of("3")), execute(queries, "SELECT COUNT(*) FROM Item GROUP BY ALL").rows());
+            assertEquals(List.of(List.of("2"), List.of("5")), execute(queries,
+                    "SELECT count FROM Item GROUP BY ALL").rows());
+            assertEquals(List.of(List.of("3")), execute(queries, "SELECT COUNT(*) FROM Item i GROUP BY i.all").rows());
+            assertEquals(execute(queries, "SELECT count, count + COUNT(*) FROM Item GROUP BY count").rows(),
+                    execute(queries, "SELECT count, count + COUNT(*) FROM Item GROUP BY ALL").rows());
+        }
+        for (String invalid : List.of("SELECT * FROM Item GROUP BY ALL", "SELECT i.* FROM Item i GROUP BY ALL",
+                "SELECT count + COUNT(*) FROM Item GROUP BY ALL", "SELECT details FROM Item GROUP BY ALL",
+                "SELECT count FROM Item GROUP BY ALL, count", "SELECT count FROM Item GROUP BY count, ALL")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, invalid, 10), invalid);
+        }
+        var choices = completionTexts(plan, select + "|");
+        assertTrue(choices.containsAll(List.of("ALL", "yr", "n", "count")));
+        assertFalse(choices.contains("total"));
+    }
+
+    @Test
+    void diagnosesInvalidSelectorsAtTheOffendingToken() throws Exception {
+        var plan = plan("Reference24");
+        for (var entry : Map.of(
+                "SELECT details[label = 'x'] FROM Item", "details",
+                "SELECT * FROM Item WHERE EXISTS(count[THIS > 0])", "count",
+                "SELECT * FROM Item WHERE EXISTS(details[bogus = 1])", "bogus",
+                "SELECT * FROM Item WHERE EXISTS(details[label = 'x'][FIRST])", "[",
+                "SELECT * FROM Item WHERE EXISTS(details[TRUE] AS d WHERE TRUE)", "AS",
+                "SELECT * FROM Item WHERE EXISTS(details[EXISTS(FROM Item i WHERE TRUE)])", "FROM"
+        ).entrySet()) {
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, entry.getKey(), 10));
+            assertEquals(entry.getValue(), entry.getKey().substring(error.start(), error.end()), entry.getKey());
+        }
+        String grouped = "SELECT * FROM Item WHERE EXISTS(details[COUNT(*) > 2])";
+        var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, grouped, 10));
+        assertEquals("COUNT", grouped.substring(error.start(), error.end()));
+        String deep = "SELECT * FROM Item WHERE " + "EXISTS(details[".repeat(20) + "TRUE" + "])".repeat(20);
+        assertEquals(Iql.Code.LIMIT, assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, deep, 10)).code());
+    }
+
+    @Test
     void selectsListPositionsWithoutMultiplyingTheSource() throws Exception {
         var plan = plan("Reference24");
         var file = load(plan, "structures-and-link.xtf");
@@ -533,6 +701,9 @@ class IqlTest {
                 assertEquals(true, result.getBoolean(2));
                 assertFalse(result.next());
             }
+            var queries = new ExplorerQueries(store);
+            assertEquals(execute(queries, "SELECT day, COUNT(*) FROM Item GROUP BY day").rows(),
+                    execute(queries, "SELECT day, COUNT(*) FROM Item GROUP BY ALL").rows());
             try (var result = store.query("SELECT day, COUNT(*) FROM Item GROUP BY day", QueryOptions.defaults(), RUN)) {
                 var states = new ArrayList<QueryCursor.State>();
                 while (result.next()) {
@@ -1099,6 +1270,12 @@ class IqlTest {
                     """).rows());
             assertEquals(List.of(List.of("empty")), execute(queries,
                     "SELECT TID(i) FROM Item i WHERE NOT EXISTS(i.details)").rows());
+            assertEquals(List.of(List.of("i1", "1"), List.of("empty", "0")), execute(queries, """
+                    SELECT TID(i), ELEMENT_COUNT(i.details[EXISTS(marks[label = 'a']) AND
+                        ELEMENT_COUNT(marks[label = 'b']) = 1 AND i.required = 'yes']) FROM Item i
+                    """).rows());
+            assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE EXISTS(details[EXISTS(marks[i.|])])")
+                    .contains("required"));
             String count = "ELEMENT_COUNT(i.details AS d WHERE d.label = :label)";
             try (var result = store.query("SELECT " + count + ", COUNT(*) FROM Item i WHERE i.required = :required AND "
                     + count + " > 0 GROUP BY " + count, new QueryOptions(50, 10,
@@ -1292,6 +1469,15 @@ class IqlTest {
                     SELECT TID(p), ELEMENT_COUNT(p.subject AS s WHERE s.title = 'Item with relationships')
                     FROM Parent p WHERE EXISTS(p.subject)
                     """).rows());
+            assertEquals(List.of(List.of("p1", "2")), execute(queries, """
+                    SELECT TID(p), ELEMENT_COUNT(p.subject[title = 'Item with relationships'])
+                    FROM Parent p WHERE EXISTS(p.subject[title = 'Item with relationships'])
+                    """).rows());
+            assertEquals(List.of(List.of("p2")), execute(queries,
+                    "SELECT TID(p) FROM Parent p WHERE p.subject IS EMPTY AND p.subject IS NOT MISSING").rows());
+            assertEquals(List.of(List.of("p1")), execute(queries,
+                    "SELECT TID(p) FROM Parent p WHERE subject[title IS DEFINED] IS NOT EMPTY").rows());
+            assertTrue(completionTexts(plan, "SELECT * FROM Parent p WHERE p.subject IS |").contains("EMPTY"));
             assertEquals(List.of(List.of("p2"), List.of("p3")), execute(queries,
                     "SELECT TID(p) FROM Parent p WHERE NOT EXISTS(p.subject)").rows());
             assertEquals(List.of(List.of("p1", "2", "2", "1"), List.of("p2", "0", "0", "0"),
@@ -1343,6 +1529,10 @@ class IqlTest {
             assertEquals(List.of(List.of("r2", "1"), List.of("r1", "2")), execute(queries,
                     "SELECT TID(r), pos FROM Parent p EXPAND p.subject AS s VIA Review AS r AT pos").rows());
             assertEquals(List.of(List.of("2")), execute(queries, "SELECT p.subject FROM Parent p").rows());
+            assertEquals(List.of(List.of("r1", "2")), execute(queries, """
+                    SELECT TID(r), pos FROM Parent p LEFT EXPAND p.subject[TID(THIS) = 'i1'] AS s VIA Review AS r AT pos
+                    """).rows());
+            assertTrue(completionTexts(plan, "SELECT * FROM Parent p WHERE EXISTS(p.subject[|])").contains("title"));
             assertEquals(List.of(List.of("r3", "lost")), execute(queries,
                     "SELECT TID(r), subject FROM Review r WHERE subject IS UNRESOLVED").rows());
         }
@@ -1673,6 +1863,13 @@ class IqlTest {
                     SELECT pos, GEOMETRY(d.marker) FROM Reference24.Data.Item i EXPAND i.details AS d AT pos
                     WHERE i.count = 5 AND d.label = '%s' AND INTERSECTS(d.marker, BOX(0, 0, 1, 1))
                     """;
+            String filtered = """
+                    SELECT COUNT(*) FROM Item i LEFT EXPAND i.details[
+                        INTERSECTS(marker, BOX(0, 0, 1, 1)) AND label = '%s'] AS d WHERE d.label IS DEFINED
+                    """;
+            assertNull(runCheck(connection, Iql.compile(plan, filtered.formatted("first"), 100)));
+            assertTrue(runCheck(connection, Iql.compile(plan, filtered.formatted("second"), 100))
+                    .contains("no native projection"));
             var expanded = Iql.compile(plan, expansion.formatted("first"), 100);
             assertNull(runCheck(connection, expanded));
             assertTrue(runCheck(connection, Iql.compile(plan, expansion.formatted("second"), 100))

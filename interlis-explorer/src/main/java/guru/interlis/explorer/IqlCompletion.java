@@ -105,28 +105,34 @@ final class IqlCompletion {
         Root root = source();
         if (root != null) {
             var expansions = expansions(root);
+            int bracket = openBracket(cursor);
             for (var expansion : expansions) {
                 if (prefix.left() == expansion.keyword() + 1) {
                     expansionPathSuggestions(prefix, expansion);
                     return List.copyOf(matches.values());
                 }
-                if (completeExpansionDeclaration(expansion, prefix)) return List.copyOf(matches.values());
+                if (bracket < 0 && completeExpansionDeclaration(expansion, prefix)) return List.copyOf(matches.values());
+            }
+            if (prefix.qualifiers().isEmpty() && at(cursor - 2, "GROUP") && at(cursor - 1, "BY")) {
+                suggest("ALL", "Group by the selected non-aggregate expressions");
             }
             if (prefix.qualifiers().isEmpty() && cursor == root.next() && expansions.isEmpty()) {
                 nextClauseSuggestions();
             }
             var visible = scopes(root.source(), expansions);
-            if (at(cursor - 1, "[")) {
-                var names = new ArrayList<String>();
-                int first = cursor - 2;
-                while (at(first - 1, ".") && wordAt(first - 2)) first -= 2;
-                if (first >= 0 && path(first, names) == cursor - 1) {
-                    var target = collection(visible, names);
-                    if (target != null && target.ordered()) {
-                        suggest("FIRST", "First position");
-                        suggest("LAST", "Last position");
-                    }
+            if (bracket >= 0 && at(cursor - 1, "[")) {
+                var current = visible.getLast();
+                if (visible.size() < 2 || !current.alias().equals("THIS")) return List.of();
+                var path = before(bracket);
+                var target = collection(visible.subList(0, visible.size() - 1), path.qualifiers());
+                if (target != null && target.ordered()) {
+                    suggest("FIRST", "First position");
+                    suggest("LAST", "Last position");
                 }
+                int start = path.left();
+                if (start < root.from() && !at(start - 1, "(")) return List.copyOf(matches.values());
+            }
+            if (prefix.qualifiers().isEmpty() && predicateSuggestions(visible, bracket >= 0)) {
                 return List.copyOf(matches.values());
             }
             if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix, visible)) {
@@ -137,10 +143,16 @@ final class IqlCompletion {
                 var source = alias(visible, prefix.qualifiers().getFirst());
                 if (source != null && source.type() != null) suggest("*", "All transferable slots of " + source.alias());
             }
-            if (at(cursor - 1, "(") && at(cursor - 2, "EXISTS")) suggest("FROM", "Independent spatial source");
+            if (bracket < 0 && at(cursor - 1, "(") && at(cursor - 2, "EXISTS")) suggest("FROM", "Independent spatial source");
             var kind = fieldKind(prefix);
-            if (kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
+            if (bracket < 0 && kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
             pathSuggestions(prefix, visible, kind);
+            if (bracket >= 0 && prefix.qualifiers().isEmpty() && kind == FieldKind.ANY) {
+                IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
+                for (String op : List.of("EXISTS", "NOT", "CONTAINS", "STARTS_WITH", "INTERSECTS",
+                        "WITHIN", "WITHIN_DISTANCE", "DISJOINT")) suggest(op, "Element predicate");
+                return List.copyOf(matches.values());
+            }
             if (kind != FieldKind.ANY) return List.copyOf(matches.values());
         }
         if (prefix.qualifiers().isEmpty()) {
@@ -337,15 +349,42 @@ final class IqlCompletion {
         }
     }
 
+    private int openBracket(int end) {
+        int depth = 0;
+        for (int i = end - 1; i >= 0; i--) {
+            if (at(i, "]")) depth++;
+            else if (at(i, "[") && depth-- == 0) return i;
+        }
+        return -1;
+    }
+
+    private boolean position(int open, int close) {
+        return close == open + 2 && (at(open + 1, "FIRST") || at(open + 1, "LAST")
+                || tokens.get(open + 1).kind() == IqlSyntax.Kind.NUMBER);
+    }
+
     private Prefix prefix() {
+        return at(cursor - 1, ".") ? before(cursor - 1) : new Prefix(List.of(), cursor);
+    }
+
+    // Read a path ending just before a dot, selector or operator, skipping nested filters.
+    private Prefix before(int end) {
         var qualifiers = new ArrayList<String>();
-        int left = cursor;
-        while (at(left - 1, ".")) {
-            boolean indexed = at(left - 2, "]") && at(left - 4, "[");
-            int field = left - (indexed ? 5 : 2);
+        int left = end;
+        while (true) {
+            int field = left - 1;
+            boolean indexed = false;
+            if (at(field, "]")) {
+                int open = openBracket(field);
+                if (open < 0) break;
+                indexed = position(open, field);
+                field = open - 1;
+            }
             if (!wordAt(field)) break;
             qualifiers.addFirst(tokens.get(field).text() + (indexed ? "[]" : ""));
             left = field;
+            if (!at(left - 1, ".")) break;
+            left--;
         }
         return new Prefix(List.copyOf(qualifiers), left);
     }
@@ -465,7 +504,18 @@ final class IqlCompletion {
     private int path(int start, List<String> path) {
         int next = start;
         while (next < tokens.size() && tokens.get(next).kind() == IqlSyntax.Kind.WORD) {
-            path.add(tokens.get(next++).text());
+            String name = tokens.get(next++).text();
+            if (at(next, "[")) {
+                int open = next++;
+                int depth = 1;
+                while (next < tokens.size() && depth > 0) {
+                    if (at(next, "[")) depth++;
+                    if (at(next, "]")) depth--;
+                    next++;
+                }
+                if (depth == 0 && position(open, next - 1)) name += "[]";
+            }
+            path.add(name);
             if (next >= tokens.size() || !tokens.get(next).is(".")) break;
             next++;
         }
@@ -476,12 +526,17 @@ final class IqlCompletion {
         var visible = new ArrayList<>(List.of(root));
         var stack = new ArrayDeque<Integer>();
         for (var expansion : expansions) {
+            if (cursor > expansion.keyword() && cursor <= expansion.pathEnd()) break;
             if (expansion.element() != null) visible.addFirst(expansion.element());
             if (expansion.position() != null) visible.addFirst(expansion.position());
             if (expansion.link() != null) visible.addFirst(expansion.link());
         }
         for (int i = 0; i < cursor; i++) {
-            if (tokens.get(i).is("(")) {
+            if (at(i, "[")) {
+                stack.push(visible.size());
+                var target = collection(visible, before(i).qualifiers());
+                if (target != null) visible.add(new Source(target.type(), target.value(), "THIS", target.description()));
+            } else if (tokens.get(i).is("(")) {
                 Source binding = at(i - 1, "EXISTS") || at(i - 1, "ELEMENT_COUNT")
                         ? elementScope(visible, i + 1) : null;
                 stack.push(visible.size());
@@ -496,7 +551,7 @@ final class IqlCompletion {
                         visible.add(inner.source());
                     }
                 } else if (binding != null) visible.add(binding);
-            } else if (tokens.get(i).is(")") && !stack.isEmpty()) {
+            } else if ((at(i, ")") || at(i, "]")) && !stack.isEmpty()) {
                 int previous = stack.pop();
                 while (visible.size() > previous) visible.removeLast();
             }
@@ -566,6 +621,36 @@ final class IqlCompletion {
         return true;
     }
 
+    private boolean predicateSuggestions(List<Source> visible, boolean inFilter) {
+        int is = cursor - (at(cursor - 1, "NOT") ? 2 : 1);
+        if (at(is, "IS")) {
+            var names = before(is).qualifiers();
+            boolean multiple = collection(visible, names) != null;
+            if (!multiple && !inFilter) return false;
+            if (is == cursor - 1) suggest("NOT", "Negation");
+            if (multiple) suggest("EMPTY", "No matching element");
+            if (!multiple || !at(is - 1, "]")) {
+                for (String state : List.of("DEFINED", "MISSING", "UNDEFINED", "INVALID")) suggest(state, "Value state");
+            }
+            if (!multiple && !names.isEmpty() && attributeType(visible, names) instanceof ReferenceType) {
+                suggest("INCOMPATIBLE", "Reference state");
+                suggest("UNRESOLVED", "Reference state");
+            }
+            return true;
+        }
+        if (!inFilter || !wordAt(cursor - 1)) return false;
+        var value = attributeType(visible, before(cursor).qualifiers());
+        if (value == null) return false;
+        suggest("IS", "Value state");
+        var kind = IqlBinder.kindOf(value);
+        if (kind == QueryCursor.Kind.VALUE || kind == QueryCursor.Kind.GEOMETRY) return true;
+        for (String op : List.of("=", "<>", "IN")) suggest(op, "Comparison");
+        if (kind == QueryCursor.Kind.NUMBER || IqlBinder.temporal(kind)) {
+            for (String op : List.of("<", "<=", ">", ">=", "BETWEEN")) suggest(op, "Comparison");
+        }
+        return true;
+    }
+
     private boolean stateSuggestions(Prefix prefix) {
         int operator = prefix.left() - 1;
         if (at(operator, "(") || at(operator, ",")) operator = listOperator(operator);
@@ -598,8 +683,7 @@ final class IqlCompletion {
         while (at(pathStart - 1, ".") && wordAt(pathStart - 2)) pathStart -= 2;
         var names = new ArrayList<String>();
         path(pathStart, names);
-        var enumeration = enumerationType(visible, names);
-        if (enumeration == null) return hash;
+        if (!(attributeType(visible, names) instanceof EnumerationType enumeration)) return hash;
         int length = prefix.qualifiers().size();
         for (var option : enumeration.values()) {
             List<String> segments = List.of(option.path().split("[.]"));
@@ -627,17 +711,16 @@ final class IqlCompletion {
         return -1;
     }
 
-    private EnumerationType enumerationType(List<Source> visible, List<String> path) {
+    private TypeDescriptor attributeType(List<Source> visible, List<String> path) {
         Source binding = alias(visible, path.getFirst());
         if (path.size() == 1 && binding != null) {
-            return binding.value() instanceof EnumerationType enumeration ? enumeration : null;
+            return binding.value();
         }
         var owner = path.size() == 1 ? visible.getLast().type() : follow(visible, path.subList(0, path.size() - 1));
         if (owner == null || model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(path.getLast()))) {
             return null;
         }
-        var type = model.attribute(owner, path.getLast()).map(model::type).orElse(null);
-        return type instanceof EnumerationType enumeration ? enumeration : null;
+        return model.attribute(owner, path.getLast()).map(model::type).orElse(null);
     }
 
     private void suggest(String name, String description) {

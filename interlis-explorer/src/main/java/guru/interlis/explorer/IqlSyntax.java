@@ -31,12 +31,16 @@ final class IqlSyntax {
             Arithmetic, Measurement, SpatialRelation, TextSearch, Junction, Exists, SpatialExists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
-    enum State { DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
+    enum State { EMPTY, DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
-    record Path(List<Token> segments, Map<Integer, PathIndex> indices) implements Expression {
-        Path { segments = List.copyOf(segments); indices = Map.copyOf(indices); }
+    sealed interface Selector permits PositionSelector, ElementFilter {}
+    record PositionSelector(PathIndex index) implements Selector {}
+    record ElementFilter(Token alias, Expression condition, List<String> signature, boolean implicit) implements Selector {}
+
+    record Path(List<Token> segments, Map<Integer, Selector> selectors) implements Expression {
+        Path { segments = List.copyOf(segments); selectors = Map.copyOf(selectors); }
         Path(List<Token> segments) { this(segments, Map.of()); }
-        boolean indexed() { return indices.containsKey(segments.size() - 1); }
+        boolean indexed() { return selectors.get(segments.size() - 1) instanceof PositionSelector; }
         Token first() { return segments.getFirst(); }
         Token last() { return segments.getLast(); }
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
@@ -46,7 +50,7 @@ final class IqlSyntax {
         Call { arguments = List.copyOf(arguments); }
     }
 
-    record Function(Token name, Path path, ElementFilter filter) implements Expression {
+    record Function(Token name, Path path) implements Expression {
         Aggregate elementAggregate() {
             if (name.is("ELEMENT_SUM")) return Aggregate.SUM;
             if (name.is("ELEMENT_AVG")) return Aggregate.AVG;
@@ -55,7 +59,6 @@ final class IqlSyntax {
             return null;
         }
     }
-    record ElementFilter(Token alias, Expression condition, List<String> signature) {}
     record Literal(Token token, LiteralKind kind, Object value) implements Expression {}
     record Test(Path path, State state, boolean negated) implements Expression {}
     record ClassTest(Path object, Path type, boolean only, boolean negated) implements Expression {}
@@ -67,7 +70,7 @@ final class IqlSyntax {
     record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Expression {}
     record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
     record Junction(Expression left, String operator, Expression right) implements Expression {}
-    record Exists(Path path, ElementFilter filter) implements Expression {}
+    record Exists(Path path) implements Expression {}
     record SpatialExists(Path source, boolean only, Token alias, List<Expansion> expansions,
                          Expression filter) implements Expression {}
     record Intersects(Path path, List<Double> box, String operation) implements Expression {}
@@ -93,7 +96,7 @@ final class IqlSyntax {
     record Expansion(Path path, Token alias, Token position, boolean optional, Path via, Token link) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 List<Expression> group, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
+                 List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
     static final List<String> VALUE_FUNCTIONS = List.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
             "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "ENUM_ROOT", "AREA", "LENGTH", "DISTANCE");
@@ -214,9 +217,19 @@ final class IqlSyntax {
         }
         Expression filter = take("WHERE") ? condition() : null;
         var group = new ArrayList<Expression>();
+        Token groupAll = null;
         if (take("GROUP")) {
             require("BY");
-            do { group.add(value()); } while (take(","));
+            do {
+                if (peek().is("ALL") && !tokens.get(index + 1).is(".")) {
+                    groupAll = word();
+                    if (!group.isEmpty() || peek().is(",")) {
+                        throw groupAll.error("GROUP BY ALL cannot be combined with explicit keys");
+                    }
+                    break;
+                }
+                group.add(value());
+            } while (take(","));
         }
         Having having = null;
         if (peek().is("HAVING")) {
@@ -253,7 +266,7 @@ final class IqlSyntax {
             if (!used.contains(name)) throw new Iql.QueryException(Iql.Code.PARAMETER, "Unused parameter " + name, 0, 0);
         }
         return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                List.copyOf(group), having, List.copyOf(ordering), limit, distinct, only);
+                List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
     }
 
     private boolean hasImplicitSourceAlias() {
@@ -368,13 +381,15 @@ final class IqlSyntax {
             boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
             return new ClassTest(path, qualifiedName(), only, negate);
         }
+        if (peek().is("EMPTY") && inHaving) throw peek().error("Use collection tests in WHERE before grouping");
+        if (take("EMPTY")) return new Test(path, State.EMPTY, negate);
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
         if (take("DEFINED")) return new Test(path, State.DEFINED, negate);
         if (take("UNDEFINED")) return new Test(path, State.UNDEFINED, negate);
         if (take("UNRESOLVED")) return new Test(path, State.UNRESOLVED, negate);
         if (take("INCOMPATIBLE")) return new Test(path, State.INCOMPATIBLE, negate);
         if (take("INVALID")) return new Test(path, State.INVALID, negate);
-        throw peek().error("Expected OF, DEFINED, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
+        throw peek().error("Expected OF, EMPTY, DEFINED, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
     }
 
     private Expression in(Expression value, boolean negated) {
@@ -397,7 +412,7 @@ final class IqlSyntax {
 
     private Expression exists() {
         if (peek().is("FROM") && tokens.get(index + 1).kind() == Kind.WORD && !tokens.get(index + 1).is("AS")) {
-            if (inElementFilter) throw peek().error("Nested FROM is unavailable inside EXISTS");
+            if (inElementFilter) throw peek().error("An element filter cannot introduce a FROM source");
             index++;
             boolean only = take("ONLY");
             Path source = qualifiedName();
@@ -412,17 +427,24 @@ final class IqlSyntax {
             require(")");
             return new SpatialExists(source, only, alias, List.copyOf(expansions), condition);
         }
-        Path path = path();
-        ElementFilter filter = elementFilter();
+        Path path = filteredPath(path());
         require(")");
-        return new Exists(path, filter);
+        return new Exists(path);
     }
 
-    private ElementFilter elementFilter() {
-        if (!take("AS")) return null;
-        int start = index;
+    private Path filteredPath(Path path) {
+        if (!peek().is("AS")) return path;
+        int step = path.segments().size() - 1;
+        if (path.selectors().containsKey(step)) throw peek().error("Use either a selector or AS ... WHERE");
+        int start = index++;
         Token alias = word();
         require("WHERE");
+        var selectors = new java.util.HashMap<>(path.selectors());
+        selectors.put(step, elementFilter(start, alias, false));
+        return new Path(path.segments(), selectors);
+    }
+
+    private ElementFilter elementFilter(int start, Token alias, boolean implicit) {
         boolean outerHaving = inHaving;
         boolean outerFilter = inElementFilter;
         inElementFilter = true;
@@ -432,7 +454,7 @@ final class IqlSyntax {
         inElementFilter = outerFilter;
         // Repeated filtered expressions share a grouping key independent of whitespace and offsets.
         var signature = tokens.subList(start, index).stream().map(t -> t.kind() + ":" + t.text()).toList();
-        return new ElementFilter(alias, filter, signature);
+        return new ElementFilter(alias, filter, signature, implicit);
     }
 
     private Expression intersects(String operation) {
@@ -542,6 +564,11 @@ final class IqlSyntax {
             depth--;
             return name.is("(") ? argument : new Arithmetic(name, argument, null, scale);
         }
+        if (inElementFilter && name.kind() == Kind.WORD && tokens.get(index + 1).is("(")) {
+            for (var operation : Aggregate.values()) {
+                if (name.is(operation.name())) throw name.error("Group aggregates are unavailable in element filters");
+            }
+        }
         if (aggregates) {
             for (var operation : Aggregate.values()) {
                 if (!takeCall(operation.name())) continue;
@@ -622,9 +649,9 @@ final class IqlSyntax {
                     require(")");
                     return new Measurement(name, path, point);
                 }
-                ElementFilter filter = name.is("ELEMENT_COUNT") ? elementFilter() : null;
+                if (name.is("ELEMENT_COUNT")) path = filteredPath(path);
                 require(")");
-                return new Function(name, path, filter);
+                return new Function(name, path);
             }
         }
         return path();
@@ -641,37 +668,43 @@ final class IqlSyntax {
 
     private Path qualifiedName() {
         var name = path();
-        if (!name.indices().isEmpty()) throw name.first().error("Expected a name without an index");
+        if (!name.selectors().isEmpty()) throw name.first().error("Expected a name without an index");
         return name;
     }
 
     private Path path() {
         var segments = new ArrayList<Token>();
-        var indices = new java.util.HashMap<Integer, PathIndex>();
+        var selectors = new java.util.HashMap<Integer, Selector>();
         do {
             if (segments.size() == MAX_DEPTH) throw peek().limit("Path is too long");
             segments.add(word());
             if (take("[")) {
-                var token = peek();
-                PathIndex position;
-                if (take("FIRST") || take("LAST")) {
-                    position = new PathIndex(token.is("FIRST") ? PathIndex.Kind.FIRST : PathIndex.Kind.LAST,
-                            java.util.Optional.empty());
-                } else {
-                    if (token.kind() != Kind.NUMBER || !token.text().matches("[0-9]+")) {
-                        throw token.error("Expected FIRST, LAST or a positive index");
-                    }
-                    if (token.text().length() > 1024) throw token.limit("Index too long");
-                    var number = new java.math.BigInteger(token.text());
-                    if (number.signum() == 0) throw token.error("Positions start at 1");
-                    position = new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(number));
-                    index++;
-                }
-                indices.put(segments.size() - 1, position);
+                selectors.put(segments.size() - 1, selector());
                 require("]");
+                if (peek().is("[")) throw peek().error("Use only one position or filter per collection step");
             }
         } while (take("."));
-        return new Path(segments, indices);
+        return new Path(segments, selectors);
+    }
+
+    private Selector selector() {
+        var token = peek();
+        if (token.is("]")) throw token.error("Expected a position or element predicate");
+        if (token.kind() != Kind.END && tokens.get(index + 1).is("]")) {
+            if (take("FIRST") || take("LAST")) {
+                return new PositionSelector(new PathIndex(token.is("FIRST") ? PathIndex.Kind.FIRST : PathIndex.Kind.LAST,
+                        java.util.Optional.empty()));
+            }
+            if (token.kind() == Kind.NUMBER) {
+                if (!token.text().matches("[0-9]+")) throw token.error("Expected a positive index");
+                if (token.text().length() > 1024) throw token.limit("Index too long");
+                var number = new java.math.BigInteger(token.text());
+                if (number.signum() == 0) throw token.error("Positions start at 1");
+                index++;
+                return new PositionSelector(new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(number)));
+            }
+        }
+        return elementFilter(index - 1, new Token(Kind.WORD, "THIS", token.start(), token.end()), true);
     }
 
     private Token word() {
