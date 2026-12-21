@@ -82,6 +82,10 @@ final class IqlScalars {
 
     Computed aggregate(Scope scope, IqlSyntax.AggregateCall call) {
         if (call.argument() == null) return new Computed(Kind.NUMBER, "count(*)");
+        if (call.operation() == IqlSyntax.Aggregate.COUNT_IF) {
+            String condition = sql.predicate(scope, call.argument());
+            return new Computed(Kind.NUMBER, "count(*) FILTER (WHERE " + condition + ")");
+        }
         var token = anchor(call.argument());
         var scalar = sql.scalar(scope, sql.resolve(scope, call.argument()), token);
         if (call.operation() == IqlSyntax.Aggregate.COUNT) {

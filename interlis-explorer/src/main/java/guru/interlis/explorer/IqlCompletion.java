@@ -106,6 +106,7 @@ final class IqlCompletion {
         if (root != null) {
             var expansions = expansions(root);
             int bracket = openBracket(cursor);
+            boolean rowCondition = bracket >= 0 || insideCall("COUNT_IF");
             for (var expansion : expansions) {
                 if (prefix.left() == expansion.keyword() + 1) {
                     expansionPathSuggestions(prefix, expansion);
@@ -132,7 +133,7 @@ final class IqlCompletion {
                 int start = path.left();
                 if (start < root.from() && !at(start - 1, "(")) return List.copyOf(matches.values());
             }
-            if (prefix.qualifiers().isEmpty() && predicateSuggestions(visible, bracket >= 0)) {
+            if (prefix.qualifiers().isEmpty() && predicateSuggestions(visible, rowCondition)) {
                 return List.copyOf(matches.values());
             }
             if (stateSuggestions(prefix) || enumerationSuggestions(prefix, visible) || completeSpatialAnchor(prefix, visible)) {
@@ -147,8 +148,9 @@ final class IqlCompletion {
             var kind = fieldKind(prefix);
             if (bracket < 0 && kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
             pathSuggestions(prefix, visible, kind);
-            if (bracket >= 0 && prefix.qualifiers().isEmpty() && kind == FieldKind.ANY) {
+            if (rowCondition && prefix.qualifiers().isEmpty() && kind == FieldKind.ANY) {
                 IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
+                if (bracket < 0) suggest("IS_DUPLICATE", "Duplicate key");
                 for (String op : List.of("EXISTS", "NOT", "CONTAINS", "STARTS_WITH", "INTERSECTS",
                         "WITHIN", "WITHIN_DISTANCE", "DISJOINT")) suggest(op, "Element predicate");
                 return List.copyOf(matches.values());
@@ -158,6 +160,9 @@ final class IqlCompletion {
         if (prefix.qualifiers().isEmpty()) {
             if (root == null || cursor < root.from()) suggest("GEOMETRY", "IQL projection");
             IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
+            if (root == null || cursor < root.from() || at(cursor - 1, "HAVING")) {
+                suggest("COUNT_IF", "Count rows satisfying a condition");
+            }
             KEYWORDS.forEach(keyword -> suggest(keyword, "IQL keyword"));
         }
         return List.copyOf(matches.values());
@@ -347,6 +352,18 @@ final class IqlCompletion {
         for (String clause : List.of("LEFT", "EXPAND", "WHERE", "GROUP", "ORDER", "LIMIT")) {
             suggest(clause, "IQL keyword");
         }
+    }
+
+    private boolean insideCall(String name) {
+        int depth = 0;
+        for (int i = cursor - 1; i >= 0; i--) {
+            if (at(i, ")")) depth++;
+            if (at(i, "(")) {
+                if (depth > 0) depth--;
+                else if (at(i - 1, name)) return true;
+            }
+        }
+        return false;
     }
 
     private int openBracket(int end) {

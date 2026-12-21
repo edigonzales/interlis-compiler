@@ -54,6 +54,46 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void countsOnlyTrueRowsBeforeAndAfterExpansion() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
+                <Item i:tid="b"><required>yes</required><count>3</count></Item>
+                <Item i:tid="c"><required>no</required></Item>
+                </Data>"""));
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("3", "1", "1", "1", "2")), execute(queries, """
+                    SELECT COUNT(*), COUNT_IF(count > 3), COUNT_IF(NOT count > 3),
+                           COUNT_IF(count IS MISSING), COUNT_IF(details IS EMPTY)
+                    FROM Item""").rows());
+            assertEquals(List.of(List.of("0")), execute(queries,
+                    "SELECT COUNT_IF(count > 3) FROM Item WHERE FALSE").rows());
+            assertEquals(List.of(List.of("4", "1", "2")), execute(queries, """
+                    SELECT COUNT(*), COUNT_IF(d.label = 'first'), COUNT_IF(pos IS DEFINED)
+                    FROM Item i LEFT EXPAND i.details AS d AT pos""").rows());
+            assertEquals(List.of(List.of("yes", "1")), execute(queries, """
+                    SELECT required, COUNT_IF(EXISTS(details[label = 'first'])) AS n
+                    FROM Item GROUP BY ALL HAVING COUNT_IF(EXISTS(details)) > 0 AND n > 0 ORDER BY n DESC""").rows());
+            try (var rows = store.query("SELECT COUNT_IF(count >= :n) FROM Item",
+                    QueryOptions.defaults().withParameters(Map.of("n", 3)), RUN)) {
+                assertTrue(rows.next());
+                assertEquals(QueryCursor.Kind.NUMBER, rows.columns().getFirst().kind());
+                assertEquals(BigDecimal.TWO, rows.getDecimal(0));
+                assertTrue(rows.occurrence().isEmpty());
+                assertFalse(rows.next());
+            }
+        }
+        for (var bad : List.of("COUNT_IF(count)", "COUNT_IF(COUNT(*) > 0)", "COUNT_IF(*)",
+                "SUM(COUNT_IF(TRUE))", "ELEMENT_COUNT(details[COUNT_IF(TRUE) > 0])")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + bad + " FROM Item", 5), bad);
+        }
+        assertTrue(completionTexts(plan, "SELECT COUNT_I| FROM Item").contains("COUNT_IF"));
+        var choices = completionTexts(plan, "SELECT COUNT_IF(|) FROM Item");
+        assertTrue(choices.containsAll(List.of("count", "details", "EXISTS", "IS_DUPLICATE")));
+        assertFalse(choices.contains("COUNT_IF"));
+    }
+
+    @Test
     void projectsTheThreeValuedTruthTablesWithoutInventingSourceAttributes() throws Exception {
         var plan = plan("Reference24");
         var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))

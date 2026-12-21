@@ -458,6 +458,10 @@ final class IqlBinder {
         if (expression instanceof Path p) return path(scope, p);
         if (expression instanceof AggregateCall call) {
             if (call.argument() == null) return Type.computed(Kind.NUMBER);
+            if (call.operation() == Aggregate.COUNT_IF) {
+                predicate(scope, call.argument());
+                return Type.computed(Kind.NUMBER);
+            }
             Type input = checkScalar(scope, call.argument());
             if (call.operation() == Aggregate.COUNT) return Type.computed(Kind.NUMBER);
             return aggregateType(call.operation(), input, anchor(call.argument()));

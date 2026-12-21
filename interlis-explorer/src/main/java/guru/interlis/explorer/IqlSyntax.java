@@ -79,7 +79,7 @@ final class IqlSyntax {
     record Point(double x, double y) {}
     record Measurement(Token name, Path path, Point point) implements Expression {}
     record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Predicate {}
-    enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
+    enum Aggregate { COUNT, COUNT_IF, MIN, MAX, SUM, AVG }
     record Arithmetic(Token operator, Expression left, Expression right, int scale) implements Expression {}
 
     // Only these nodes can contain group aggregates. Collection predicates start a new row scope.
@@ -561,14 +561,18 @@ final class IqlSyntax {
             depth--;
             return new Arithmetic(name, argument, null, scale);
         }
-        if (inElementFilter && name.kind() == Kind.WORD && tokens.get(index + 1).is("(")) {
-            for (var operation : Aggregate.values()) {
-                if (name.is(operation.name())) throw name.error("Group aggregates are unavailable in element filters");
-            }
-        }
-        if (aggregates) {
+        if (name.kind() == Kind.WORD && tokens.get(index + 1).is("(")) {
             for (var operation : Aggregate.values()) {
                 if (!takeCall(operation.name())) continue;
+                if (!aggregates) throw name.error("Group aggregates are unavailable in this expression");
+                if (operation == Aggregate.COUNT_IF) {
+                    boolean outerHaving = inHaving;
+                    inHaving = false;
+                    Expression test = condition(false);
+                    inHaving = outerHaving;
+                    require(")");
+                    return new AggregateCall(name, operation, test, false);
+                }
                 boolean count = operation == Aggregate.COUNT;
                 boolean distinct = count && peek().is("DISTINCT") && tokens.get(index + 1).kind() == Kind.WORD
                         && take("DISTINCT");

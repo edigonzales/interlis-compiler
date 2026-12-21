@@ -167,6 +167,11 @@ Transferzustand. Nur in Filtern, die ausschliesslich TRUE übernehmen, darf
 der Generator FALSE und UNKNOWN gleich behandeln. Gruppierte Bedingungen
 werden vor der Gruppierung einmal als boolesche Schlüssel gebunden.
 
+COUNT_IF ist ein Gruppenaggregat vom Typ NUMBER. Die Bedingung wird
+im Zeilenkontext der Gruppe gebunden. Der SQL-Generator verwendet
+`COUNT(*) FILTER (WHERE …)`. Auch eine leere Eingabe ergibt eine
+definierte Anzahl. Java-API und Projektionen bleiben unverändert.
+
 Die IQL-Erweiterungen für Sammlungen, STATE, Aggregate und räumliche
 Messungen verwenden die bestehenden Tabellen und Cursor-Typen.
 Messwerte sind berechnete NUMBER-Spalten ohne Modellattribut. Der Binder

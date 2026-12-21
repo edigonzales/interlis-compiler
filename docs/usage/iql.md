@@ -50,6 +50,7 @@ query       = SELECT [DISTINCT] ("*" | column {"," column})
               [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
 column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
+              | COUNT_IF "(" predicate ")"
               | (MIN | MAX | SUM | AVG) "(" value ")"
 sort        = value [ASC | DESC]
 value       = predicate
@@ -467,6 +468,16 @@ GROUP BY ALL
 ORDER BY Gebaeude DESC
 ```
 
+```sql
+SELECT g.BFS_Nr, COUNT(*) AS Total,
+       COUNT_IF(g.Gebaeudeeingang IS EMPTY) AS OhneEingang,
+       COUNT_IF(g.Gebaeudeflaeche_AV > 500) AS Gross
+FROM Gebaeude g
+GROUP BY ALL
+HAVING OhneEingang > 10
+ORDER BY OhneEingang DESC
+```
+
 - GROUP BY fasst die Zeilen nach EXPAND und WHERE zusammen. Werte
   ausserhalb eines Aggregats müssen Gruppenschlüssel oder daraus
   berechnete arithmetische Ausdrücke sein. Identische Pfade dürfen mehrfach ausgewählt werden. DISTINCT
@@ -490,6 +501,12 @@ ORDER BY Gebaeude DESC
   beispielsweise `5.1` und `5.10` zusammen nur einmal. Alle drei liefern bei
   leerer Eingabe 0 und lassen sich kombinieren. Mit COUNT(STATE(path))
   zählen auch die als Text dargestellten Fehlerzustände.
+- `COUNT_IF(Bedingung)` zählt pro Gruppe die Zeilen mit TRUE. FALSE und UNKNOWN
+  tragen nichts bei. Bei leerer Eingabe liefert die globale Zählung 0.
+  Nach EXPAND zählen die erweiterten Zeilen. Für eine Zählung je Besitzer
+  steht `ELEMENT_COUNT(pfad[...])` zur Verfügung. COUNT_IF ist in SELECT
+  und HAVING zulässig. Die Bedingung bezieht sich auf die Eingabezeilen
+  und darf keine Gruppenaggregate enthalten.
 - MIN und MAX akzeptieren Zahlen, Daten, Uhrzeiten und Zeitstempel. SUM und AVG arbeiten auf Zahlen.
   Diese vier Aggregate ignorieren NULL und ergeben bei leerer Eingabe NULL.
   MIN und MAX behalten die exakte Dezimaldarstellung. SUM und AVG verlangen
