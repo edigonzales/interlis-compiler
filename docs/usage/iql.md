@@ -80,6 +80,7 @@ condition   = NOT condition | operand
               | operand [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
+              | ALL "(" path [AS name] WHERE predicate ")"
               | EXISTS "(" path [elementFilter] ")"
               | EXISTS "(" FROM [ONLY] qualifiedName [AS] name
                 {EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
@@ -207,7 +208,7 @@ FROM Grundstueck g
 WHERE EXISTS(g.Liegenschaft[Flaechenmass > g.Gesamtflaechenmass])
 ```
 
-Alle Elementaggregate sowie EXPAND und LEFT EXPAND verwenden dieselbe
+Alle Elementaggregate sowie ALL, EXPAND und LEFT EXPAND verwenden dieselbe
 Auswahl. Bei LEFT EXPAND bleibt der Besitzer auch ohne Treffer erhalten.
 AT gibt die ursprüngliche Position zurück. Doppelte Werte und Links bleiben
 einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ = :plz]` gleichwertig
@@ -230,6 +231,51 @@ UNKNOWN. Einzelwerte und einwertige Rollen sind hier unzulässig.
 ```sql
 SELECT g.EGID FROM Gebaeude g
 WHERE g.Gebaeudeeingang[PLZ = 4500] IS EMPTY
+```
+
+### Alle Elemente prüfen
+
+`ALL(pfad WHERE bedingung)` prüft die Bedingung für jedes ausgewählte
+LIST- oder BAG-Element und für jedes navigierbare Rollenziel. Ein Filter
+in eckigen Klammern wählt zuerst die Vorkommen aus. Die Bedingung nach
+WHERE prüft diese Auswahl. Beide Kontexte haben Zugriff auf die äusseren
+Aliase. Für das aktuelle Element kann man einen Alias angeben.
+
+```sql
+SELECT g.EGID
+FROM Gebaeude g
+WHERE ALL(g.Gebaeudeeingang[Status = 'real'] WHERE Hausnummer IS DEFINED)
+```
+
+| Auswahl und Prüfergebnisse | ALL |
+|---|---|
+| Mindestens ein FALSE, auch zusammen mit UNKNOWN | FALSE |
+| Mindestens ein UNKNOWN und kein FALSE | UNKNOWN |
+| Ausschliesslich TRUE | TRUE |
+| Keine ausgewählten Elemente, fehlende Sammlung oder Rolle ohne erreichbare Ziele | TRUE |
+| Undefinierte oder fehlerhafte Sammlung, unerreichbarer Besitzer | UNKNOWN |
+
+Wer mindestens ein Element verlangt, ergänzt IS NOT EMPTY. Im Beispiel
+muss das Gebäude mindestens einen Eingang haben und alle Eingänge müssen
+in derselben Postleitzahl liegen.
+
+```sql
+SELECT g.EGID
+FROM Gebaeude g
+WHERE g.Gebaeudeeingang IS NOT EMPTY
+  AND ALL(g.Gebaeudeeingang AS e WHERE e.PLZ = 4500)
+```
+
+Für skalare Elemente steht `THIS` zur Verfügung, zum Beispiel
+`ALL(i.scores WHERE THIS >= 5)`. Die Prüfung kann weitere ALL- und
+EXISTS-Ausdrücke oder Elementaggregate enthalten. Gruppenaggregate sind
+innerhalb der Prüfung unzulässig. ALL liefert einen booleschen Wert je
+Besitzer und kann selbst gruppiert oder in COUNT_IF verwendet werden.
+
+```sql
+SELECT ALL(g.Gebaeudeeingang WHERE EDID = 0) AS Ergebnis, COUNT(*) AS Anzahl
+FROM Gebaeude g
+GROUP BY ALL
 ```
 
 ### Konkrete Klassen prüfen

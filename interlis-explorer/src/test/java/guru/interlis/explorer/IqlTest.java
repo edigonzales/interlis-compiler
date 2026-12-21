@@ -54,6 +54,49 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void quantifiesFilteredBagsAndListsWithFalseTakingPrecedenceOverUnknown() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("label : TEXT*20;", "label : TEXT*20; amount : 0..10;")
+                .replace("count : 0..10;", "count : 0..10; scores : BAG {0..*} OF 0..10;"));
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</count>", "</count><scores>2</scores><scores>5</scores><scores>5</scores>")
+                .replace("<label>first</label>", "<label>first</label><amount>6</amount>"));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var result = store.query("""
+                     SELECT ALL(i.details WHERE amount > i.count),
+                            ALL(details WHERE amount < i.count),
+                            ALL(details[label = 'first'] AS d WHERE d.amount = 6),
+                            ALL(details[label = 'absent'] WHERE FALSE),
+                            ALL(scores WHERE THIS >= :min),
+                            ALL(scores[THIS > 2] WHERE THIS >= i.count),
+                            ALL(scores AS s WHERE s = i.count)
+                     FROM Item i""", QueryOptions.defaults().withParameters(Map.of("min", 2)), RUN)) {
+            assertTrue(result.next());
+            assertNull(result.getBoolean(0));
+            assertEquals(QueryCursor.State.NULL, result.state(0));
+            assertFalse(result.getBoolean(1));
+            assertTrue(result.getBoolean(2));
+            assertTrue(result.getBoolean(3));
+            assertTrue(result.getBoolean(4));
+            assertTrue(result.getBoolean(5));
+            assertFalse(result.getBoolean(6));
+            assertFalse(result.next());
+        }
+        assertEquals(List.of("1"), values(file, plan, """
+                SELECT COUNT_IF(ALL(scores WHERE THIS <= 5)) FROM Item
+                GROUP BY ALL(scores WHERE THIS >= 2) HAVING COUNT_IF(ALL(scores WHERE THIS = 5)) = 0"""));
+        assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE ALL(i.|)").containsAll(List.of("details", "scores")));
+        assertTrue(completionTexts(plan, "SELECT ALL(scores |) FROM Item").contains("WHERE"));
+        assertTrue(completionTexts(plan, "SELECT ALL(scores WHERE |) FROM Item").contains("THIS"));
+        assertTrue(completionTexts(plan, "SELECT ALL(i.details AS d WHERE d.|) FROM Item i").contains("amount"));
+        assertTrue(completionTexts(plan, "SELECT ALL(i.details WHERE |) FROM Item i").containsAll(List.of("amount", "i")));
+        for (String bad : List.of("ALL(details)", "ALL(details[TRUE])", "ALL(count WHERE TRUE)",
+                "ALL(parent WHERE TRUE)", "ALL(details WHERE label)", "ALL(details WHERE COUNT(*) > 0)")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + bad + " FROM Item", 5), bad);
+        }
+    }
+
+    @Test
     void countsOnlyTrueRowsBeforeAndAfterExpansion() throws Exception {
         var plan = plan("Reference24");
         var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
@@ -280,6 +323,10 @@ class IqlTest {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
         String select = "SELECT TID(i) FROM Item i WHERE ";
+        assertEquals(List.of("absent", "empty"), values(file, plan, select + "ALL(details WHERE FALSE)"));
+        assertEquals(List.of("i1"), values(file, plan, select + "NOT ALL(details WHERE FALSE)"));
+        assertEquals(List.of("i1"), values(file, plan, select + "ALL(parent.items WHERE TRUE)"));
+        assertEquals(List.of(), values(file, plan, select + "NOT ALL(parent.items WHERE TRUE)"));
         assertEquals(List.of("absent", "empty"), values(file, plan, select + "details IS EMPTY"));
         assertEquals(List.of("i1"), values(file, plan, select + "details IS NOT EMPTY"));
         assertEquals(List.of("absent"), values(file, plan, select + "details IS MISSING"));
@@ -1408,6 +1455,10 @@ class IqlTest {
                     """).rows());
             assertTrue(completionTexts(plan, "SELECT * FROM Item i WHERE EXISTS(details[EXISTS(marks[i.|])])")
                     .contains("required"));
+            assertEquals(List.of(List.of("i1")), execute(queries, """
+                    SELECT TID(i) FROM Item i WHERE ALL(details WHERE EXISTS(marks[label = 'b']))
+                      AND NOT ALL(details AS d WHERE ALL(d.marks WHERE label = 'b'))
+                    """).rows());
             String count = "ELEMENT_COUNT(i.details AS d WHERE d.label = :label)";
             try (var result = store.query("SELECT " + count + ", COUNT(*) FROM Item i WHERE i.required = :required AND "
                     + count + " > 0 GROUP BY " + count, new QueryOptions(50, 10,
@@ -1609,6 +1660,11 @@ class IqlTest {
                     "SELECT TID(p) FROM Parent p WHERE p.subject IS EMPTY AND p.subject IS NOT MISSING").rows());
             assertEquals(List.of(List.of("p1")), execute(queries,
                     "SELECT TID(p) FROM Parent p WHERE subject[title IS DEFINED] IS NOT EMPTY").rows());
+            assertEquals(List.of(List.of("p2"), List.of("p3")), execute(queries,
+                    "SELECT TID(p) FROM Parent p WHERE ALL(p.subject WHERE FALSE)").rows());
+            assertEquals(List.of(List.of("3")), execute(queries, """
+                    SELECT COUNT_IF(ALL(subject AS s WHERE s.title = 'Item with relationships')) FROM Parent
+                    """).rows());
             assertTrue(completionTexts(plan, "SELECT * FROM Parent p WHERE p.subject IS |").contains("EMPTY"));
             assertEquals(List.of(List.of("p2"), List.of("p3")), execute(queries,
                     "SELECT TID(p) FROM Parent p WHERE NOT EXISTS(p.subject)").rows());
@@ -1995,6 +2051,12 @@ class IqlTest {
                     SELECT pos, GEOMETRY(d.marker) FROM Reference24.Data.Item i EXPAND i.details AS d AT pos
                     WHERE i.count = 5 AND d.label = '%s' AND INTERSECTS(d.marker, BOX(0, 0, 1, 1))
                     """;
+            String all = """
+                    SELECT ALL(details[label = '%s'] WHERE INTERSECTS(marker, BOX(0,0,1,1))) AS ok,
+                           COUNT(*) FROM Item GROUP BY ALL""";
+            assertNull(runCheck(connection, Iql.compile(plan, all.formatted("first"), 100)));
+            assertTrue(runCheck(connection, Iql.compile(plan, all.formatted("second"), 100))
+                    .contains("no native projection"));
             String filtered = """
                     SELECT COUNT(*) FROM Item i LEFT EXPAND i.details[
                         INTERSECTS(marker, BOX(0, 0, 1, 1)) AND label = '%s'] AS d WHERE d.label IS DEFINED

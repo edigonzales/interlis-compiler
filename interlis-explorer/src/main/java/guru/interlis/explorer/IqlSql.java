@@ -94,6 +94,7 @@ final class IqlSql {
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
         final Map<IqlBinder.Key, String> booleanKeys = new HashMap<>();
+        final Map<IqlBinder.Key, String> allResults = new HashMap<>();
         boolean filtering;
         final Map<String, IqlSyntax.Token> decimalInputs = new HashMap<>();
         final Map<Occurrence, String> projectedStates = new HashMap<>();
@@ -236,9 +237,11 @@ final class IqlSql {
         for (var key : bound.groups()) {
             if (key instanceof IqlSyntax.Predicate || key instanceof IqlSyntax.Literal) {
                 String expression = predicate(scope, key, true);
+                var identity = IqlBinder.key(key, bound.paths());
+                if (scope.allResults.containsKey(identity)) continue;
                 String tableName = alias();
                 scope.joins.add(" CROSS JOIN LATERAL (SELECT " + expression + " AS flag) " + tableName);
-                scope.booleanKeys.put(IqlBinder.key(key, bound.paths()), tableName + ".flag");
+                scope.booleanKeys.put(identity, tableName + ".flag");
             }
         }
         var output = results.render(scope, occurrence, navigable);
@@ -373,6 +376,7 @@ final class IqlSql {
             case IqlSyntax.Between between -> scalars.between(scope, between);
             case IqlSyntax.TextSearch search -> scalars.textSearch(scope, search);
             case IqlSyntax.SpatialExists exists -> spatial.exists(scope, exists);
+            case IqlSyntax.All all -> all(scope, all);
             case IqlSyntax.Exists exists -> exists(scope, exists);
             case IqlSyntax.Intersects intersects -> spatial.intersects(scope, intersects, distinguishUnknown);
             case IqlSyntax.SpatialRelation relation -> spatial.spatialRelation(scope, relation);
@@ -498,11 +502,7 @@ final class IqlSql {
         var binding = resolve(scope, test.path());
         if (test.state() == IqlSyntax.State.EMPTY) {
             var field = value(binding, test.path().last());
-            String owner = field.owner() == null ? field.position() : ownerKey(field.owner());
-            String known = owner + " IS NOT NULL";
-            if (field.role() == null) {
-                known += " AND " + projectionTable(scope, field, scope.projectedStates, "value_state") + ".state IS NULL";
-            }
+            String known = knownCollection(scope, field);
             String exists = exists(scope, field, test.path());
             return "(CASE WHEN " + known + " THEN " + (test.negated() ? "" : "NOT ") + exists + " END)";
         }
@@ -565,6 +565,45 @@ final class IqlSql {
             default -> throw value.token().error("Expected a scalar attribute");
         };
         return new Scalar(kind, sql);
+    }
+
+    private String knownCollection(Scope scope, Value field) {
+        String owner = field.owner() == null ? field.position() : ownerKey(field.owner());
+        String known = owner + " IS NOT NULL";
+        if (field.role() == null) {
+            known += " AND " + projectionTable(scope, field, scope.projectedStates, "value_state") + ".state IS NULL";
+        }
+        return known;
+    }
+
+    private String all(Scope parent, IqlSyntax.All all) {
+        var key = IqlBinder.key(all, bound.paths());
+        String previous = parent.allResults.get(key);
+        if (previous != null) return previous;
+        int before = checks.size();
+        var field = value(resolve(parent, all.path()), all.path().last());
+        String known = knownCollection(parent, field);
+        var elements = paths.elements(parent, field, all.path());
+        var scope = elements.scope();
+        // The bracket filter has finished. Its implicit THIS must not shadow an outer element.
+        scope.bindings.remove("THIS");
+        scope.bindings.put(all.test().alias().text(), elements.item());
+        int first = checks.size();
+        String test = predicate(scope, all.test().condition(), true);
+        if (elements.condition() != null) {
+            var selected = new Guard(scope, elements.condition());
+            for (int i = first; i < checks.size(); i++) checks.get(i).guards().add(selected);
+        }
+        // One result per occurrence. A counterexample wins over an unknown result.
+        String flags = "SELECT " + test + " AS flag FROM " + elements.source();
+        String counts = alias();
+        parent.joins.add(" LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE flag IS FALSE) AS failures,"
+                + " count(*) FILTER (WHERE flag IS NULL) AS unknowns FROM (" + flags + ")) " + counts + " ON TRUE");
+        String result = "(CASE WHEN " + known + " THEN CASE WHEN " + counts + ".failures > 0 THEN FALSE WHEN "
+                + counts + ".unknowns = 0 THEN TRUE END END)";
+        // Spatial checks have their own branch guards at each use site.
+        if (checks.size() == before) parent.allResults.put(key, result);
+        return result;
     }
 
     String exists(Scope parent, IqlSyntax.Exists exists) {

@@ -172,6 +172,15 @@ im Zeilenkontext der Gruppe gebunden. Der SQL-Generator verwendet
 `COUNT(*) FILTER (WHERE …)`. Auch eine leere Eingabe ergibt eine
 definierte Anzahl. Java-API und Projektionen bleiben unverändert.
 
+ALL verwendet dieselbe Elementrelation wie EXISTS. Die Pfadauswahl
+erfolgt vor der dreiwertigen Prüfung. Eine gemeinsame Aggregation pro
+Besitzer ermittelt die Gegenbeispiele und die unbekannten Ergebnisse.
+Ein Gegenbeispiel entscheidet vor UNKNOWN. Die Erreichbarkeit und der
+Sammlungszustand folgen IS EMPTY. Räumliche Vorprüfungen für die Bedingung
+berücksichtigen den Pfadfilter. Der Generator verwendet identische
+Prüfungen im selben Kontext erneut, sofern sie keine eigenen räumlichen
+Vorprüfungen benötigen.
+
 Die IQL-Erweiterungen für Sammlungen, STATE, Aggregate und räumliche
 Messungen verwenden die bestehenden Tabellen und Cursor-Typen.
 Messwerte sind berechnete NUMBER-Spalten ohne Modellattribut. Der Binder

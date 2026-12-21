@@ -332,7 +332,10 @@ final class IqlPaths {
 
     record Elements(Scope scope, Binding item, String condition) {
         // Render after resolving the aggregate argument, which may add projection joins.
-        String source() { return scope.sourceSql() + " WHERE " + scope.restriction + condition; }
+        String source() {
+            return scope.sourceSql() + " WHERE " + scope.restriction
+                    + (condition == null ? "" : " AND (" + condition + ")");
+        }
     }
 
     Elements elements(Scope parent, Value field, IqlSyntax.Path path) {
@@ -347,7 +350,7 @@ final class IqlPaths {
 
     private Elements elements(Scope parent, String from, String restriction, Binding item, IqlBinder.BoundFilter filter) {
         var scope = new Scope(parent, from, restriction, filter == null ? "" : filter.syntax().alias().text(), item);
-        String condition = filter == null ? "" : " AND (" + sql.predicate(scope, filter.syntax().condition()) + ")";
+        String condition = filter == null ? null : sql.predicate(scope, filter.syntax().condition());
         return new Elements(scope, item, condition);
     }
 

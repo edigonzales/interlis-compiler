@@ -327,6 +327,7 @@ final class IqlBinder {
             case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
             case TextSearch t -> new Key("text", paths.get(t.path()), List.of(t.prefix(), t.text().value()));
             case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).toList());
+            case All all -> new Key("ALL", paths.get(all.path()), all.test().signature());
             case Exists e -> new Key("EXISTS", paths.get(e.path()), List.of());
             case Intersects i -> new Key(i.operation(), paths.get(i.path()), i.box());
             case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other())));
@@ -648,6 +649,10 @@ final class IqlBinder {
                 if (!(path(scope, search.path()).value() instanceof TextType)) throw search.path().last().error("Expected text");
             }
             case SpatialExists exists -> correlate(scope, exists);
+            case All all -> {
+                var item = element(path(scope, all.path(), PathUse.COLLECTION), all.path().last(), false);
+                predicate(scope.with(all.test().alias(), item, true), all.test().condition());
+            }
             case Exists exists -> element(path(scope, exists.path(), PathUse.EXISTS), exists.path().last(), true);
             case Intersects spatial -> geometry(scope, spatial.path());
             case SpatialRelation relation -> {
@@ -730,6 +735,7 @@ final class IqlBinder {
             case Test t -> t.path().last();
             case ClassTest t -> t.object().last();
             case Duplicate d -> d.fields().getFirst().last();
+            case All all -> all.path().last();
             case Exists e -> e.path().last();
             case SpatialExists e -> e.source().last();
             case TextSearch t -> t.path().last();

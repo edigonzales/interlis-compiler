@@ -29,7 +29,7 @@ final class IqlSyntax {
 
     sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Arithmetic, Measurement, Predicate {}
     sealed interface Predicate extends Expression permits Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
-            SpatialRelation, TextSearch, Junction, Exists, SpatialExists, Intersects, WithinDistance {}
+            SpatialRelation, TextSearch, Junction, Exists, All, SpatialExists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
     enum State { EMPTY, DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
@@ -72,6 +72,7 @@ final class IqlSyntax {
     record TextSearch(Path path, Literal text, boolean prefix) implements Predicate {}
     record Junction(Expression left, String operator, Expression right) implements Predicate {}
     record Exists(Path path) implements Predicate {}
+    record All(Path path, ElementFilter test) implements Predicate {}
     record SpatialExists(Path source, boolean only, Token alias, List<Expansion> expansions,
                          Expression filter) implements Predicate {}
     record Intersects(Path path, List<Double> box, String operation) implements Predicate {}
@@ -239,7 +240,7 @@ final class IqlSyntax {
         if (take("GROUP")) {
             require("BY");
             do {
-                if (peek().is("ALL") && !tokens.get(index + 1).is(".")) {
+                if (peek().is("ALL") && !tokens.get(index + 1).is(".") && !tokens.get(index + 1).is("(")) {
                     groupAll = word();
                     if (!group.isEmpty() || peek().is(",")) {
                         throw groupAll.error("GROUP BY ALL cannot be combined with explicit keys");
@@ -414,6 +415,17 @@ final class IqlSyntax {
         return new Exists(path);
     }
 
+    private All all() {
+        var collection = path();
+        int start = index;
+        boolean implicit = !take("AS");
+        var alias = implicit ? new Token(Kind.WORD, "THIS", peek().start(), peek().end()) : word();
+        if (!take("WHERE")) throw peek().error("ALL requires WHERE followed by an element condition");
+        var test = elementFilter(start, alias, implicit);
+        require(")");
+        return new All(collection, test);
+    }
+
     private Path filteredPath(Path path) {
         if (!peek().is("AS")) return path;
         int step = path.segments().size() - 1;
@@ -515,7 +527,7 @@ final class IqlSyntax {
         var literal = literal();
         if (literal != null) return literal;
         Token name = peek();
-        if (inHaving && (peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
+        if (inHaving && (peek().is("ALL") || peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
                 || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
             throw peek().error("Use row predicates in WHERE before grouping");
         }
@@ -526,6 +538,7 @@ final class IqlSyntax {
             require(")");
             return new Duplicate(List.copyOf(fields));
         }
+        if (takeCall("ALL")) return all();
         if (takeCall("EXISTS")) return exists();
         for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
             if (takeCall(operation)) return intersects(operation);

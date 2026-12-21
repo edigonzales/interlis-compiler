@@ -106,7 +106,9 @@ final class IqlCompletion {
         if (root != null) {
             var expansions = expansions(root);
             int bracket = openBracket(cursor);
-            boolean rowCondition = bracket >= 0 || insideCall("COUNT_IF");
+            int all = openCall("ALL");
+            boolean elementCondition = bracket >= 0 || all >= 0;
+            boolean rowCondition = elementCondition || openCall("COUNT_IF") >= 0;
             for (var expansion : expansions) {
                 if (prefix.left() == expansion.keyword() + 1) {
                     expansionPathSuggestions(prefix, expansion);
@@ -121,6 +123,16 @@ final class IqlCompletion {
                 nextClauseSuggestions();
             }
             var visible = scopes(root.source(), expansions);
+            if (all >= 0 && prefix.qualifiers().isEmpty()) {
+                var names = new ArrayList<String>();
+                int next = path(all + 1, names);
+                boolean alias = at(next, "AS") && wordAt(next + 1) && cursor == next + 2;
+                if ((cursor == next || alias) && collection(visible, names) != null) {
+                    if (!alias) suggest("AS", "Element alias");
+                    suggest("WHERE", "Condition for every selected element");
+                    return List.copyOf(matches.values());
+                }
+            }
             if (bracket >= 0 && at(cursor - 1, "[")) {
                 var current = visible.getLast();
                 if (visible.size() < 2 || !current.alias().equals("THIS")) return List.of();
@@ -144,14 +156,14 @@ final class IqlCompletion {
                 var source = alias(visible, prefix.qualifiers().getFirst());
                 if (source != null && source.type() != null) suggest("*", "All transferable slots of " + source.alias());
             }
-            if (bracket < 0 && at(cursor - 1, "(") && at(cursor - 2, "EXISTS")) suggest("FROM", "Independent spatial source");
+            if (!elementCondition && at(cursor - 1, "(") && at(cursor - 2, "EXISTS")) suggest("FROM", "Independent spatial source");
             var kind = fieldKind(prefix);
             if (bracket < 0 && kind == FieldKind.ANY && prefix.qualifiers().isEmpty()) selectAliasSuggestions(root);
             pathSuggestions(prefix, visible, kind);
             if (rowCondition && prefix.qualifiers().isEmpty() && kind == FieldKind.ANY) {
                 IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
-                if (bracket < 0) suggest("IS_DUPLICATE", "Duplicate key");
-                for (String op : List.of("EXISTS", "NOT", "CONTAINS", "STARTS_WITH", "INTERSECTS",
+                if (!elementCondition) suggest("IS_DUPLICATE", "Duplicate key");
+                for (String op : List.of("EXISTS", "ALL", "NOT", "CONTAINS", "STARTS_WITH", "INTERSECTS",
                         "WITHIN", "WITHIN_DISTANCE", "DISJOINT")) suggest(op, "Element predicate");
                 return List.copyOf(matches.values());
             }
@@ -160,6 +172,7 @@ final class IqlCompletion {
         if (prefix.qualifiers().isEmpty()) {
             if (root == null || cursor < root.from()) suggest("GEOMETRY", "IQL projection");
             IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
+            suggest("ALL", "All elements satisfy a condition");
             if (root == null || cursor < root.from() || at(cursor - 1, "HAVING")) {
                 suggest("COUNT_IF", "Count rows satisfying a condition");
             }
@@ -212,7 +225,7 @@ final class IqlCompletion {
             }
             if (at(function, "ELEMENT_SUM") || at(function, "ELEMENT_AVG")
                     || at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX")) return FieldKind.ELEMENT;
-            if (at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return FieldKind.COLLECTION;
+            if (at(function, "ALL") || at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return FieldKind.COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return FieldKind.TEXT;
             if (at(function, "CLASSNAME") || at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
         }
@@ -354,16 +367,16 @@ final class IqlCompletion {
         }
     }
 
-    private boolean insideCall(String name) {
+    private int openCall(String name) {
         int depth = 0;
         for (int i = cursor - 1; i >= 0; i--) {
             if (at(i, ")")) depth++;
             if (at(i, "(")) {
                 if (depth > 0) depth--;
-                else if (at(i - 1, name)) return true;
+                else if (at(i - 1, name)) return i;
             }
         }
-        return false;
+        return -1;
     }
 
     private int openBracket(int end) {
@@ -554,7 +567,7 @@ final class IqlCompletion {
                 var target = collection(visible, before(i).qualifiers());
                 if (target != null) visible.add(new Source(target.type(), target.value(), "THIS", target.description()));
             } else if (tokens.get(i).is("(")) {
-                Source binding = at(i - 1, "EXISTS") || at(i - 1, "ELEMENT_COUNT")
+                Source binding = at(i - 1, "ALL") || at(i - 1, "EXISTS") || at(i - 1, "ELEMENT_COUNT")
                         ? elementScope(visible, i + 1) : null;
                 stack.push(visible.size());
                 if (at(i - 1, "EXISTS") && at(i + 1, "FROM")) {
@@ -579,10 +592,13 @@ final class IqlCompletion {
     private Source elementScope(List<Source> visible, int start) {
         var names = new ArrayList<String>();
         int next = path(start, names);
-        if (names.isEmpty() || next + 2 >= cursor || !tokens.get(next).is("AS") || !tokens.get(next + 2).is("WHERE")) return null;
+        if (names.isEmpty()) return null;
+        boolean explicit = at(next, "AS") && wordAt(next + 1);
+        int where = explicit ? next + 2 : next;
+        if (!explicit && !at(start - 2, "ALL") || where >= cursor || !at(where, "WHERE")) return null;
         var collection = collection(visible, names);
         return collection == null ? null : new Source(collection.type(), collection.value(),
-                tokens.get(next + 1).text(), collection.description());
+                explicit ? tokens.get(next + 1).text() : "THIS", collection.description());
     }
 
     private static Source alias(List<Source> visible, String name) {
