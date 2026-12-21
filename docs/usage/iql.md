@@ -712,3 +712,9 @@ eine Zeile pro Element. Zum Filtern der Besitzer eignet sich
 Bei einer Aufzählung mit Blattwerten prüft `IN #road` den ganzen Teilbaum.
 Bei `ALL OF` kann auch der innere Knoten selbst ein zulässiger Wert für
 `= #road` sein.
+
+Für Tippfehler, mehrdeutige Klassennamen und unzulässige Zweigvergleiche
+liefert IQL konkrete Textänderungen. Dasselbe gilt für einfache
+mehrwertige Pfade und ein fehlendes `GROUP BY ALL`. Bei mehreren Bedingungen
+über dieselbe Sammlung entscheidet der Autor, ob sie für dasselbe Element
+gelten sollen. IQL schlägt in diesem Fall keine automatische Umformung vor.

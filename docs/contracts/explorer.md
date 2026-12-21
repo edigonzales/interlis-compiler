@@ -232,3 +232,11 @@ einem Fehler und nennt höchstens fünf Alternativen in deterministischer
 Reihenfolge. Der Datenbestand beeinflusst die Auswahl nie. Für die
 maschinelle Auswertung dienen Diagnosecode und halboffener UTF-16-Bereich.
 Der englische Meldungstext kann sich ändern.
+
+`Iql.QueryException.corrections()` stellt unveränderliche Alternativen bereit.
+Jede `Iql.Correction` enthält mindestens ein `Iql.TextEdit`. Bereiche beziehen
+sich auf dieselbe Textrevision, sind aufsteigend sortiert und überschneiden
+sich nicht. Der Host entscheidet über die Anwendung jeweils einer Alternative
+und kompiliert den geänderten Text erneut. Die Erweiterung ist additiv.
+Konstruktoren, Diagnosecodes, Projektionsversion 4 und veröffentlichte
+Compilerverträge bleiben unverändert.

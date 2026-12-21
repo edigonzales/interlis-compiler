@@ -145,3 +145,24 @@ eine einzelne lesende native SQL-Abfrage.
 
 Weitere Einzelheiten stehen im [Architekturvertrag](../contracts/explorer.md)
 und der [IQL-Referenz](iql.md).
+
+## Korrekturen anbieten
+
+`problem.corrections()` liefert bei einem `Iql.QueryException` null bis fünf
+Alternativen. Zeige je Alternative `title()` an. Nach Auswahl durch den
+Benutzer prüft der Host, dass die Textrevision noch übereinstimmt.
+Die UTF-16-Offsets passen direkt zu Java-Strings.
+
+```java
+static String apply(String original, Iql.Correction selected) {
+    var text = new StringBuilder(original);
+    for (var edit : selected.edits().reversed()) {
+        text.replace(edit.start(), edit.end(), edit.replacement());
+    }
+    return text.toString();
+}
+```
+
+Alle Änderungen einer Alternative gehören zusammen. So kann IQL einen
+Pfad in SELECT kürzen und zugleich EXPAND ergänzen. Kompiliere den neuen
+Text mit denselben Parametern erneut. Es können weitere Fehler vorliegen.

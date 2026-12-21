@@ -53,6 +53,32 @@ public final class Iql {
     /** Suggested text, description and replacement range in UTF-16 editor offsets. */
     public record Completion(String text, String description, int start, int end) {}
 
+    /** One replacement in the original query, using half-open UTF-16 offsets. Equal offsets insert text. */
+    public record TextEdit(int start, int end, String replacement) implements java.io.Serializable {
+        public TextEdit {
+            if (start < 0 || end < start) throw new IllegalArgumentException("Invalid edit range");
+            Objects.requireNonNull(replacement);
+        }
+    }
+
+    /**
+     * A proposed change for a host to offer as a whole. Edits are immutable, non-empty,
+     * sorted by original offset and disjoint. Apply in reverse order to the unchanged input.
+     */
+    public record Correction(String title, List<TextEdit> edits) implements java.io.Serializable {
+        public Correction {
+            Objects.requireNonNull(title);
+            edits = edits.stream().sorted(java.util.Comparator.comparingInt(TextEdit::start)).toList();
+            if (edits.isEmpty()) throw new IllegalArgumentException("Missing edit");
+            for (int i = 1; i < edits.size(); i++) {
+                var previous = edits.get(i - 1);
+                if (previous.end() > edits.get(i).start() || previous.start() == edits.get(i).start()) {
+                    throw new IllegalArgumentException("Conflicting edits");
+                }
+            }
+        }
+    }
+
     /** Typed parameter for an enumeration. The dotted path omits the leading hash. */
     public record EnumValue(String path) {
         public EnumValue { Objects.requireNonNull(path); }
@@ -67,21 +93,30 @@ public final class Iql {
         private final Code code;
         private final int start;
         private final int end;
+        private final List<Correction> corrections;
 
         public QueryException(String message, int start, int end) {
             this(Code.SYNTAX, message, start, end);
         }
 
         public QueryException(Code code, String message, int start, int end) {
+            this(code, message, start, end, List.of());
+        }
+
+        QueryException(Code code, String message, int start, int end, List<Correction> corrections) {
             super(message);
             this.code = Objects.requireNonNull(code);
             this.start = start;
             this.end = end;
+            this.corrections = List.copyOf(corrections);
         }
 
         public Code code() { return code; }
         public int start() { return start; }
         public int end() { return end; }
+
+        /** Immutable alternatives in deterministic preference order. Empty if no local edit is suggested. */
+        public List<Correction> corrections() { return corrections; }
     }
 
     /** Compiles the supplied text for this plan. The JDBC result is capped one row past the preview limit. */
@@ -102,11 +137,11 @@ public final class Iql {
         var syntax = IqlSyntax.parse(text, parameters);
         var model = new IqlModel(plan);
         try {
-            var bound = new IqlBinder(model).bind(syntax);
+            var bound = new IqlBinder(model, syntax, text).bind();
             return new IqlSql(model, bound).compile(previewLimit);
         } catch (QueryException problem) {
             if (problem.code() != Code.SYNTAX) throw problem;
-            throw new QueryException(Code.BINDING, problem.getMessage(), problem.start(), problem.end());
+            throw new QueryException(Code.BINDING, problem.getMessage(), problem.start(), problem.end(), problem.corrections());
         }
     }
 

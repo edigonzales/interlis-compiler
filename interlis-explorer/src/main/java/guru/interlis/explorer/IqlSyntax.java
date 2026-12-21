@@ -115,7 +115,7 @@ final class IqlSyntax {
     record Expansion(Path path, Token alias, Token position, boolean optional, Path via, Token link) {}
     record Order(Expression expression, boolean descending) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
+                 int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
     static final List<String> VALUE_FUNCTIONS = List.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
             "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "ENUM_ROOT", "AREA", "LENGTH", "DISTANCE");
@@ -235,6 +235,7 @@ final class IqlSyntax {
             expansions.add(expansion(optional));
         }
         Expression filter = take("WHERE") ? condition() : null;
+        int groupOffset = tokens.get(index - 1).end();
         var group = new ArrayList<Expression>();
         Token groupAll = null;
         if (take("GROUP")) {
@@ -285,7 +286,7 @@ final class IqlSyntax {
             if (!used.contains(name)) throw new Iql.QueryException(Iql.Code.PARAMETER, "Unused parameter " + name, 0, 0);
         }
         return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
+                groupOffset, List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
     }
 
     private boolean hasImplicitSourceAlias() {

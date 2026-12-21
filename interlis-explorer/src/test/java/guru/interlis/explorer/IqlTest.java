@@ -567,6 +567,57 @@ class IqlTest {
         }
     }
 
+    private static List<String> corrected(TransferPlan plan, String text) {
+        var problem = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, text, 5));
+        assertEquals(Iql.Code.BINDING, problem.code());
+        assertEquals(problem.corrections(), assertThrows(Iql.QueryException.class,
+                () -> Iql.compile(plan, text, 5)).corrections());
+        return problem.corrections().stream().map(correction -> {
+            var result = new StringBuilder(text);
+            for (var edit : correction.edits().reversed()) result.replace(edit.start(), edit.end(), edit.replacement());
+            Iql.compile(plan, result.toString(), 5);
+            return result.toString();
+        }).toList();
+    }
+
+    @Test
+    void offersLocalCorrectionsInOriginalUtf16Offsets() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("END Reference24.", "TOPIC More = CLASS Item = tag : TEXT; END Item; END More; END Reference24."));
+        String query = "SELECT /* 🏠 */ titEL FROM Parent";
+        var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+        assertEquals("titEL", query.substring(error.start(), error.end()));
+        assertEquals(List.of(query.replace("titEL", "title")), corrected(plan, query));
+        assertThrows(UnsupportedOperationException.class, () -> error.corrections().clear());
+        assertThrows(UnsupportedOperationException.class, () -> error.corrections().getFirst().edits().clear());
+        assertThrows(IllegalArgumentException.class, () -> new Iql.Correction("ambiguous", List.of(
+                new Iql.TextEdit(1, 4, "x"), new Iql.TextEdit(2, 3, "y"))));
+        assertEquals(List.of("SELECT * FROM Reference24.Data.Item", "SELECT * FROM Reference24.More.Item"),
+                corrected(plan, "SELECT * FROM Item"));
+        assertEquals(List.of("SELECT title, COUNT(*) AS n FROM Parent WHERE title IS DEFINED GROUP BY ALL -- rows\nORDER BY n;"),
+                corrected(plan, "SELECT title, COUNT(*) AS n FROM Parent WHERE title IS DEFINED -- rows\nORDER BY n;"));
+        assertEquals(List.of("SELECT * FROM Parent WHERE EXISTS(items[THIS.count > 0])"),
+                corrected(plan, "SELECT * FROM Parent WHERE EXISTS(items[THSI.count > 0])"));
+    }
+
+    @Test
+    void distinguishesExpandingRowsFromFindingMatchingOwners() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</Data>", "<Item i:tid=\"none\"/></Data>"));
+        var choices = corrected(plan, "SELECT e.details.label, e.count FROM Item e /* keep */");
+        assertEquals(List.of("SELECT e2.label, e.count FROM Item e EXPAND e.details AS e2 /* keep */",
+                "SELECT e2.label, e.count FROM Item e LEFT EXPAND e.details AS e2 /* keep */"), choices);
+        assertEquals(List.of("second", "first"), values(file, plan, choices.getFirst()));
+        assertEquals(java.util.Arrays.asList("second", "first", null), values(file, plan, choices.getLast()));
+        String filter = "SELECT TID(i) FROM Item i WHERE i.details.label = 'first'";
+        var exists = corrected(plan, filter);
+        assertEquals(List.of("SELECT TID(i) FROM Item i WHERE EXISTS(i.details[label = 'first'])"), exists);
+        assertEquals(List.of("i1"), values(file, plan, exists.getFirst()));
+        assertEquals(List.of(), corrected(plan, filter + " OR i.details.label = 'second'"));
+        assertEquals(List.of(), corrected(plan, "SELECT i./* keep */details.label FROM Item i"));
+    }
+
     @Test
     void filtersEffectiveEnumerationBranchesAndGroupsByRoot() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
@@ -617,6 +668,9 @@ class IqlTest {
         assertTrue(branch.getMessage().contains("Use IN #road"), branch::getMessage);
         var typo = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, select + "cover = #road.mian", 5));
         assertTrue(typo.getMessage().contains("road.main"), typo::getMessage);
+        assertEquals(List.of(select + "cover = #road.main"), corrected(plan, select + "cover = #road.mian"));
+        assertEquals(List.of(select + "cover IN #road"), corrected(plan, select + "cover=#road"));
+        assertEquals(List.of(select + "cover NOT IN #road"), corrected(plan, select + "cover <> #road"));
         assertEquals(List.of("a"), values(file, plan, select + "cover IN (#road.main)"));
         assertEquals(List.of("road"), values(file, plan, """
                 SELECT ENUM_ROOT(cover) AS cat FROM Item GROUP BY cat HAVING COUNT(*) = 3

@@ -80,9 +80,14 @@ final class IqlBinder {
     private final IqlModel model;
     private final Map<Path, BoundPath> paths = new HashMap<>();
 
-    private IqlDiagnostics diagnostics;
+    private final IqlDiagnostics diagnostics;
+    private final Query syntax;
 
-    IqlBinder(IqlModel model) { this.model = model; }
+    IqlBinder(IqlModel model, Query syntax, String text) {
+        this.model = model;
+        this.syntax = syntax;
+        diagnostics = new IqlDiagnostics(model, syntax, text);
+    }
 
     private ObjectDescriptor source(Path path) {
         var matches = model.matchingSources(path.name());
@@ -132,8 +137,8 @@ final class IqlBinder {
         return new Input(scope, navigable);
     }
 
-    Bound bind(Query query) {
-        diagnostics = new IqlDiagnostics(model, query);
+    Bound bind() {
+        var query = syntax;
         var source = source(query.source());
         var root = query.alias() == null ? query.source().last() : query.alias();
         var input = input(source, root, query.expansions());
@@ -174,7 +179,7 @@ final class IqlBinder {
             var filter = aliases(scope, query.filter(), columns, false);
             predicate(scope, filter);
             query = new Query(query.selections(), query.source(), query.alias(), query.expansions(), filter,
-                    query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
+                    query.groupOffset(), query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
         }
         var groups = new LinkedHashMap<Key, Expression>();
         for (var group : grouping) {

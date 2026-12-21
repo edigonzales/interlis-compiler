@@ -1,5 +1,8 @@
 package guru.interlis.explorer;
 
+import guru.interlis.explorer.Iql.Correction;
+import guru.interlis.explorer.Iql.QueryException;
+import guru.interlis.explorer.Iql.TextEdit;
 import guru.interlis.model.CardinalityUpper;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.EnumerationType;
@@ -15,15 +18,15 @@ import java.util.Locale;
 import static guru.interlis.explorer.IqlSyntax.*;
 
 /** Builds model-dependent hints only after binding has failed. */
-record IqlDiagnostics(IqlModel model, Query query) {
+record IqlDiagnostics(IqlModel model, Query query, String text) {
     private static final int MAX_HINTS = 5;
 
-    Iql.QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related) {
+    QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related) {
         String name = path.name();
         if (!matches.isEmpty()) {
             var names = matches.stream().map(t -> t.name().declared().toString()).sorted().limit(MAX_HINTS).toList();
-            return path.first().error("Ambiguous class or association " + name + ". Qualify the name with "
-                    + String.join(", ", names));
+            return alternatives(path.first(), path.last().end(), "Ambiguous class or association " + name
+                    + ". Qualify the name with " + String.join(", ", names), names);
         }
         var candidates = new ArrayList<String>();
         var sources = related == null ? model.sources() : related;
@@ -31,14 +34,16 @@ record IqlDiagnostics(IqlModel model, Query query) {
             if (types.size() == 1 && !name.contains(".")) candidates.add(shortName);
             else for (var type : types) candidates.add(type.name().declared().toString());
         });
-        return path.first().error("Unknown class or association " + name + hint(name, candidates));
+        return suggest(path.first(), path.last().end(), "Unknown class or association " + name,
+                name, candidates);
     }
 
-    Iql.QueryException scalarElement(Token token, Collection<String> aliases) {
-        return token.error("Use THIS for a scalar element or qualify an outer attribute" + hint(token.text(), aliases));
+    QueryException scalarElement(Token token, Collection<String> aliases) {
+        return suggest(token, token.end(), "Use THIS for a scalar element or qualify an outer attribute",
+                token.text(), aliases);
     }
 
-    Iql.QueryException member(ObjectDescriptor owner, Token token, Collection<String> aliases) {
+    QueryException member(ObjectDescriptor owner, Token token, Collection<String> aliases) {
         var candidates = new ArrayList<>(aliases);
         IqlModel.attributes(owner).forEach(a -> candidates.add(IqlModel.shortName(a)));
         model.roles(owner).forEach(r -> candidates.add(IqlModel.shortName(r.target())));
@@ -48,11 +53,11 @@ record IqlDiagnostics(IqlModel model, Query query) {
             if (!seen.add(name) && !aliases.contains(name)) ambiguous.add(name);
         }
         candidates.removeAll(ambiguous);
-        return token.error("Unknown member " + token.text() + " on " + owner.name().declared()
-                + hint(token.text(), candidates));
+        return suggest(token, token.end(), "Unknown member " + token.text() + " on " + owner.name().declared(),
+                token.text(), candidates);
     }
 
-    Iql.QueryException collection(Path path, int index, IqlBinder.Type type) {
+    QueryException collection(Path path, int index, IqlBinder.Type type) {
         var token = path.segments().get(index);
         var collection = type.value() instanceof CollectionType c ? c : null;
         var cardinality = collection == null ? type.role().target().role().cardinality() : collection.cardinality();
@@ -60,16 +65,52 @@ record IqlDiagnostics(IqlModel model, Query query) {
         String upper = cardinality.upper() instanceof CardinalityUpper.Finite f ? f.value().toString() : "*";
         String message = token.text() + " is a " + kind + " with cardinality " + cardinality.lower() + ".." + upper;
         boolean selected = query.selections().stream().anyMatch(s -> s.expression() == path);
-        return token.error(message + (selected
+        message += selected
                 ? ". Use EXPAND for one row per element, LEFT EXPAND to keep empty owners or ELEMENT_COUNT to count elements"
-                : ". Use EXISTS with a collection filter to test whether an element matches, or EXPAND for one row per element"));
+                : ". Use EXISTS with a collection filter to test whether an element matches, or EXPAND for one row per element";
+        if (!path.selectors().isEmpty()) return token.error(message);
+        int start = path.first().start();
+        String prefix = text.substring(start, token.end());
+        if (selected && query.expansions().isEmpty() && query.group().isEmpty()
+                && query.groupAll() == null && !query.distinct() && !hasComment(prefix)
+                && query.selections().stream().noneMatch(s -> containsAggregate(s.expression()))) {
+            var words = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            for (var word : scan(text, true)) if (word.kind() == Kind.WORD) words.add(word.text());
+            String alias = "e";
+            for (int n = 2; words.contains(alias); n++) alias = "e" + n;
+            int offset = (query.alias() == null ? query.source().last() : query.alias()).end();
+            var reference = new TextEdit(start, token.end(), alias);
+            var choices = new ArrayList<Correction>();
+            for (var join : List.of("EXPAND", "LEFT EXPAND")) {
+                String clause = join + " " + prefix + " AS " + alias;
+                choices.add(new Correction(clause, List.of(reference, new TextEdit(offset, offset, " " + clause))));
+            }
+            return problem(token, message, choices);
+        }
+        if (query.filter() instanceof Comparison comparison && comparison.left() == path
+                && comparison.right() instanceof Literal literal) {
+            int end = literal.token().end();
+            int next = path.segments().get(index + 1).start();
+            // Parentheses around just one operand must not be moved across the filter boundary.
+            String gap = text.substring(token.end(), next);
+            String operands = text.substring(path.last().end(), literal.token().start());
+            if (gap.strip().equals(".") && operands.strip().equals(comparison.operator().text())) {
+                var edits = List.of(new TextEdit(start, start, "EXISTS("), new TextEdit(token.end(), next, "["),
+                        new TextEdit(end, end, "])"));
+                return problem(token, message, List.of(new Correction("Test matching elements with EXISTS", edits)));
+            }
+        }
+        return token.error(message);
     }
 
-    Iql.QueryException grouping(Token token) {
-        return token.error(token.text() + " is selected alongside a group aggregate. Add GROUP BY ALL or group by the selected expressions");
+    QueryException grouping(Token token) {
+        String message = token.text() + " is selected alongside a group aggregate. Add GROUP BY ALL or group by the selected expressions";
+        int offset = query.groupOffset();
+        var edit = new TextEdit(offset, offset, " GROUP BY ALL");
+        return problem(token, message, List.of(new Correction("Add GROUP BY ALL", List.of(edit))));
     }
 
-    Iql.QueryException enumeration(EnumerationType type, Literal literal, boolean branch, Token operator) {
+    QueryException enumeration(EnumerationType type, Literal literal, boolean branch, Token operator) {
         String name = literal.value().toString();
         var candidates = new ArrayList<String>();
         for (int i = 0; i < type.values().size(); i++) {
@@ -77,15 +118,26 @@ record IqlDiagnostics(IqlModel model, Query query) {
             if (branch || IqlModel.selectable(type, i)) candidates.add(path);
             else if (path.equals(name)) {
                 String comparison = operator != null && (operator.is("!=") || operator.is("<>")) ? "NOT IN" : "IN";
-                return literal.token().error("#" + name + " is an enumeration branch. Use " + comparison
-                        + " #" + name + " to test the branch and its descendants");
+                String message = "#" + name + " is an enumeration branch. Use " + comparison
+                        + " #" + name + " to test the branch and its descendants";
+                if (operator == null || !List.of("=", "!=", "<>").contains(operator.text())) {
+                    return literal.token().error(message);
+                }
+                if (!literal.token().is("#") || !text.substring(operator.end(), literal.token().start()).isBlank()) {
+                    return literal.token().error(message);
+                }
+                String before = Character.isWhitespace(text.charAt(operator.start() - 1)) ? "" : " ";
+                String after = Character.isWhitespace(text.charAt(operator.end())) ? "" : " ";
+                var edit = new TextEdit(operator.start(), operator.end(), before + comparison + after);
+                return problem(literal.token(), message, List.of(new Correction("Use " + comparison + " for the branch",
+                        List.of(edit))));
             }
         }
-        return literal.token().error("Unknown enumeration " + (branch ? "node" : "value") + " #" + name
-                + hint(name, candidates));
+        return suggest(literal.token(), literal.token().end(), "Unknown enumeration " + (branch ? "node" : "value")
+                + " #" + name, name, candidates);
     }
 
-    Iql.QueryException quantities(Token token, IqlBinder.Type left, IqlBinder.Type right, String message) {
+    QueryException quantities(Token token, IqlBinder.Type left, IqlBinder.Type right, String message) {
         return token.error(message + ". Left operand [" + quantity(left) + "], right operand [" + quantity(right) + "]");
     }
 
@@ -103,7 +155,7 @@ record IqlDiagnostics(IqlModel model, Query query) {
 
     private record Candidate(String name, int score) {}
 
-    private static String hint(String name, Collection<String> candidates) {
+    private QueryException suggest(Token token, int end, String message, String name, Collection<String> candidates) {
         String search = name.toLowerCase(Locale.ROOT);
         int limit = Math.min(3, (search.length() + 2) / 3);
         var ranked = new ArrayList<Candidate>();
@@ -115,9 +167,28 @@ record IqlDiagnostics(IqlModel model, Query query) {
                 ranked.add(new Candidate(candidate, score));
             }
         }
-        var names = ranked.stream().sorted(Comparator.comparingInt(Candidate::score).thenComparing(Candidate::name))
+        int best = ranked.stream().mapToInt(Candidate::score).min().orElse(limit);
+        var names = ranked.stream().filter(c -> best > 1 || c.score() == best)
+                .sorted(Comparator.comparingInt(Candidate::score).thenComparing(Candidate::name))
                 .map(Candidate::name).distinct().limit(MAX_HINTS).toList();
-        return names.isEmpty() ? "" : ". Did you mean " + String.join(", ", names) + "?";
+        if (names.isEmpty()) return token.error(message);
+        return alternatives(token, end, message + ". Did you mean " + String.join(", ", names) + "?", names);
+    }
+
+    private QueryException alternatives(Token token, int end, String message, List<String> names) {
+        String original = text.substring(token.start(), end);
+        if (original.startsWith(":") || hasComment(original)) return token.error(message);
+        var edits = names.stream().map(name -> token.is("#") ? "#" + name : name)
+                .map(value -> new Correction("Use " + value, List.of(new TextEdit(token.start(), end, value)))).toList();
+        return problem(token, message, edits);
+    }
+
+    private static boolean hasComment(String source) {
+        return source.contains("--") || source.contains("/*");
+    }
+
+    private static QueryException problem(Token token, String message, List<Correction> alternatives) {
+        return new QueryException(Iql.Code.BINDING, message, token.start(), token.end(), alternatives);
     }
 
     // Banded edit distance with adjacent transpositions. Stop once no alignment can qualify.
