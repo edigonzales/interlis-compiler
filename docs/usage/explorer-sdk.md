@@ -185,3 +185,21 @@ des übertragenen Wertes kann die Abfrage zusätzlich `art` auswählen.
 `USING Reference24.Data SELECT count FROM Item`. Das gilt für
 `Iql.compile`, `Iql.complete` und `store.query`. Der Kontext endet
 mit der Anweisung und beeinflusst keine weitere Abfrage.
+
+## Modellübersichten lesen
+
+```java
+try (var rows = store.query("SHOW MODELS", QueryOptions.defaults(), cancellation)) {
+    while (rows.next()) {
+        String model = rows.getString(0);
+        boolean root = rows.getBoolean(3);
+        var classes = rows.getDecimal(5);
+    }
+}
+```
+
+Auch `Iql.compile` akzeptiert die Kataloganweisungen. Binde alle gelieferten
+JDBC-Parameter. Katalogspalten sind TEXT, NUMBER oder BOOLEAN ohne
+Transferwertquelle. Für nicht anwendbare Informationen gilt State.NULL.
+Die Zeilengrenze von QueryOptions und die Kürzungsanzeige funktionieren
+wie für SELECT.

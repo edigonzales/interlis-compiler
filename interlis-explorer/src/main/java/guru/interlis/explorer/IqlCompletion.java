@@ -82,10 +82,15 @@ final class IqlCompletion {
                 && token.kind() != IqlSyntax.Kind.WORD && token.kind() != IqlSyntax.Kind.STRING;
     }
 
+    private void statementSuggestions() {
+        suggest("SELECT", "IQL query");
+        suggest("SHOW", "Model information");
+    }
+
     List<Iql.Completion> suggestions() {
         if (inString) return List.of();
         if (cursor == 0) {
-            suggest("SELECT", "IQL query");
+            statementSuggestions();
             suggest("USING", "Model or topic context");
             return List.copyOf(matches.values());
         }
@@ -99,9 +104,15 @@ final class IqlCompletion {
                 return List.copyOf(matches.values());
             }
             if (cursor == statement) {
-                suggest("SELECT", "IQL query");
+                statementSuggestions();
                 return List.copyOf(matches.values());
             }
+        }
+        if (at(statement, "SHOW")) {
+            if (cursor == statement + 1) {
+                for (var listing : IqlSyntax.Listing.values()) suggest(listing.name(), "Model information");
+            }
+            return List.copyOf(matches.values());
         }
         Prefix prefix = prefix();
         int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);

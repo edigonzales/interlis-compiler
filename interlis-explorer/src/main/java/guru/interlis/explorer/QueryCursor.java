@@ -36,7 +36,7 @@ public final class QueryCursor implements AutoCloseable {
     public enum Kind { TEXT, NUMBER, BOOLEAN, ENUMERATION, DATE, TIME, DATETIME, GEOMETRY, OBJECT, VALUE }
     public enum State { VALUE, NULL, MISSING, UNDEFINED, UNKNOWN, INVALID, UNRESOLVED, INCOMPATIBLE, PROJECTION_ERROR }
 
-    /** Label in SELECT order and optional attribute type, including the unit of a numeric aggregate. */
+    /** Label in result order and optional attribute type, including the unit of a numeric aggregate. */
     public record Column(String label, Kind kind, Optional<TypeDescriptor> modelType) {}
 
     private final StoreCodec codec;
@@ -72,11 +72,8 @@ public final class QueryCursor implements AutoCloseable {
         layout = program.columns();
         occurrence = program.occurrence();
         for (var column : layout) {
-            var type = column.projection().type();
-            var kind = type.role() == null ? type.kind()
-                    : type.role().multiple() ? Kind.NUMBER : Kind.TEXT;
-            result.add(new Column(metadata.getColumnLabel(result.size() + 1), kind,
-                    Optional.ofNullable(type.value())));
+            result.add(new Column(metadata.getColumnLabel(result.size() + 1), column.kind(),
+                    Optional.ofNullable(column.modelType())));
         }
         columns = List.copyOf(result);
     }
@@ -84,7 +81,7 @@ public final class QueryCursor implements AutoCloseable {
     static QueryCursor open(DuckDbStore store, StoreCodec codec, String text, QueryOptions options,
                             CancellationToken cancellation) throws SQLException {
         cancellation.throwIfCancellationRequested();
-        var program = Iql.prepare(store.queryPlan(), text, options.maxRows(), options.parameters());
+        var program = Iql.prepare(store.queryPlan(), text, options.maxRows(), options.parameters(), cancellation);
         var compiled = program.compiled();
         var connection = store.duplicateForQuery();
         try {

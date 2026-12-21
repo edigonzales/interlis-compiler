@@ -265,3 +265,14 @@ verwendet deklarierte Namen des aktuellen Transferplans, auch bei Views
 mit einer Basisklasse in einem anderen Topic. Der Kontext begrenzt nur
 die Auflösung von Kurznamen. Es gibt keinen Sitzungszustand und keinen
 Rückgriff auf Objektzahlen. SQL und Projektionen bleiben unverändert.
+
+## Modellübersichten
+
+Der Parser unterscheidet SELECT und Kataloganweisungen. Der Katalog
+liest den Transferplan und die Deklarationen des zugehörigen semantischen
+Graphen. Seine Spalten sind fest vorgegeben. DuckDB erhält die Zeilen als
+einen JSON-Parameter und erzeugt mit `from_json` und `unnest` eine typisierte,
+explizit sortierte Relation. Auch ein leeres Ergebnis hat ein vollständiges
+Spaltenschema. Der Cursor benötigt dafür keine SELECT-Projektion.
+Es gibt keine zusätzlichen Tabellen und keine Änderung der Projektionsversion.
+Die Sprachergänzung lässt öffentliche Java-Verträge und deren Versionen unverändert.

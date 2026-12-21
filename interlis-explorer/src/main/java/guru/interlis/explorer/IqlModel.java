@@ -3,6 +3,8 @@ package guru.interlis.explorer;
 import guru.interlis.model.CardinalityUpper;
 import guru.interlis.model.ComparisonOperator;
 import guru.interlis.model.DomainReferenceType;
+import guru.interlis.model.DomainSymbol;
+import guru.interlis.model.Symbol;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
 import guru.interlis.model.Origin;
@@ -119,9 +121,17 @@ final class IqlModel {
     }
 
     // Use the declaration, including for views whose execution descriptor belongs to the base class.
+    TransferPlan plan() { return plan; }
+
+    boolean includes(QualifiedName name) {
+        var parts = name.segments();
+        int length = Math.min(context.size(), parts.size());
+        return context.subList(0, length).equals(parts.subList(0, length));
+    }
+
     boolean visible(QualifiedName name) {
         var parts = name.segments();
-        return context.isEmpty() || parts.size() > context.size() && parts.subList(0, context.size()).equals(context);
+        return parts.size() > context.size() && includes(name);
     }
 
     static Map<String, List<ObjectDescriptor>> byShortName(List<ObjectDescriptor> sources) {
@@ -140,6 +150,27 @@ final class IqlModel {
     String symbolName(SymbolId id) {
         return plan.schema().semanticGraph().symbol(id).map(s -> s.bindingName().orElse(s.name().value()))
                 .orElse("unknown");
+    }
+
+    record Declaration<T extends Symbol>(QualifiedName name, T symbol) {}
+
+    <T extends Symbol> List<Declaration<T>> declarations(Class<T> kind) {
+        var result = new ArrayList<Declaration<T>>();
+        var graph = plan.schema().semanticGraph();
+        var names = new java.util.HashSet<>(modelNames());
+        graph.qualifiedNames().forEach((name, ids) -> {
+            if (!names.contains(name.segments().getFirst())) return;
+            for (var id : ids) {
+                var symbol = graph.symbol(id).orElseThrow();
+                if (kind.isInstance(symbol)) result.add(new Declaration<>(name, kind.cast(symbol)));
+            }
+        });
+        result.sort(java.util.Comparator.comparing(d -> d.name().toString()));
+        return List.copyOf(result);
+    }
+
+    TypeDescriptor domainType(DomainSymbol domain) {
+        return type(plan.schema().queries().effectiveType(ref(domain.id())).known().orElseThrow().effectiveType());
     }
 
     List<ObjectDescriptor> sources() { return matchingSources(null); }
@@ -164,15 +195,19 @@ final class IqlModel {
             if (!matches(name, requested)) return;
             for (var id : ids) {
                 if (!(graph.symbol(id).orElseThrow() instanceof ViewSymbol view)) continue;
-                var bound = views.computeIfAbsent(ref(id), key -> {
-                    var descriptor = IqlView.bind(plan, this, name, view);
-                    if (descriptor.isEmpty()) unsupported.add(name);
-                    return descriptor;
-                });
+                var bound = bindView(name, view);
                 bound.ifPresent(v -> result.add(v.shape()));
             }
         });
         return List.copyOf(result);
+    }
+
+    Optional<IqlView> bindView(QualifiedName name, ViewSymbol view) {
+        return views.computeIfAbsent(ref(view.id()), key -> {
+            var descriptor = IqlView.bind(plan, this, name, view);
+            if (descriptor.isEmpty()) unsupported.add(name);
+            return descriptor;
+        });
     }
 
     List<ObjectDescriptor> relatedSources(ObjectDescriptor type) {

@@ -1,5 +1,6 @@
 package guru.interlis.explorer;
 
+import guru.interlis.explorer.QueryCursor.Kind;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.CoordinateType;
 import guru.interlis.model.GeometryType;
@@ -125,7 +126,9 @@ final class IqlResults {
                 stateColumn = cursor.column(state);
             }
             var origin = aggregate || query.distinct() ? null : cursorSource(cursor, scope, binding);
-            cursorColumns.add(new CursorColumn(column, stateColumn, origin, geometry));
+            var type = column.type();
+            var kind = type.role() == null ? type.kind() : type.role().multiple() ? Kind.NUMBER : Kind.TEXT;
+            cursorColumns.add(new CursorColumn(kind, type.value(), stateColumn, origin, geometry));
             columns.add(projection + " AS " + identifier(label));
             projected.add(projection);
         }

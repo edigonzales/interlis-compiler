@@ -28,9 +28,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IqlSyntaxCompletionTest {
+    private static IqlSyntax.Query parseQuery(String text) {
+        return assertInstanceOf(IqlSyntax.Query.class, IqlSyntax.parse(text, Map.of()).body());
+    }
+
     @Test
     void parsesContextualFunctionsGroupedKeysAndLiteralPredicates() {
-        var query = IqlSyntax.parse("""
+        var query = parseQuery("""
                 SELECT TID(u) AS id, COUNT(*) AS total
                 FROM Unique u
                 EXPAND u.entries AS e AT position
@@ -65,7 +69,7 @@ class IqlSyntaxCompletionTest {
         assertTrue(query.order().getFirst().descending());
         assertEquals(9, query.limit());
 
-        var identifiers = IqlSyntax.parse("""
+        var identifiers = parseQuery("""
                 SELECT OID, starts_with, oid.oid FROM Unique AS oid WHERE oid.CONTAINS = TRUE
                 """);
         assertTrue(identifiers.selections().stream().allMatch(item -> item.expression() instanceof IqlSyntax.Path));
@@ -76,26 +80,26 @@ class IqlSyntaxCompletionTest {
     void rejectsMalformedLiteralPredicatesAndInvalidDistanceWithExactRanges() {
         String select = "SELECT label FROM Unique u WHERE ";
         String invalid = select + "label IN (u.label)";
-        var nonliteral = assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(invalid));
+        var nonliteral = assertThrows(Iql.QueryException.class, () -> parseQuery(invalid));
         assertEquals("u", invalid.substring(nonliteral.start(), nonliteral.end()));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "label IN ()"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "EXISTS(entries AS e)"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "ELEMENT_COUNT(entries WHERE TRUE) > 0"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "count BETWEEN 2 OR 3"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(select + "STARTS_WITH(label, 2)"));
-        assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse("SELECT COUNT(DISTINCT *) FROM Unique"));
-        var counts = IqlSyntax.parse("SELECT COUNT(*), COUNT(*), COUNT(label), COUNT(DISTINCT label) FROM Unique");
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "label IN ()"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "EXISTS(entries AS e)"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "ELEMENT_COUNT(entries WHERE TRUE) > 0"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "count BETWEEN 2 OR 3"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "STARTS_WITH(label, 2)"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery("SELECT COUNT(DISTINCT *) FROM Unique"));
+        var counts = parseQuery("SELECT COUNT(*), COUNT(*), COUNT(label), COUNT(DISTINCT label) FROM Unique");
         assertTrue(counts.selections().stream().allMatch(s -> s.aggregate() == IqlSyntax.Aggregate.COUNT));
         assertTrue(assertInstanceOf(IqlSyntax.AggregateCall.class, counts.selections().getLast().expression()).distinct());
         var distance = assertInstanceOf(IqlSyntax.WithinDistance.class,
-                IqlSyntax.parse(select + "WITHIN_DISTANCE(u.point, POINT(1, 2.5), 3)").filter());
+                parseQuery(select + "WITHIN_DISTANCE(u.point, POINT(1, 2.5), 3)").filter());
         assertEquals("POINT", distance.anchor().text());
         assertEquals(1.0, distance.x());
         assertEquals(2.5, distance.y());
         assertEquals(3.0, distance.radius());
         for (String radius : List.of("-1e-400", "1e400")) {
             String input = select + "WITHIN_DISTANCE(u.point, POINT(1, 2), " + radius + ")";
-            var failure = assertThrows(Iql.QueryException.class, () -> IqlSyntax.parse(input));
+            var failure = assertThrows(Iql.QueryException.class, () -> parseQuery(input));
             assertEquals(radius, input.substring(failure.start(), failure.end()));
         }
     }

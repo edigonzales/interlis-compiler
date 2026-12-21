@@ -27,6 +27,40 @@ Diese Regeln gelten für FROM, ONLY, IS OF, VIA und innere räumliche
 Abfragen. Gebundene Rollen und Referenzen dürfen Modellgrenzen überschreiten.
 Zwischen USING und der Anweisung steht kein Semikolon.
 
+## Das Modell erkunden
+
+```sql
+SHOW MODELS
+```
+
+```sql
+USING DMAV_Grundstuecke_V1_1.Grundstuecke
+SHOW CLASSES
+```
+
+Die Übersichten beschreiben den Transferplan einschliesslich importierter
+Modelle. Sie enthalten auch Deklarationen ohne Objekte in der Lieferung.
+`USING` begrenzt die angezeigten Einträge. Die Zähler in SHOW MODELS
+beschreiben stets das gesamte jeweilige Modell.
+
+| Anweisung | Spalten in Ergebnisreihenfolge |
+|---|---|
+| SHOW MODELS | name, language_version, model_version, is_root, topic_count, class_count |
+| SHOW TOPICS | name, model, qualified_name, abstract, base_topic |
+| SHOW CLASSES | name, model, topic, qualified_name, abstract, base_class, attribute_count, transferable |
+| SHOW STRUCTURES | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
+| SHOW ASSOCIATIONS | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
+| SHOW VIEWS | name, qualified_name, view_kind, base_class, queryable, attribute_count |
+| SHOW DOMAINS | name, model, topic, qualified_name, type, mandatory, generic |
+
+`is_root` kennzeichnet ein Wurzelmodell des Transferplans.
+`transferable` gibt an, ob der Typ als konkretes Objekt auftreten kann.
+`attribute_count` zählt die effektiven übertragbaren Attribute.
+Nicht unterstützte Views bleiben mit `queryable = FALSE` sichtbar.
+Die Reihenfolge folgt dem Transferplan, bei Domänen und Views dem
+qualifizierten Namen. Eine Übersicht ist eine vollständige Anweisung.
+Zusätzliche SELECT-Klauseln wie WHERE oder LIMIT sind hier unzulässig.
+
 ## Einstieg
 
 ```sql
@@ -61,12 +95,14 @@ Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
 Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
-query       = [USING name ["." name]] SELECT [DISTINCT] ("*" | column {"," column})
+statement   = [USING name ["." name]] (query | listing) [";"]
+listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
+query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
               [GROUP BY (ALL | value {"," value})] [HAVING predicate]
-              [ORDER BY sort {"," sort}] [LIMIT integer] [";"]
+              [ORDER BY sort {"," sort}] [LIMIT integer]
 column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
               | COUNT_IF "(" predicate ")"

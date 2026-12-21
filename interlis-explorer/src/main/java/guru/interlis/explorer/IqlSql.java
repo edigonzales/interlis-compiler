@@ -31,7 +31,7 @@ final class IqlSql {
     // JDBC indices start at one. Zero means that the value is known at compile time.
     record Source(int positionColumn, int pathColumn, String constantPath) {}
     record Geometry(int crsColumn, int errorColumn) {}
-    record CursorColumn(IqlBinder.Projection projection, int stateColumn, Source source, Geometry geometry) {}
+    record CursorColumn(Kind kind, TypeDescriptor modelType, int stateColumn, Source source, Geometry geometry) {}
 
     /** Keep the literal alongside its SQL representation until a slot or collection index varies by row. */
     record SqlText(String sql, String constant) {

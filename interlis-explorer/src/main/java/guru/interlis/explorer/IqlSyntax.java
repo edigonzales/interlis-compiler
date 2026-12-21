@@ -117,9 +117,12 @@ final class IqlSyntax {
     record Having(Token keyword, Expression condition) {}
     record Expansion(Path path, Token alias, Token position, boolean optional, Path via, Token link) {}
     record Order(Expression expression, boolean descending) {}
-    record Statement(Path context, Query body) {}
+    sealed interface Body permits Query, Catalog {}
+    record Statement(Path context, Body body) {}
+    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS }
+    record Catalog(Listing listing) implements Body {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
+                 int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) implements Body {}
 
     static final List<String> ENUM_FUNCTIONS = List.of("ENUM_ROOT", "ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL", "ENUM_ORDER");
     static final List<String> VALUE_FUNCTIONS = java.util.stream.Stream.concat(ENUM_FUNCTIONS.stream(), java.util.stream.Stream.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
@@ -142,17 +145,22 @@ final class IqlSyntax {
         tokens = scan(input, true);
     }
 
-    static Query parse(String input) {
-        return parse(input, Map.of()).body();
-    }
-
     static Statement parse(String input, Map<String, ?> parameters) {
         var parser = new IqlSyntax(input, parameters);
         Path context = parser.take("USING") ? parser.qualifiedName() : null;
         if (context != null && context.segments().size() > 2) {
             throw context.segments().get(2).error("Expected USING model or USING model.topic");
         }
-        return new Statement(context, parser.query());
+        Body body = parser.take("SHOW") ? parser.listing() : parser.query();
+        parser.finish();
+        return new Statement(context, body);
+    }
+
+    private Catalog listing() {
+        for (var kind : Listing.values()) {
+            if (take(kind.name())) return new Catalog(kind);
+        }
+        throw peek().error("Expected a model listing after SHOW");
     }
 
     static List<Token> scan(String input, boolean strict) {
@@ -290,13 +298,16 @@ final class IqlSyntax {
             }
             index++;
         }
+        return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
+                groupOffset, List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
+    }
+
+    private void finish() {
         take(";");
         if (peek().kind() != Kind.END) throw peek().error("Expected the end of the query");
         for (String name : parameters.keySet()) {
             if (!used.contains(name)) throw new Iql.QueryException(Iql.Code.PARAMETER, "Unused parameter " + name, 0, 0);
         }
-        return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                groupOffset, List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
     }
 
     private boolean hasImplicitSourceAlias() {

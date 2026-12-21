@@ -1,5 +1,6 @@
 package guru.interlis.explorer;
 
+import guru.interlis.execution.CancellationToken;
 import guru.interlis.transfer.TransferPlan;
 
 import java.util.List;
@@ -130,6 +131,11 @@ public final class Iql {
     }
 
     static IqlSql.Program prepare(TransferPlan plan, String text, int previewLimit, Map<String, ?> parameters) {
+        return prepare(plan, text, previewLimit, parameters, CancellationToken.none());
+    }
+
+    static IqlSql.Program prepare(TransferPlan plan, String text, int previewLimit, Map<String, ?> parameters,
+                                  CancellationToken cancellation) {
         Objects.requireNonNull(plan);
         Objects.requireNonNull(text);
         if (previewLimit < 1) throw new IllegalArgumentException("Preview limit must be positive");
@@ -138,8 +144,13 @@ public final class Iql {
         var model = new IqlModel(plan, syntax.context());
         try {
             if (syntax.context() != null) model.requireContext(syntax.context(), text);
-            var bound = new IqlBinder(model, syntax.body(), text).bind();
-            return new IqlSql(model, bound).compile(previewLimit);
+            return switch (syntax.body()) {
+                case IqlSyntax.Query query -> new IqlSql(model, new IqlBinder(model, query, text).bind()).compile(previewLimit);
+                case IqlSyntax.Catalog command -> {
+                    var table = new IqlCatalog(model, cancellation).describe(command);
+                    yield IqlCatalogSql.compile(table, previewLimit, cancellation);
+                }
+            };
         } catch (QueryException problem) {
             if (problem.code() != Code.SYNTAX) throw problem;
             throw new QueryException(Code.BINDING, problem.getMessage(), problem.start(), problem.end(), problem.corrections());
