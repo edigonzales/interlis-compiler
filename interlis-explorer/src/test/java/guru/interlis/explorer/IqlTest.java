@@ -657,6 +657,16 @@ class IqlTest {
              }) {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
+        assertEquals(List.of("1", "2", "4", "5"), values(file, plan, """
+                SELECT ENUM_ORDER(cover) AS rank FROM Item WHERE cover IS DEFINED ORDER BY rank
+                """));
+        assertEquals(List.of("1", "3"), values(file, plan,
+                "SELECT ENUM_ORDER(node) FROM Item WHERE node IN #road"));
+        assertEquals(java.util.Collections.singletonList(null), values(file, plan,
+                "SELECT ENUM_ORDER(cover) FROM Item WHERE cover IS UNDEFINED"));
+        assertEquals(List.of("road.main", "road.side.north", "road.bridge", "roads"), values(file, plan, """
+                SELECT cover, COUNT(*) FROM Item WHERE cover IS DEFINED GROUP BY ALL ORDER BY ENUM_ORDER(cover)
+                """));
         String select = "SELECT TID(i) FROM Item i WHERE ";
         assertEquals(List.of("a", "b", "c"), values(file, plan, select + "cover IN #road"));
         assertEquals(List.of("b"), values(file, plan, select + "cover IN #road.side"));
@@ -752,6 +762,61 @@ class IqlTest {
             assertTrue(fields.contains("cover"));
             assertFalse(fields.contains("count"));
         }
+    }
+
+    @Test
+    void ordersLargeDomainsByModelPositionWithoutSplittingGroups() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = COORD", "    Cover (FINAL) = (z,y,x,w,v,u,t,s,r,q,p,a);\n    P = COORD")
+                .replace("      required :", "      art : Cover; required :"));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>", """
+                <Item i:tid="a1"><art>a</art></Item>
+                <Item i:tid="a2"><art>a</art></Item>
+                <Item i:tid="z"><art>z</art></Item>
+                <Item i:tid="x"><art>x</art></Item>
+                <Item i:tid="foreign"><art>other</art></Item>
+                </Data>
+                """));
+        assertEquals(List.of("z", "x", "a", "other"), values(file, plan, """
+                SELECT art, COUNT(*) FROM Item WHERE art IS DEFINED GROUP BY ALL ORDER BY ENUM_ORDER(art)
+                """));
+        assertEquals(List.of("a", "x", "z", "other"), values(file, plan, """
+                SELECT DISTINCT art FROM Item WHERE art IS DEFINED ORDER BY ENUM_ORDER(art) DESC
+                """));
+        assertEquals(List.of("2"), values(file, plan, """
+                SELECT COUNT(*) FROM Item WHERE ENUM_ORDER(art) > 10 GROUP BY ENUM_ORDER(art)
+                """));
+        assertEquals(List.of("4"), values(file, plan, "SELECT COUNT(ENUM_ORDER(art)) FROM Item"));
+        assertEquals(List.of("1", "3", "12", "12"), values(file, plan, """
+                SELECT ENUM_ORDER(art) AS n FROM Item WHERE ENUM_ORDER(art) > 0 ORDER BY n
+                """));
+        assertEquals(List.of("a", "other", "x", "z"), values(file, plan, """
+                SELECT art FROM Item WHERE art IS DEFINED GROUP BY ALL ORDER BY ENUM_NAME(art)
+                """));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT count FROM Item GROUP BY ALL ORDER BY ENUM_ORDER(art)", 5));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT ENUM_ORDER(count) FROM Item", 5));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT art FROM Item WHERE art < #x", 5));
+        assertTrue(completionTexts(plan, "SELECT ENUM_ORDER(i.|) FROM Item i").contains("art"));
+    }
+
+    @Test
+    void respectsDeclaredCircularAndOrderedEnumerationsInXtf23() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili"))
+                .replace("      UNIQUE code;", """
+                            season : (winter, spring, summer, autumn) CIRCULAR;
+                            priority : (high, medium, low) ORDERED;
+                            UNIQUE code;"""));
+        var xml = Files.readString(dir.resolve("identity.xtf")).replace("<parent REF=",
+                "<season>autumn</season><priority>high</priority><parent REF=");
+        var file = directory.resolve("order23.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        assertEquals(List.of("4"), values(file, plan, "SELECT ENUM_ORDER(season) FROM Item WHERE season IS DEFINED"));
+        assertEquals(List.of("1"), values(file, plan, "SELECT ENUM_ORDER(priority) FROM Item WHERE priority IS DEFINED"));
     }
 
     @Test

@@ -2,6 +2,7 @@ package guru.interlis.explorer;
 
 import guru.interlis.explorer.QueryCursor.Kind;
 import guru.interlis.model.CoordinateType;
+import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
 
 import java.util.List;
@@ -15,6 +16,34 @@ final class IqlScalars {
     private final IqlSql sql;
 
     IqlScalars(IqlSql sql) { this.sql = sql; }
+
+    // Small domains avoid a join. Larger CASE expressions grow linearly in comparisons per row.
+    private static final int INLINE_ORDINALS = 8;
+
+    private Computed enumerationOrder(Scope scope, IqlSyntax.Path path, String input) {
+        var type = (EnumerationType) sql.bound.paths().get(path).type().value();
+        String existing = scope.enumerationOrders.get(input);
+        if (existing != null) return new Computed(Kind.NUMBER, existing);
+        var values = new java.util.ArrayList<String>();
+        for (int i = 0; i < type.values().size(); i++) {
+            if (IqlModel.selectable(type, i)) values.add(quote(type.values().get(i).path()));
+        }
+        if (values.isEmpty()) return new Computed(Kind.NUMBER, "NULL::VARCHAR");
+        if (values.size() <= INLINE_ORDINALS) {
+            var result = new StringBuilder("CASE ").append(input);
+            for (int i = 0; i < values.size(); i++) {
+                result.append(" WHEN ").append(values.get(i)).append(" THEN ").append(i + 1);
+            }
+            return new Computed(Kind.NUMBER, result.append(" END::VARCHAR").toString());
+        }
+        String alias = sql.alias();
+        var mapping = new java.util.StringJoiner(", ");
+        for (int i = 0; i < values.size(); i++) mapping.add("(" + values.get(i) + ", " + (i + 1) + ")");
+        scope.joins.add(" LEFT JOIN (VALUES " + mapping + ") " + alias + "(path, ord) ON " + alias + ".path = " + input);
+        String ordinal = alias + ".ord::VARCHAR";
+        scope.enumerationOrders.put(input, ordinal);
+        return new Computed(Kind.NUMBER, ordinal);
+    }
 
     private static Computed enumeration(IqlSyntax.Function function, String input) {
         String parts = "string_split(" + input + ", '.')";
@@ -41,6 +70,7 @@ final class IqlScalars {
         }
         if (function.enumeration()) {
             var input = sql.scalar(scope, sql.resolve(scope, function.path()), function.path().last());
+            if (function.name().is("ENUM_ORDER")) return enumerationOrder(scope, function.path(), input.sql());
             return enumeration(function, input.sql());
         }
         if (function.name().is("STATE")) {

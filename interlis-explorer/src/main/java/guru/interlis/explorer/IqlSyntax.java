@@ -120,7 +120,7 @@ final class IqlSyntax {
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
-    static final List<String> ENUM_FUNCTIONS = List.of("ENUM_ROOT", "ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL");
+    static final List<String> ENUM_FUNCTIONS = List.of("ENUM_ROOT", "ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL", "ENUM_ORDER");
     static final List<String> VALUE_FUNCTIONS = java.util.stream.Stream.concat(ENUM_FUNCTIONS.stream(), java.util.stream.Stream.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
             "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "AREA", "LENGTH", "DISTANCE")).toList();
 

@@ -60,8 +60,8 @@ term        = path | aggregate | literal | "(" value ")"
               | COALESCE "(" value "," value {"," value} ")"
               | (DATE | YEAR | MONTH | DAY) "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
-              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH) "(" path ")"
-              | ENUM_LEVEL "(" path "," (integer | parameter) ")"
+              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" path ")"
+              | ENUM_LEVEL "(" path "," (integer | ":" name) ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
@@ -481,6 +481,27 @@ Knoten selbst. `=` und `IN (...)` vergleichen weiterhin einzelne Werte.
 Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
 undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
 
+### Nach Modellreihenfolge sortieren
+
+`ENUM_ORDER(pfad)` liefert die Position in der effektiven Aufzählung als
+Zahl ab 1. Bei normalen Aufzählungen zählen nur Blätter. Bei `ALL OF`
+zählen auch innere Knoten. Geerbte und ergänzte Werte folgen der
+Compilerreihenfolge. Für ungeordnete und zirkuläre Aufzählungen gilt die
+deklarierte Darstellungsreihenfolge. Die fachlichen Vergleichsoperatoren
+bleiben unverändert.
+
+```sql
+SELECT h.hazard_level, COUNT(*) AS Anzahl
+FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
+GROUP BY ALL
+ORDER BY ENUM_ORDER(h.hazard_level)
+```
+
+Die Reihenfolge ist `not_in_danger`, `residual_hazard`, `slight`, `mean`,
+`substantial`. Fehlende, undefinierte und modellfremde Werte liefern NULL
+und stehen auch bei DESC am Schluss. Modelländerungen können Positionen
+verschieben. Verwende die Position nur innerhalb der jeweiligen Modellversion.
+
 ### Hierarchie einer Aufzählung auswerten
 
 Für den Wert `#humusiert.Intensivkultur.Reben` liefern die Funktionen
@@ -571,6 +592,10 @@ ORDER BY OhneEingang DESC
   SELECT-Aliase. Bei HAVING und ORDER BY hat der Alias Vorrang. Qualifiziere
   einen gleichnamigen Modellpfad mit dem Objektalias. Element- und Raumfilter
   für einzelne Zeilen gehören in WHERE.
+- ORDER BY kann Aufzählungsfunktionen auf einem gruppierten Pfad verwenden,
+  ohne dass deren Resultat in SELECT stehen muss. Auch Arithmetik,
+  Kalenderfunktionen und COALESCE auf gruppierten Werten sind möglich.
+  Diese Regel gilt ebenso für DISTINCT.
 - COUNT(*) zählt alle Zeilen. COUNT(value) zählt skalare Projektionen ohne
   SQL-NULL. COUNT(DISTINCT value) zählt deren unterschiedliche Werte,
   beispielsweise `5.1` und `5.10` zusammen nur einmal. Alle drei liefern bei

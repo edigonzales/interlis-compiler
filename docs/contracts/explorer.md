@@ -248,3 +248,12 @@ gehört zur Identität des Ausdrucks. Die Hierarchiefunktionen lesen den
 übertragenen Pfad aus der Skalarprojektion, auch bei einem unbekannten
 Modellwert. Das Ergebnis ist berechnet und besitzt keine eigene
 Wertvorkommensidentität. Die Projektion bleibt auf Version 4.
+
+`ENUM_ORDER` verwendet die effektive Reihenfolge aus `EnumerationType`.
+Blätter und bei `ALL OF` auch innere Knoten erhalten fortlaufende Positionen
+ab 1. Für kleine Aufzählungen erzeugt der SQL-Generator einen CASE-Ausdruck,
+für grössere eine eindeutige VALUES-Relation mit LEFT JOIN. Die Zuordnung
+bleibt in der jeweiligen Abfrage und wird bei wiederholtem Zugriff auf
+dieselbe Skalarspalte geteilt. Die Modellposition ist funktional vom
+Gruppenschlüssel abhängig und teilt keine Gruppe. Ein unbekannter Wert hat
+keine Position. An der Speicherung und am Transferplan ändert sich nichts.

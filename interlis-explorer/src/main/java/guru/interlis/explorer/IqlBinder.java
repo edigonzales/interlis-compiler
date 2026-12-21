@@ -223,9 +223,9 @@ final class IqlBinder {
             Type type = match >= 0 ? columns.get(match).type() : checkScalar(scope, expression);
             if (!type.scalar()) throw anchor(expression).error("ORDER BY requires a scalar value");
             if (type.kind() == Kind.ENUMERATION && !grouped) {
-                throw anchor(expression).error("Enumeration ordering is not supported");
+                throw anchor(expression).error("Use ENUM_ORDER to sort by model position");
             }
-            if (match < 0 && !groups.isEmpty() && !groups.containsKey(key(expression))) {
+            if (match < 0 && !groups.isEmpty() && !groupedSort(expression, groups)) {
                 throw anchor(expression).error("ORDER BY requires a grouping key or SELECT alias");
             }
             order.add(new Ordering(expression, match, sort.descending()));
@@ -267,6 +267,17 @@ final class IqlBinder {
     private static Path groupedPath(Path path, java.util.function.UnaryOperator<Expression> resolve) {
         if (resolve.apply(path) instanceof Path grouped) return grouped;
         throw path.last().error("Expected a grouped attribute");
+    }
+
+    // Derive a sort key only from values already constant within the group.
+    // Identity and state functions can depend on occurrences beyond the grouped scalar.
+    private boolean groupedSort(Expression expression, Map<Key, Expression> groups) {
+        if (groups.containsKey(key(expression)) || expression instanceof Literal) return true;
+        if (expression instanceof Function f) return f.enumeration() && groups.containsKey(key(f.path()));
+        if (expression instanceof Call || expression instanceof Arithmetic) {
+            return operands(expression).stream().allMatch(arg -> groupedSort(arg, groups));
+        }
+        return false;
     }
 
     private void requireGrouped(Expression expression, Map<Key, Expression> groups) {
@@ -488,7 +499,7 @@ final class IqlBinder {
         var type = path(scope, fn.path(), fn.name().is("ELEMENT_COUNT") ? PathUse.COLLECTION : PathUse.VALUE);
         if (fn.enumeration()) {
             if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error(fn.name().text() + " requires an enumeration");
-            return Type.computed(fn.name().is("ENUM_DEPTH") ? Kind.NUMBER : Kind.TEXT);
+            return Type.computed(fn.name().is("ENUM_DEPTH") || fn.name().is("ENUM_ORDER") ? Kind.NUMBER : Kind.TEXT);
         }
         if (fn.name().is("STATE")) {
             if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");

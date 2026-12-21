@@ -173,3 +173,8 @@ Für `SELECT ENUM_LEVEL(art, :level), ENUM_DEPTH(art) FROM Item` bindet
 `QueryOptions.defaults().withParameters(Map.of("level", 2))` die zweite
 Ebene. Lies den Pfad mit `getString(0)` und die Tiefe mit `getDecimal(1)`.
 Beide können bei fehlendem Eingangswert null sein.
+
+`ENUM_ORDER(art)` ergibt ebenfalls `QueryCursor.Kind.NUMBER`. Die Position
+ist an den aktuellen Modellstand gebunden. `getDecimal` liefert null, wenn
+das Modell dem übertragenen Pfad keine Position zuordnet. Für die Inspektion
+des übertragenen Wertes kann die Abfrage zusätzlich `art` auswählen.
