@@ -135,9 +135,10 @@ public final class Iql {
         if (previewLimit < 1) throw new IllegalArgumentException("Preview limit must be positive");
         if (text.length() > MAX_QUERY_LENGTH) throw new QueryException(Code.LIMIT, "Query text is too long", MAX_QUERY_LENGTH, text.length());
         var syntax = IqlSyntax.parse(text, parameters);
-        var model = new IqlModel(plan);
+        var model = new IqlModel(plan, syntax.context());
         try {
-            var bound = new IqlBinder(model, syntax, text).bind();
+            if (syntax.context() != null) model.requireContext(syntax.context(), text);
+            var bound = new IqlBinder(model, syntax.body(), text).bind();
             return new IqlSql(model, bound).compile(previewLimit);
         } catch (QueryException problem) {
             if (problem.code() != Code.SYNTAX) throw problem;
@@ -151,6 +152,6 @@ public final class Iql {
         Objects.requireNonNull(text);
         if (caret < 0 || caret > text.length()) throw new IllegalArgumentException("Caret is outside query text");
         if (text.length() > MAX_QUERY_LENGTH) return List.of();
-        return new IqlCompletion(new IqlModel(plan), text, caret).suggestions();
+        return new IqlCompletion(plan, text, caret).suggestions();
     }
 }

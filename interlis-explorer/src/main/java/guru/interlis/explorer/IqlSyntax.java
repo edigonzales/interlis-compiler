@@ -117,6 +117,7 @@ final class IqlSyntax {
     record Having(Token keyword, Expression condition) {}
     record Expansion(Path path, Token alias, Token position, boolean optional, Path via, Token link) {}
     record Order(Expression expression, boolean descending) {}
+    record Statement(Path context, Query body) {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) {}
 
@@ -142,11 +143,16 @@ final class IqlSyntax {
     }
 
     static Query parse(String input) {
-        return parse(input, Map.of());
+        return parse(input, Map.of()).body();
     }
 
-    static Query parse(String input, Map<String, ?> parameters) {
-        return new IqlSyntax(input, parameters).query();
+    static Statement parse(String input, Map<String, ?> parameters) {
+        var parser = new IqlSyntax(input, parameters);
+        Path context = parser.take("USING") ? parser.qualifiedName() : null;
+        if (context != null && context.segments().size() > 2) {
+            throw context.segments().get(2).error("Expected USING model or USING model.topic");
+        }
+        return new Statement(context, parser.query());
     }
 
     static List<Token> scan(String input, boolean strict) {

@@ -87,10 +87,41 @@ final class IqlModel {
         return unsupported.stream().anyMatch(v -> matches(v, name));
     }
 
-    IqlModel(TransferPlan plan) {
+    private final List<String> context;
+
+    IqlModel(TransferPlan plan, IqlSyntax.Path using) {
         this.plan = plan;
+        context = using == null ? List.of() : using.segments().stream().map(IqlSyntax.Token::text).toList();
         types = new TypeRelations(plan.schema().semanticGraph());
         associations = plan.objects().stream().filter(type -> type.kind() == SymbolKind.ASSOCIATION).toList();
+    }
+
+    List<String> modelNames() {
+        return plan.models().stream().map(t -> t.name().declared().toString()).toList();
+    }
+
+    List<String> topicNames(String model) {
+        return plan.topics().stream().map(t -> t.name().declared())
+                .filter(n -> n.segments().getFirst().equals(model)).map(QualifiedName::last).toList();
+    }
+
+    void requireContext(IqlSyntax.Path using, String text) {
+        var models = modelNames();
+        if (!models.contains(context.getFirst())) {
+            throw IqlDiagnostics.unknownContext(text, using.first(), "model", models);
+        }
+        if (context.size() == 2) {
+            var topics = topicNames(context.getFirst());
+            if (!topics.contains(context.getLast())) {
+                throw IqlDiagnostics.unknownContext(text, using.last(), "topic in " + context.getFirst(), topics);
+            }
+        }
+    }
+
+    // Use the declaration, including for views whose execution descriptor belongs to the base class.
+    boolean visible(QualifiedName name) {
+        var parts = name.segments();
+        return context.isEmpty() || parts.size() > context.size() && parts.subList(0, context.size()).equals(context);
     }
 
     static Map<String, List<ObjectDescriptor>> byShortName(List<ObjectDescriptor> sources) {
@@ -113,9 +144,10 @@ final class IqlModel {
 
     List<ObjectDescriptor> sources() { return matchingSources(null); }
 
-    private static boolean matches(QualifiedName name, String requested) {
-        return requested == null || (requested.indexOf('.') < 0 ? name.last().equals(requested)
-                : requested.endsWith(name.last()) && name.toString().equals(requested));
+    boolean matches(QualifiedName name, String requested) {
+        if (requested == null) return true;
+        if (requested.indexOf('.') < 0) return name.last().equals(requested) && visible(name);
+        return requested.endsWith(name.last()) && name.toString().equals(requested);
     }
 
     private java.util.stream.Stream<ObjectDescriptor> objects() {

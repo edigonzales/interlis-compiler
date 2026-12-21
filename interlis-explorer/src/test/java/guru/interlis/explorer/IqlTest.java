@@ -567,7 +567,7 @@ class IqlTest {
         }
     }
 
-    private static List<String> corrected(TransferPlan plan, String text) {
+    static List<String> corrected(TransferPlan plan, String text) {
         var problem = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, text, 5));
         assertEquals(Iql.Code.BINDING, problem.code());
         assertEquals(problem.corrections(), assertThrows(Iql.QueryException.class,
@@ -2120,7 +2120,7 @@ class IqlTest {
         assertTrue(completionTexts(list, selection + " WHERE pos.|").isEmpty());
     }
 
-    private static List<String> completionTexts(TransferPlan plan, String marked) {
+    static List<String> completionTexts(TransferPlan plan, String marked) {
         int caret = marked.indexOf('|');
         return Iql.complete(plan, marked.replace("|", ""), caret).stream().map(Iql.Completion::text).toList();
     }
@@ -2318,11 +2318,11 @@ class IqlTest {
         return values;
     }
 
-    private static TransferPlan plan(String name) throws Exception {
+    static TransferPlan plan(String name) throws Exception {
         return plan(name, Files.readString(fixture(name + ".ili")));
     }
 
-    private static TransferPlan plan(String name, String text) {
+    static TransferPlan plan(String name, String text) {
         var source = new SourceText(new SourceId("fixture:/" + name + ".ili"), new SourceRevision(1),
                 text);
         var request = new CompilationRequest(List.of(new ModelSelector.ByName(name, Optional.empty(), Optional.empty())),
@@ -2332,7 +2332,7 @@ class IqlTest {
                 TransferPlanner.plan(compiled.schema(), TransferPlanner.Names.DECLARED)).plan();
     }
 
-    private static Path fixture(String name) {
+    static Path fixture(String name) {
         return Path.of(System.getProperty("testdata.dir"), "reference", "iox", "ili24", name);
     }
 }

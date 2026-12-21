@@ -257,3 +257,11 @@ bleibt in der jeweiligen Abfrage und wird bei wiederholtem Zugriff auf
 dieselbe Skalarspalte geteilt. Die Modellposition ist funktional vom
 Gruppenschlüssel abhängig und teilt keine Gruppe. Ein unbekannter Wert hat
 keine Position. An der Speicherung und am Transferplan ändert sich nichts.
+
+## Modellkontext
+
+Der Kontext von USING ist Teil der Syntax einer Anweisung. Die Bindung
+verwendet deklarierte Namen des aktuellen Transferplans, auch bei Views
+mit einer Basisklasse in einem anderen Topic. Der Kontext begrenzt nur
+die Auflösung von Kurznamen. Es gibt keinen Sitzungszustand und keinen
+Rückgriff auf Objektzahlen. SQL und Projektionen bleiben unverändert.

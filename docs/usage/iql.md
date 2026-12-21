@@ -8,6 +8,25 @@ Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
 Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
 
+## Modellkontext
+
+`USING` schränkt Kurznamen für genau eine Anweisung auf ein Modell oder
+ein Topic ein. Ohne Kontext gelten alle Modelle des Transferplans.
+
+```sql
+USING Hazard_Mapping_LV95_V1_3.hazard_mapping
+SELECT h.hazard_level, COUNT(*) AS Anzahl
+FROM hazard_area h
+GROUP BY ALL
+ORDER BY ENUM_ORDER(h.hazard_level)
+```
+
+Ein unbekannter Kurzname im Kontext führt zur Diagnose, auch wenn er
+anderswo eindeutig wäre. Vollständig qualifizierte Namen bleiben zulässig.
+Diese Regeln gelten für FROM, ONLY, IS OF, VIA und innere räumliche
+Abfragen. Gebundene Rollen und Referenzen dürfen Modellgrenzen überschreiten.
+Zwischen USING und der Anweisung steht kein Semikolon.
+
 ## Einstieg
 
 ```sql
@@ -42,7 +61,7 @@ Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
 Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
-query       = SELECT [DISTINCT] ("*" | column {"," column})
+query       = [USING name ["." name]] SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]

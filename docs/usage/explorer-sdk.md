@@ -178,3 +178,10 @@ Beide können bei fehlendem Eingangswert null sein.
 ist an den aktuellen Modellstand gebunden. `getDecimal` liefert null, wenn
 das Modell dem übertragenen Pfad keine Position zuordnet. Für die Inspektion
 des übertragenen Wertes kann die Abfrage zusätzlich `art` auswählen.
+
+## Modellkontext
+
+Übergib den Kontext im Abfragetext, beispielsweise
+`USING Reference24.Data SELECT count FROM Item`. Das gilt für
+`Iql.compile`, `Iql.complete` und `store.query`. Der Kontext endet
+mit der Anweisung und beeinflusst keine weitere Abfrage.

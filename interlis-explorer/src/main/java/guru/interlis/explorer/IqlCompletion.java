@@ -10,6 +10,7 @@ import guru.interlis.model.SymbolKind;
 import guru.interlis.model.TextType;
 import guru.interlis.model.TypeDescriptor;
 import guru.interlis.transfer.ObjectDescriptor;
+import guru.interlis.transfer.TransferPlan;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -45,10 +46,21 @@ final class IqlCompletion {
     private final String word;
     private final boolean inString;
 
-    IqlCompletion(IqlModel model, String text, int caret) {
-        this.model = model;
+    private final int statement;
+
+    IqlCompletion(TransferPlan plan, String text, int caret) {
         var scanned = IqlSyntax.scan(text, false);
         tokens = scanned.subList(0, scanned.size() - 1);
+        if (at(0, "USING") && wordAt(1)) {
+            var names = new ArrayList<IqlSyntax.Token>();
+            names.add(tokens.get(1));
+            if (at(2, ".") && wordAt(3)) names.add(tokens.get(3));
+            model = new IqlModel(plan, new IqlSyntax.Path(names));
+            statement = names.size() == 1 ? 2 : 4;
+        } else {
+            model = new IqlModel(plan, null);
+            statement = 0;
+        }
         int position = 0;
         while (position < tokens.size() && precedesCaret(tokens.get(position), caret)) position++;
         IqlSyntax.Token current = position < tokens.size() ? tokens.get(position) : null;
@@ -72,6 +84,25 @@ final class IqlCompletion {
 
     List<Iql.Completion> suggestions() {
         if (inString) return List.of();
+        if (cursor == 0) {
+            suggest("SELECT", "IQL query");
+            suggest("USING", "Model or topic context");
+            return List.copyOf(matches.values());
+        }
+        if (at(0, "USING")) {
+            if (cursor == 1) {
+                model.modelNames().forEach(name -> suggest(name, "Model"));
+                return List.copyOf(matches.values());
+            }
+            if (at(2, ".") && cursor == 3) {
+                model.topicNames(tokens.get(1).text()).forEach(name -> suggest(name, "Topic"));
+                return List.copyOf(matches.values());
+            }
+            if (cursor == statement) {
+                suggest("SELECT", "IQL query");
+                return List.copyOf(matches.values());
+            }
+        }
         Prefix prefix = prefix();
         int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);
         if (at(of, "OF") && (at(of - 1, "IS") || at(of - 1, "NOT") && at(of - 2, "IS"))) {
@@ -191,7 +222,8 @@ final class IqlCompletion {
             }
         }
         if (length == 0 && !at(cursor + 1, ".")) {
-            for (var entry : IqlModel.byShortName(sources).entrySet()) {
+            var local = sources.stream().filter(t -> model.visible(t.name().declared())).toList();
+            for (var entry : IqlModel.byShortName(local).entrySet()) {
                 String name = entry.getKey();
                 var candidates = entry.getValue();
                 if (candidates.size() == 1) suggest(name, candidates.getFirst().kind().toString());
@@ -414,7 +446,7 @@ final class IqlCompletion {
 
     private Root source() {
         int depth = 0;
-        for (int i = 0; i < tokens.size(); i++) {
+        for (int i = statement; i < tokens.size(); i++) {
             var token = tokens.get(i);
             if (token.is("(")) depth++;
             if (token.is(")")) depth--;

@@ -25,13 +25,13 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
         String name = path.name();
         if (!matches.isEmpty()) {
             var names = matches.stream().map(t -> t.name().declared().toString()).sorted().limit(MAX_HINTS).toList();
-            return alternatives(path.first(), path.last().end(), "Ambiguous class or association " + name
+            return alternatives(text, path.first(), path.last().end(), "Ambiguous class or association " + name
                     + ". Qualify the name with " + String.join(", ", names), names);
         }
         var candidates = new ArrayList<String>();
         var sources = related == null ? model.sources() : related;
         IqlModel.byShortName(sources).forEach((shortName, types) -> {
-            if (types.size() == 1 && !name.contains(".")) candidates.add(shortName);
+            if (types.size() == 1 && !name.contains(".") && model.visible(types.getFirst().name().declared())) candidates.add(shortName);
             else for (var type : types) candidates.add(type.name().declared().toString());
         });
         return suggest(path.first(), path.last().end(), "Unknown class or association " + name,
@@ -153,9 +153,18 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
                 + (range.direction() == guru.interlis.model.NumericDirection.NONE ? "" : ", " + range.direction());
     }
 
+    static QueryException unknownContext(String text, Token token, String kind, List<String> choices) {
+        return suggest(text, token, token.end(), "Unknown " + kind + " " + token.text(), token.text(), choices);
+    }
+
     private record Candidate(String name, int score) {}
 
     private QueryException suggest(Token token, int end, String message, String name, Collection<String> candidates) {
+        return suggest(text, token, end, message, name, candidates);
+    }
+
+    private static QueryException suggest(String text, Token token, int end, String message,
+                                          String name, Collection<String> candidates) {
         String search = name.toLowerCase(Locale.ROOT);
         int limit = Math.min(3, (search.length() + 2) / 3);
         var ranked = new ArrayList<Candidate>();
@@ -172,10 +181,10 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
                 .sorted(Comparator.comparingInt(Candidate::score).thenComparing(Candidate::name))
                 .map(Candidate::name).distinct().limit(MAX_HINTS).toList();
         if (names.isEmpty()) return token.error(message);
-        return alternatives(token, end, message + ". Did you mean " + String.join(", ", names) + "?", names);
+        return alternatives(text, token, end, message + ". Did you mean " + String.join(", ", names) + "?", names);
     }
 
-    private QueryException alternatives(Token token, int end, String message, List<String> names) {
+    private static QueryException alternatives(String text, Token token, int end, String message, List<String> names) {
         String original = text.substring(token.start(), end);
         if (original.startsWith(":") || hasComment(original)) return token.error(message);
         var edits = names.stream().map(name -> token.is("#") ? "#" + name : name)
