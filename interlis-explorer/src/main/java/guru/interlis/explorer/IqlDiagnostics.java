@@ -18,14 +18,18 @@ import java.util.Locale;
 import static guru.interlis.explorer.IqlSyntax.*;
 
 /** Builds model-dependent hints only after binding has failed. */
-record IqlDiagnostics(IqlModel model, Query query, String text) {
+record IqlDiagnostics(IqlModel model, String text) {
     private static final int MAX_HINTS = 5;
 
     QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related) {
+        return source(path, matches, related, "class or association");
+    }
+
+    QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related, String kind) {
         String name = path.name();
         if (!matches.isEmpty()) {
             var names = matches.stream().map(t -> t.name().declared().toString()).sorted().limit(MAX_HINTS).toList();
-            return alternatives(text, path.first(), path.last().end(), "Ambiguous class or association " + name
+            return alternatives(text, path.first(), path.last().end(), "Ambiguous " + kind + " " + name
                     + ". Qualify the name with " + String.join(", ", names), names);
         }
         var candidates = new ArrayList<String>();
@@ -34,7 +38,7 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
             if (types.size() == 1 && !name.contains(".") && model.visible(types.getFirst().name().declared())) candidates.add(shortName);
             else for (var type : types) candidates.add(type.name().declared().toString());
         });
-        return suggest(path.first(), path.last().end(), "Unknown class or association " + name,
+        return suggest(path.first(), path.last().end(), "Unknown " + kind + " " + name,
                 name, candidates);
     }
 
@@ -57,7 +61,7 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
                 token.text(), candidates);
     }
 
-    QueryException collection(Path path, int index, IqlBinder.Type type) {
+    QueryException collection(Query query, Path path, int index, IqlBinder.Type type) {
         var token = path.segments().get(index);
         var collection = type.value() instanceof CollectionType c ? c : null;
         var cardinality = collection == null ? type.role().target().role().cardinality() : collection.cardinality();
@@ -103,7 +107,7 @@ record IqlDiagnostics(IqlModel model, Query query, String text) {
         return token.error(message);
     }
 
-    QueryException grouping(Token token) {
+    QueryException grouping(Query query, Token token) {
         String message = token.text() + " is selected alongside a group aggregate. Add GROUP BY ALL or group by the selected expressions";
         int offset = query.groupOffset();
         var edit = new TextEdit(offset, offset, " GROUP BY ALL");

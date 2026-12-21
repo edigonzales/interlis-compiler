@@ -46,9 +46,11 @@ final class IqlCompletion {
     private final String word;
     private final boolean inString;
 
+    private final String text;
     private final int statement;
 
     IqlCompletion(TransferPlan plan, String text, int caret) {
+        this.text = text;
         var scanned = IqlSyntax.scan(text, false);
         tokens = scanned.subList(0, scanned.size() - 1);
         if (at(0, "USING") && wordAt(1)) {
@@ -85,6 +87,7 @@ final class IqlCompletion {
     private void statementSuggestions() {
         suggest("SELECT", "IQL query");
         suggest("SHOW", "Model information");
+        suggest("DESCRIBE", "Effective attributes and roles");
     }
 
     List<Iql.Completion> suggestions() {
@@ -108,13 +111,19 @@ final class IqlCompletion {
                 return List.copyOf(matches.values());
             }
         }
+        Prefix prefix = prefix();
         if (at(statement, "SHOW")) {
             if (cursor == statement + 1) {
-                for (var listing : IqlSyntax.Listing.values()) suggest(listing.name(), "Model information");
-            }
+                for (var listing : IqlSyntax.Listing.values()) {
+                    if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
+                }
+            } else if (at(statement + 1, "RELATIONSHIPS")) catalogSuggestions(prefix, statement + 2, true);
             return List.copyOf(matches.values());
         }
-        Prefix prefix = prefix();
+        if (at(statement, "DESCRIBE")) {
+            catalogSuggestions(prefix, statement + 1, false);
+            return List.copyOf(matches.values());
+        }
         int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);
         if (at(of, "OF") && (at(of - 1, "IS") || at(of - 1, "NOT") && at(of - 2, "IS"))) {
             Root root = source();
@@ -220,6 +229,30 @@ final class IqlCompletion {
             KEYWORDS.forEach(keyword -> suggest(keyword, "IQL keyword"));
         }
         return List.copyOf(matches.values());
+    }
+
+    private void catalogSuggestions(Prefix prefix, int first, boolean relationships) {
+        if (prefix.left() != first) return;
+        sourceSuggestions(prefix, model.describable(null));
+        if (prefix.qualifiers().isEmpty()) return;
+        var names = new ArrayList<IqlSyntax.Token>();
+        for (int i = first; i < cursor; i += 2) {
+            if (!wordAt(i) || !at(i + 1, ".")) return;
+            names.add(tokens.get(i));
+        }
+        try {
+            var owner = IqlCatalogPath.resolve(model, new IqlDiagnostics(model, text),
+                    new IqlSyntax.Path(names)).target(model);
+            if (owner == null) return;
+            for (var member : model.members(owner)) {
+                if (model.member(owner, member.name()).isEmpty()) continue;
+                if (relationships && model.elementTarget(member).isEmpty()) continue;
+                if (member instanceof IqlModel.Role) suggest(member.name(), "Role");
+                else suggest(member.name(), ((IqlModel.Attribute) member).type().kind().name());
+            }
+        } catch (Iql.QueryException ignored) {
+            // A partially typed model or topic can be a prefix of a qualified declaration.
+        }
     }
 
     private void sourceSuggestions(Prefix prefix, List<ObjectDescriptor> sources) {

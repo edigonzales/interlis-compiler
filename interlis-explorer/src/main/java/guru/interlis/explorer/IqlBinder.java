@@ -86,7 +86,7 @@ final class IqlBinder {
     IqlBinder(IqlModel model, Query syntax, String text) {
         this.model = model;
         this.syntax = syntax;
-        diagnostics = new IqlDiagnostics(model, syntax, text);
+        diagnostics = new IqlDiagnostics(model, text);
     }
 
     private ObjectDescriptor source(Path path) {
@@ -172,7 +172,7 @@ final class IqlBinder {
             boolean geometry = selection.geometry() || !selection.wildcard() && type.kind() == Kind.GEOMETRY;
             if (geometry && type.kind() != Kind.GEOMETRY) throw token.error("GEOMETRY requires a geometry attribute");
             if ((aggregate || query.distinct()) && !type.scalar()) throw token.error("Expected a scalar projection");
-            if (aggregate && !grouped && !containsAggregate(selection.expression())) throw diagnostics.grouping(token);
+            if (aggregate && !grouped && !containsAggregate(selection.expression())) throw diagnostics.grouping(syntax, token);
             columns.add(new Projection(selection, type, geometry));
         }
         if (query.filter() != null) {
@@ -376,7 +376,7 @@ final class IqlBinder {
                 if (i == 0) throw diagnostics.scalarElement(token, scope.aliases().keySet());
                 var previous = path.segments().get(i - 1);
                 if (type.role() != null && type.role().multiple() || type.value() instanceof CollectionType) {
-                    throw diagnostics.collection(path, i - 1, type);
+                    throw diagnostics.collection(syntax, path, i - 1, type);
                 }
                 if (type.role() == null && type.value() == null) throw previous.error("This value has no members");
                 owner = (type.role() == null ? model.target(type.value()) : model.target(type.role()))

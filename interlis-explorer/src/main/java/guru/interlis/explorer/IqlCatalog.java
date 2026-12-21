@@ -3,12 +3,17 @@ package guru.interlis.explorer;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.explorer.QueryCursor.Kind;
 import guru.interlis.model.*;
+import guru.interlis.transfer.ObjectDescriptor;
+import guru.interlis.transfer.AttributeSlot;
 import guru.interlis.transfer.TransferPlan;
+import guru.interlis.transfer.TransferSlot;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Logical model listings. No data or physical table names are involved. */
 final class IqlCatalog {
@@ -25,7 +30,11 @@ final class IqlCatalog {
     private final CancellationToken cancellation;
     private final List<List<Object>> rows = new ArrayList<>();
 
-    IqlCatalog(IqlModel model, CancellationToken cancellation) {
+    private final Map<SymbolId, String> names = new HashMap<>();
+    private final IqlDiagnostics diagnostics;
+
+    IqlCatalog(IqlModel model, String text, CancellationToken cancellation) {
+        diagnostics = new IqlDiagnostics(model, text);
         this.model = model;
         this.plan = model.plan();
         this.cancellation = cancellation;
@@ -49,8 +58,123 @@ final class IqlCatalog {
             case ASSOCIATIONS -> objects(SymbolKind.ASSOCIATION);
             case VIEWS -> views();
             case DOMAINS -> domains();
+            case DESCRIBE -> describePath(command.path());
+            case RELATIONSHIPS -> relationships(command.path());
         };
         return new Table(columns, rows);
+    }
+
+    private List<Column> describePath(IqlSyntax.Path path) {
+        var resolved = IqlCatalogPath.resolve(model, diagnostics, path);
+        var target = resolved.target(model);
+        if (target == null) describeMember(resolved.owner(), resolved.member());
+        else for (var member : model.members(target)) describeMember(target, member);
+        return List.of(text("name"), text("kind"), text("type"), text("cardinality"), flag("mandatory"),
+                text("unit"), text("target"), text("declared_in"), flag("inherited"), flag("ordered"), flag("navigable"));
+    }
+
+    private void describeMember(ObjectDescriptor owner, IqlModel.Member member) {
+        TransferSlot slot = member.transferSlot();
+        String target = targetName(member);
+        boolean inherited = owner.kind() != SymbolKind.VIEW && slot.member().origin() == EffectiveMemberOrigin.INHERITED;
+        if (member instanceof IqlModel.Role r && r.source() != null) {
+            inherited |= !r.source().role().targetRoots().contains(owner.symbol().symbol());
+        }
+        var parts = slot.name().declared().segments();
+        String declared = String.join(".", parts.subList(0, parts.size() - 1));
+        if (member instanceof IqlModel.Attribute attr) {
+            var attribute = attr.slot();
+            var type = attr.type();
+            var element = type instanceof CollectionType collection ? model.type(collection.elementType()) : type;
+            String unit = element instanceof NumericType n ? n.range().unit().map(this::qualified).orElse(null) : null;
+            boolean ordered = type instanceof CollectionType collection && collection.collectionKind() == CollectionKind.LIST;
+            row(member.name(), "ATTRIBUTE", typeName(attribute, type, target), cardinality(attribute.cardinality()),
+                    attribute.cardinality().lower().signum() > 0, unit, target, declared, inherited, ordered,
+                    navigable(owner, member, target));
+        } else {
+            var role = (IqlModel.Role) member;
+            var end = role.target().role();
+            row(member.name(), "ROLE", targetType(target, end.targetRoots(), "ROLE"), cardinality(end.cardinality()),
+                    end.cardinality().lower().signum() > 0, null, target, declared, inherited, end.ordered(),
+                    navigable(owner, member, target));
+        }
+    }
+
+    private List<Column> relationships(IqlSyntax.Path path) {
+        var owner = IqlCatalogPath.resolve(model, diagnostics, path).target(model);
+        if (owner == null) throw path.last().error("Expected an object or structure with relationships");
+        for (var member : model.members(owner)) {
+            if (member instanceof IqlModel.Role role) {
+                var end = role.target().role();
+                String target = targetName(role);
+                row(role.name(), "ROLE", target, role.association().name().declared().toString(),
+                        role.source() == null ? null : IqlModel.shortName(role.source()), cardinality(end.cardinality()),
+                        role.multiple(), end.ordered(), plan.embeddedAssociation(role.association().symbol()).isPresent(),
+                        end.external(), navigable(owner, role, target));
+            } else if (member instanceof IqlModel.Attribute attr) {
+                var collection = attr.type() instanceof CollectionType c ? c : null;
+                var type = collection == null ? attr.type() : model.type(collection.elementType());
+                if (!(type instanceof ReferenceType reference)) continue;
+                String target = targetName(attr);
+                row(attr.name(), "REFERENCE", target, null, null, cardinality(attr.slot().cardinality()),
+                        collection != null, collection != null && collection.collectionKind() == CollectionKind.LIST,
+                        null, reference.external(), navigable(owner, attr, target));
+            }
+        }
+        return List.of(text("name"), text("kind"), text("target"), text("association"), text("source_role"),
+                text("cardinality"), flag("multiple"), flag("ordered"), flag("embedded"), flag("external"), flag("navigable"));
+    }
+
+    private String targetName(IqlModel.Member member) {
+        return model.elementTarget(member).map(t -> t.name().declared().toString()).orElse(null);
+    }
+
+    private boolean navigable(ObjectDescriptor owner, IqlModel.Member member, String target) {
+        return target != null && model.member(owner, member.name()).isPresent();
+    }
+
+    private static String cardinality(Cardinality value) {
+        if (value.upper() instanceof CardinalityUpper.Finite upper) {
+            if (upper.value().equals(value.lower())) return value.lower().toString();
+            return value.lower() + ".." + upper.value();
+        }
+        return value.lower() + "..*";
+    }
+
+    private String qualified(SymbolId id) {
+        if (names.isEmpty()) {
+            plan.schema().semanticGraph().qualifiedNames().forEach((name, ids) ->
+                    ids.forEach(symbol -> names.put(symbol, name.toString())));
+        }
+        return names.computeIfAbsent(id, model::symbolName);
+    }
+
+    private String targetType(String common, List<SymbolId> roots, String wildcard) {
+        if (common != null) return common;
+        if (roots.isEmpty()) return wildcard;
+        return String.join(" OR ", roots.stream().map(this::qualified).toList());
+    }
+
+    private String typeName(AttributeSlot slot, TypeDescriptor type, String target) {
+        if (type instanceof EnumerationType && plan.type(slot.declaredType()).known().orElse(null)
+                instanceof DomainReferenceType reference) return qualified(reference.targetDomain());
+        return switch (type) {
+            case CollectionType collection -> collection.collectionKind() + " OF "
+                    + typeName(slot, model.type(collection.elementType()), target);
+            case TextType text -> text.textKind().name()
+                    + (text.maxLength().isPresent() ? "*" + text.maxLength().getAsInt() : "");
+            case NumericType numeric -> {
+                var range = numeric.range();
+                String bounds = range.minimum().isPresent() && range.maximum().isPresent()
+                        ? " " + range.minimum().get().lexeme() + ".." + range.maximum().get().lexeme() : "";
+                yield "NUMERIC" + bounds + range.unit().map(u -> " [" + qualified(u) + "]").orElse("");
+            }
+            case GeometryType geometry -> geometry.geometryKind().name();
+            case CoordinateType coord -> (coord.multiCoordinate() ? "MULTICOORD" : "COORD") + " " + coord.dimensions() + "D";
+            case ReferenceType reference -> "REFERENCE TO " + targetType(target, reference.targetRoots(), "ANYCLASS");
+            case StructureValueType structure -> targetType(target, structure.targetRoots(), "ANYSTRUCTURE");
+            default -> type.kind().name();
+        };
     }
 
     private List<Column> models() {

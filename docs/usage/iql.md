@@ -61,6 +61,43 @@ Die Reihenfolge folgt dem Transferplan, bei Domänen und Views dem
 qualifizierten Namen. Eine Übersicht ist eine vollständige Anweisung.
 Zusätzliche SELECT-Klauseln wie WHERE oder LIMIT sind hier unzulässig.
 
+## Attribute und Beziehungen entdecken
+
+```sql
+DESCRIBE Grundstueck
+```
+
+DESCRIBE liefert die Spalten `name`, `kind`, `type`, `cardinality`,
+`mandatory`, `unit`, `target`, `declared_in`, `inherited`, `ordered` und
+`navigable`. Die übertragbaren Attribute und Rollenenden folgen der
+effektiven Slotreihenfolge von SELECT *. Bei Klassen folgen anschliessend
+die über Assoziationen erreichbaren Rollen. Views zeigen ihre eigenen
+Projektionen. `mandatory` bezeichnet eine positive Untergrenze.
+`navigable` setzt einen eindeutigen Namen und einen bekannten Zieltyp voraus.
+
+```sql
+DESCRIBE Grundstueck.Liegenschaft
+```
+
+Ein Pfad beschreibt den Zieltyp einer Rolle, einer Referenz oder einer
+Struktur, bei LIST und BAG den Elementtyp. Die Beschreibung von
+`Gebaeude.Gebaeudeeingang` funktioniert auch ohne gespeicherte Eingänge.
+Ein skalares Endattribut liefert eine einzelne Beschreibungszeile.
+Indizes, Aliase und Elementfilter gehören zur Objektabfrage und sind
+bei der Modellbeschreibung ausgeschlossen.
+
+```sql
+SHOW RELATIONSHIPS Grundstueck
+```
+
+Das Ergebnis enthält `name`, `kind`, `target`, `association`, `source_role`,
+`cardinality`, `multiple`, `ordered`, `embedded`, `external` und `navigable`.
+Die Kardinalität beschreibt die Modelldeklaration. `multiple` beschreibt
+die Navigation vom konkreten Ausgangstyp. So ist Liegenschaft von
+Grundstueck aus mehrwertig. Am einzelnen Link GrundstueckLiegenschaft
+bezeichnet die Rolle einen Teilnehmer. Referenzattribute haben keine
+Assoziation. Bei ANYCLASS ohne gemeinsamen Zieltyp ist `target` NULL.
+
 ## Einstieg
 
 ```sql
@@ -95,8 +132,9 @@ Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
 Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
-statement   = [USING name ["." name]] (query | listing) [";"]
+statement   = [USING name ["." name]] (query | listing | description) [";"]
 listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
+description = (DESCRIBE | SHOW RELATIONSHIPS) qualifiedName
 query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}

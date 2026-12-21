@@ -276,3 +276,11 @@ explizit sortierte Relation. Auch ein leeres Ergebnis hat ein vollständiges
 Spaltenschema. Der Cursor benötigt dafür keine SELECT-Projektion.
 Es gibt keine zusätzlichen Tabellen und keine Änderung der Projektionsversion.
 Die Sprachergänzung lässt öffentliche Java-Verträge und deren Versionen unverändert.
+
+DESCRIBE und SHOW RELATIONSHIPS verwenden dieselben effektiven Slots,
+Rollen und gemeinsamen Zieltypen wie die Objektbindung. Die statische
+Pfadauflösung kann Sammlungen ohne Zeilenvervielfachung durchlaufen.
+Ihre Reihenfolge folgt bei Klassen zuerst den Attributen, dann den
+sichtbaren Rollen in Transferplanreihenfolge. Assoziationsobjekte behalten
+die Slotfolge einschliesslich konkreter Rollenenden. Der Katalog prüft
+keine referenzielle Existenz und liest keine Transferobjekte.

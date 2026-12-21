@@ -119,8 +119,8 @@ final class IqlSyntax {
     record Order(Expression expression, boolean descending) {}
     sealed interface Body permits Query, Catalog {}
     record Statement(Path context, Body body) {}
-    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS }
-    record Catalog(Listing listing) implements Body {}
+    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, DESCRIBE }
+    record Catalog(Listing listing, Path path) implements Body {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) implements Body {}
 
@@ -151,14 +151,19 @@ final class IqlSyntax {
         if (context != null && context.segments().size() > 2) {
             throw context.segments().get(2).error("Expected USING model or USING model.topic");
         }
-        Body body = parser.take("SHOW") ? parser.listing() : parser.query();
+        Body body;
+        if (parser.take("SHOW")) body = parser.listing();
+        else if (parser.take("DESCRIBE")) body = new Catalog(Listing.DESCRIBE, parser.qualifiedName());
+        else body = parser.query();
         parser.finish();
         return new Statement(context, body);
     }
 
     private Catalog listing() {
         for (var kind : Listing.values()) {
-            if (take(kind.name())) return new Catalog(kind);
+            if (kind != Listing.DESCRIBE && take(kind.name())) {
+                return new Catalog(kind, kind == Listing.RELATIONSHIPS ? qualifiedName() : null);
+            }
         }
         throw peek().error("Expected a model listing after SHOW");
     }

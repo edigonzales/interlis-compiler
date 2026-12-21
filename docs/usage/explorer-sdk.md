@@ -203,3 +203,9 @@ JDBC-Parameter. Katalogspalten sind TEXT, NUMBER oder BOOLEAN ohne
 Transferwertquelle. Für nicht anwendbare Informationen gilt State.NULL.
 Die Zeilengrenze von QueryOptions und die Kürzungsanzeige funktionieren
 wie für SELECT.
+
+Bei `DESCRIBE Grundstueck` stehen Name, Art, Typanzeige und Kardinalität
+in den Spalten 0 bis 3. Nutze für Entscheidungen über die Navigation die
+typisierten Spalten von `SHOW RELATIONSHIPS Grundstueck`, insbesondere
+`getBoolean(6)` für multiple und `getBoolean(10)` für navigable.
+`getBoolean(8)` für embedded kann bei Referenzattributen null sein.

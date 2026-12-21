@@ -1,6 +1,7 @@
 package guru.interlis.explorer;
 
 import guru.interlis.model.CardinalityUpper;
+import guru.interlis.model.CollectionType;
 import guru.interlis.model.ComparisonOperator;
 import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.DomainSymbol;
@@ -47,8 +48,35 @@ final class IqlModel {
         }
     }
 
-    sealed interface Member permits Attribute, Role {}
+    sealed interface Member permits Attribute, Role {
+        default TransferSlot transferSlot() {
+            return this instanceof Attribute a ? a.slot() : ((Role) this).target();
+        }
+
+        default String name() { return shortName(transferSlot()); }
+    }
     record Attribute(AttributeSlot slot, TypeDescriptor type) implements Member {}
+
+    List<Member> members(ObjectDescriptor owner) {
+        var result = new ArrayList<Member>();
+        for (var slot : owner.slots()) {
+            if (slot instanceof AttributeSlot a && !a.attribute().transientAttribute()) {
+                result.add(new Attribute(a, type(a)));
+            } else if (slot instanceof RoleSlot r) {
+                result.add(new Role(owner, null, r));
+            }
+        }
+        if (owner.kind() == SymbolKind.CLASS) result.addAll(roles(owner));
+        return result;
+    }
+
+    Optional<ObjectDescriptor> elementTarget(Member member) {
+        if (member instanceof Role role && role.multiple()) return collectionTarget(role);
+        if (member instanceof Attribute a && a.type() instanceof CollectionType collection) {
+            return target(type(collection.elementType()));
+        }
+        return target(member);
+    }
 
     Optional<Member> member(ObjectDescriptor owner, String name) {
         var attribute = attribute(owner, name);
@@ -171,6 +199,14 @@ final class IqlModel {
 
     TypeDescriptor domainType(DomainSymbol domain) {
         return type(plan.schema().queries().effectiveType(ref(domain.id())).known().orElseThrow().effectiveType());
+    }
+
+    List<ObjectDescriptor> describable(String name) {
+        var candidates = new ArrayList<>(matchingSources(name));
+        for (var object : plan.objects()) {
+            if (object.kind() == SymbolKind.STRUCTURE && matches(object.name().declared(), name)) candidates.add(object);
+        }
+        return candidates;
     }
 
     List<ObjectDescriptor> sources() { return matchingSources(null); }

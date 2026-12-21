@@ -1,16 +1,19 @@
 package guru.interlis.explorer;
 
-import guru.interlis.transfer.TransferPlan;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
+import guru.interlis.transfer.TransferPlan;
+import guru.interlis.xtf24.Xtf24Reader;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.math.BigDecimal;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 
 import static guru.interlis.explorer.IqlTest.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,11 +23,13 @@ class IqlCatalogTest {
     @TempDir Path directory;
 
     private DuckDbStore emptyStore(TransferPlan plan) throws Exception {
+        return openStore(plan, Files.readString(fixture("simple.xtf")).replaceAll("(?s)<Parent .*?</Item>", ""));
+    }
+
+    private DuckDbStore openStore(TransferPlan plan, String xml) throws Exception {
         Path path = directory.resolve("catalog.duckdb");
-        String xml = Files.readString(fixture("simple.xtf")).replaceAll("(?s)<Parent .*?</Item>", "");
         try (var store = DuckDbStore.open(path, plan);
-             var reader = new guru.interlis.xtf24.Xtf24Reader(plan, new java.io.ByteArrayInputStream(
-                     xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)))) {
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
             store.importTransfer(reader, RUN);
         }
         return DuckDbStore.openReadOnly(path, plan);
@@ -104,6 +109,90 @@ class IqlCatalogTest {
             assertEquals(BigDecimal.ONE, rows.getDecimal(5));
             Iql.compile(plan, "SELECT * FROM " + rows.getString(1), 5);
             assertFalse(rows.next());
+        }
+    }
+
+    @Test
+    void describesEffectiveSlotsAndNavigatesTheirModelTypesWithoutData() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili")).replace("  END Data;", """
+                    CLASS Special EXTENDS Item =
+                      area : 0.00..100.00 [INTERLIS.m];
+                      labels : BAG {0..*} OF Detail;
+                    END Special;
+                    VIEW Selected PROJECTION OF i~Item; = amount := i->count; END Selected;
+                  END Data;"""));
+        try (var store = emptyStore(plan);
+             var star = store.query("SELECT * FROM Special", QueryOptions.defaults(), RUN)) {
+            var description = preview(store, "DESCRIBE Special");
+            assertEquals(star.columns().stream().map(QueryCursor.Column::label).toList(),
+                    description.stream().filter(r -> r.get(1).equals("ATTRIBUTE")).map(List::getFirst).toList());
+            assertEquals(List.of("required", "ATTRIBUTE", "TEXT*3", "1", "true"),
+                    description.getFirst().subList(0, 5));
+            assertEquals("Reference24.Data.Item", description.getFirst().get(7));
+            assertEquals("true", description.getFirst().get(8));
+            assertTrue(description.stream().anyMatch(r -> r.getFirst().equals("parent") && r.get(8).equals("true")));
+            assertEquals("0..2", description.get(1).get(3));
+            assertEquals("true", description.get(1).get(9));
+            var area = preview(store, "DESCRIBE Reference24.Data.Special.area").getFirst();
+            assertEquals("INTERLIS.m", area.get(5));
+            assertEquals("NUMERIC 0.00..100.00 [INTERLIS.m]", area.get(2));
+            assertEquals("false", area.get(8));
+            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Special.labels"));
+            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Parent.items.details"));
+            assertEquals("amount", preview(store, "DESCRIBE Selected").getFirst().getFirst());
+            assertEquals(preview(store, "DESCRIBE Parent.title"), preview(store, "DESCRIBE Item.parent.title"));
+        }
+        assertEquals(List.of("DESCRIBE Special.labels"), corrected(plan, "DESCRIBE Special.labes"));
+        assertEquals(List.of("DESCRIBE Parent"), corrected(plan, "DESCRIBE Parnt"));
+        assertEquals(List.of("DESCRIBE Reference24.Data.Parent"),
+                corrected(plan, "DESCRIBE Reference24.Data.Parnt"));
+        assertEquals(List.of("label"), completionTexts(plan, "DESCRIBE Parent.items.details.|"));
+        assertTrue(completionTexts(plan, "DESCRIBE Parent.|").containsAll(List.of("title", "items")));
+        assertTrue(completionTexts(plan, "SHOW RELATIONSHIPS |").contains("Detail"));
+        for (var bad : List.of("DESCRIBE Item.details[1]", "DESCRIBE Item.details[label = 'x']",
+                "DESCRIBE Item.count.name", "SHOW RELATIONSHIPS Item.count", "SHOW DESCRIBE Item")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, bad, 10));
+        }
+    }
+
+    @Test
+    void distinguishesNavigableRolesFromConcreteAssociationParticipants() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("subject --", "subject (ORDERED) --"));
+        try (var store = openStore(plan, Files.readString(fixture("relations-demo.xtf")))) {
+            var roles = preview(store, "SHOW RELATIONSHIPS Parent");
+            var subject = roles.stream().filter(r -> r.getFirst().equals("subject")).findFirst().orElseThrow();
+            assertEquals(List.of("subject", "ROLE", "RelationsDemo.Data.Item", "RelationsDemo.Data.Review",
+                    "reviewer", "0..*", "true", "true", "false", "false", "true"), subject);
+            var items = roles.stream().filter(r -> r.getFirst().equals("items")).findFirst().orElseThrow();
+            assertEquals("true", items.get(8));
+            for (var role : roles) {
+                Iql.compile(plan, "SELECT ELEMENT_COUNT(p." + role.getFirst() + ") FROM Parent p", 5);
+            }
+            assertEquals(preview(store, "DESCRIBE Item"), preview(store, "DESCRIBE Parent.subject"));
+            var ends = preview(store, "SHOW RELATIONSHIPS Review");
+            assertEquals(2, ends.size());
+            assertTrue(ends.stream().allMatch(r -> r.get(5).equals("0..*") && r.get(6).equals("false")));
+            assertEquals(List.of("subject", "reviewer", "remark"), preview(store, "DESCRIBE Review")
+                    .stream().map(List::getFirst).toList());
+            var ref = preview(store, "SHOW RELATIONSHIPS Item.details").getFirst();
+            assertEquals(List.of("owner", "REFERENCE", "RelationsDemo.Data.Parent"), ref.subList(0, 3));
+            assertEquals("true", ref.get(10));
+        }
+    }
+
+    @Test
+    void keepsExternalUnrestrictedReferencesVisibleWithoutInventingATarget() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
+                .replace("REFERENCE TO Parent", "REFERENCE TO (EXTERNAL) ANYCLASS"));
+        try (var store = openStore(plan, Files.readString(fixture("relations-demo.xtf")));
+             var ref = store.query("SHOW RELATIONSHIPS Detail", QueryOptions.defaults(), RUN)) {
+            assertTrue(ref.next());
+            assertNull(ref.getString(2));
+            assertNull(ref.getBoolean(8));
+            assertTrue(ref.getBoolean(9));
+            assertFalse(ref.getBoolean(10));
+            assertEquals("REFERENCE TO ANYCLASS", preview(store, "DESCRIBE Detail.owner").getFirst().get(2));
         }
     }
 
