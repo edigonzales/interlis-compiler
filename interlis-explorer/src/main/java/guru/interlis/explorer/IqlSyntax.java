@@ -27,8 +27,9 @@ final class IqlSyntax {
         }
     }
 
-    sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
-            Arithmetic, Measurement, SpatialRelation, TextSearch, Junction, Exists, SpatialExists, Intersects, WithinDistance {}
+    sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Arithmetic, Measurement, Predicate {}
+    sealed interface Predicate extends Expression permits Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
+            SpatialRelation, TextSearch, Junction, Exists, SpatialExists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
     enum State { EMPTY, DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
@@ -60,31 +61,48 @@ final class IqlSyntax {
         }
     }
     record Literal(Token token, LiteralKind kind, Object value) implements Expression {}
-    record Test(Path path, State state, boolean negated) implements Expression {}
-    record ClassTest(Path object, Path type, boolean only, boolean negated) implements Expression {}
-    record Duplicate(List<Path> fields) implements Expression {}
-    record Not(Expression operand) implements Expression {}
-    record Comparison(Expression left, Token operator, Expression right) implements Expression {}
-    record In(Expression value, List<Literal> options, boolean negated) implements Expression {}
-    record Branch(Expression value, Literal node, boolean negated) implements Expression {}
-    record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Expression {}
-    record TextSearch(Path path, Literal text, boolean prefix) implements Expression {}
-    record Junction(Expression left, String operator, Expression right) implements Expression {}
-    record Exists(Path path) implements Expression {}
+    record Test(Path path, State state, boolean negated) implements Predicate {}
+    record ClassTest(Path object, Path type, boolean only, boolean negated) implements Predicate {}
+    record Duplicate(List<Path> fields) implements Predicate {}
+    record Not(Expression operand) implements Predicate {}
+    record Comparison(Expression left, Token operator, Expression right) implements Predicate {}
+    record In(Expression value, List<Literal> options, boolean negated) implements Predicate {}
+    record Branch(Expression value, Literal node, boolean negated) implements Predicate {}
+    record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Predicate {}
+    record TextSearch(Path path, Literal text, boolean prefix) implements Predicate {}
+    record Junction(Expression left, String operator, Expression right) implements Predicate {}
+    record Exists(Path path) implements Predicate {}
     record SpatialExists(Path source, boolean only, Token alias, List<Expansion> expansions,
-                         Expression filter) implements Expression {}
-    record Intersects(Path path, List<Double> box, String operation) implements Expression {}
-    record SpatialRelation(Path path, Path other, String operation) implements Expression {}
+                         Expression filter) implements Predicate {}
+    record Intersects(Path path, List<Double> box, String operation) implements Predicate {}
+    record SpatialRelation(Path path, Path other, String operation) implements Predicate {}
     record Point(double x, double y) {}
     record Measurement(Token name, Path path, Point point) implements Expression {}
-    record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Expression {}
+    record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Predicate {}
     enum Aggregate { COUNT, MIN, MAX, SUM, AVG }
     record Arithmetic(Token operator, Expression left, Expression right, int scale) implements Expression {}
 
+    // Only these nodes can contain group aggregates. Collection predicates start a new row scope.
+    static List<Expression> operands(Expression expression) {
+        return switch (expression) {
+            case Call c -> c.arguments();
+            case Arithmetic a -> a.right() == null ? List.of(a.left()) : List.of(a.left(), a.right());
+            case Comparison c -> List.of(c.left(), c.right());
+            case Junction j -> List.of(j.left(), j.right());
+            case Not n -> List.of(n.operand());
+            case Test t -> List.of(t.path());
+            case TextSearch t -> List.of(t.path());
+            case Between b -> List.of(b.value());
+            case In i -> List.of(i.value());
+            case Branch b -> List.of(b.value());
+            default -> List.of();
+        };
+    }
+
     static boolean containsAggregate(Expression value) {
-        return value instanceof AggregateCall || value instanceof Call c && c.arguments().stream().anyMatch(IqlSyntax::containsAggregate)
-                || value instanceof Arithmetic a
-                && (containsAggregate(a.left()) || containsAggregate(a.right()));
+        if (value instanceof AggregateCall) return true;
+        for (var operand : operands(value)) if (containsAggregate(operand)) return true;
+        return false;
     }
 
     /** A null argument denotes COUNT(*). */
@@ -200,7 +218,7 @@ final class IqlSyntax {
                     continue;
                 }
                 boolean geometry = takeCall("GEOMETRY");
-                Expression expression = geometry ? path() : aggregateOrValue();
+                Expression expression = geometry ? path() : condition(true);
                 if (geometry) require(")");
                 selections.add(new Selection(expression, take("AS") ? word() : null, geometry, false));
             } while (take(","));
@@ -228,21 +246,21 @@ final class IqlSyntax {
                     }
                     break;
                 }
-                group.add(value());
+                group.add(condition(false));
             } while (take(","));
         }
         Having having = null;
         if (peek().is("HAVING")) {
             Token keyword = word();
             inHaving = true;
-            having = new Having(keyword, condition());
+            having = new Having(keyword, condition(true));
             inHaving = false;
         }
         var ordering = new ArrayList<Order>();
         if (take("ORDER")) {
             require("BY");
             do {
-                Expression expression = value();
+                Expression expression = condition(false);
                 boolean descending = take("DESC");
                 if (!descending) take("ASC");
                 ordering.add(new Order(expression, descending));
@@ -298,46 +316,25 @@ final class IqlSyntax {
         return token.is("WHERE") || token.is("HAVING") || token.is("GROUP") || token.is("ORDER") || token.is("LIMIT");
     }
 
-    private Expression condition() {
-        Expression value = conjunction();
-        while (take("OR")) value = new Junction(value, "OR", conjunction());
+    private Expression condition() { return condition(false); }
+
+    private Expression condition(boolean aggregates) {
+        Expression value = conjunction(aggregates);
+        while (take("OR")) value = new Junction(value, "OR", conjunction(aggregates));
         return value;
     }
 
-    private Expression conjunction() {
-        Expression value = predicate();
-        while (take("AND")) value = new Junction(value, "AND", predicate());
+    private Expression conjunction(boolean aggregates) {
+        Expression value = predicate(aggregates);
+        while (take("AND")) value = new Junction(value, "AND", predicate(aggregates));
         return value;
     }
 
-    private Expression predicate() {
+    private Expression predicate(boolean aggregates) {
         if (++depth > MAX_DEPTH) throw peek().limit("Query is nested too deeply");
         try {
-            if (take("NOT")) return new Not(predicate());
-            if (predicateGroup() && take("(")) {
-                Expression result = condition();
-                require(")");
-                return result;
-            }
-            if (inHaving && (peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
-                    || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
-                throw peek().error("Use row predicates in WHERE before grouping");
-            }
-            if (takeCall("IS_DUPLICATE")) {
-                if (inHaving || inElementFilter) throw tokens.get(index - 2).error("Use IS_DUPLICATE in the outer WHERE");
-                var fields = new ArrayList<Path>();
-                do { fields.add(path()); } while (take(","));
-                require(")");
-                return new Duplicate(List.copyOf(fields));
-            }
-            if (takeCall("EXISTS")) return exists();
-            for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
-                if (takeCall(operation)) return intersects(operation);
-            }
-            if (takeCall("WITHIN_DISTANCE")) return withinDistance();
-            if (takeCall("CONTAINS")) return textSearch(false);
-            if (takeCall("STARTS_WITH")) return textSearch(true);
-            Expression left = operand();
+            if (take("NOT")) return new Not(predicate(aggregates));
+            Expression left = arithmetic(aggregates);
             if (take("IS")) return stateTest(left);
             boolean negated = take("NOT");
             if (take("IN")) return in(left, negated);
@@ -350,27 +347,12 @@ final class IqlSyntax {
             Token operator = peek();
             if (operator.kind() == Kind.SYMBOL && List.of("=", "!=", "<>", "<", "<=", ">", ">=").contains(operator.text())) {
                 index++;
-                return new Comparison(left, operator, operand());
+                return new Comparison(left, operator, arithmetic(aggregates));
             }
             return left;
         } finally {
             depth--;
         }
-    }
-
-    // A parenthesized value can continue into a sum or a comparison.
-    private boolean predicateGroup() {
-        if (!peek().is("(")) return false;
-        int nesting = 0;
-        for (int i = index; i < tokens.size() - 1; i++) {
-            if (tokens.get(i).is("(")) nesting++;
-            if (tokens.get(i).is(")") && --nesting == 0) {
-                var next = tokens.get(i + 1);
-                return !(next.is("+") || next.is("-") || next.is("IS") || next.is("IN") || next.is("NOT")
-                        || next.is("BETWEEN") || List.of("=", "!=", "<>", "<", "<=", ">", ">=").contains(next.text()));
-            }
-        }
-        return true;
     }
 
     private Expression stateTest(Expression left) {
@@ -518,12 +500,6 @@ final class IqlSyntax {
         return value;
     }
 
-    private Expression operand() { return arithmetic(inHaving); }
-
-    private Expression value() { return arithmetic(false); }
-
-    private Expression aggregateOrValue() { return arithmetic(true); }
-
     private Expression arithmetic(boolean aggregates) {
         Expression result = primary(aggregates);
         int operations = 0;
@@ -539,15 +515,36 @@ final class IqlSyntax {
         var literal = literal();
         if (literal != null) return literal;
         Token name = peek();
-        if (takeCall("COALESCE") || takeCall("YEAR") || takeCall("MONTH") || takeCall("DAY") || takeCall("DATE")) {
-            if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");
-            var arguments = new ArrayList<Expression>();
-            do { arguments.add(arithmetic(aggregates)); } while (take(","));
+        if (inHaving && (peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
+                || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
+            throw peek().error("Use row predicates in WHERE before grouping");
+        }
+        if (takeCall("IS_DUPLICATE")) {
+            if (inHaving || inElementFilter) throw tokens.get(index - 2).error("Use IS_DUPLICATE on the outer source");
+            var fields = new ArrayList<Path>();
+            do { fields.add(path()); } while (take(","));
             require(")");
-            depth--;
+            return new Duplicate(List.copyOf(fields));
+        }
+        if (takeCall("EXISTS")) return exists();
+        for (String operation : List.of("INTERSECTS", "WITHIN", "DISJOINT")) {
+            if (takeCall(operation)) return intersects(operation);
+        }
+        if (takeCall("WITHIN_DISTANCE")) return withinDistance();
+        if (takeCall("CONTAINS")) return textSearch(false);
+        if (takeCall("STARTS_WITH")) return textSearch(true);
+        if (take("(")) {
+            Expression nested = condition(aggregates);
+            require(")");
+            return nested;
+        }
+        if (takeCall("COALESCE") || takeCall("YEAR") || takeCall("MONTH") || takeCall("DAY") || takeCall("DATE")) {
+            var arguments = new ArrayList<Expression>();
+            do { arguments.add(condition(aggregates)); } while (take(","));
+            require(")");
             return new Call(name, arguments);
         }
-        if (take("(") || takeCall("ABS") || takeCall("ROUND")) {
+        if (takeCall("ABS") || takeCall("ROUND")) {
             if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");
             Expression argument = arithmetic(aggregates);
             int scale = 0;
@@ -562,7 +559,7 @@ final class IqlSyntax {
             }
             require(")");
             depth--;
-            return name.is("(") ? argument : new Arithmetic(name, argument, null, scale);
+            return new Arithmetic(name, argument, null, scale);
         }
         if (inElementFilter && name.kind() == Kind.WORD && tokens.get(index + 1).is("(")) {
             for (var operation : Aggregate.values()) {
@@ -575,7 +572,7 @@ final class IqlSyntax {
                 boolean count = operation == Aggregate.COUNT;
                 boolean distinct = count && peek().is("DISTINCT") && tokens.get(index + 1).kind() == Kind.WORD
                         && take("DISTINCT");
-                Expression argument = count && !distinct && take("*") ? null : value();
+                Expression argument = count && !distinct && take("*") ? null : condition(false);
                 require(")");
                 return new AggregateCall(name, operation, argument, distinct);
             }

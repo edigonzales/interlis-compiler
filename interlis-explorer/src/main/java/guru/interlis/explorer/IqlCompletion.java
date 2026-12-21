@@ -626,7 +626,7 @@ final class IqlCompletion {
         if (at(is, "IS")) {
             var names = before(is).qualifiers();
             boolean multiple = collection(visible, names) != null;
-            if (!multiple && !inFilter) return false;
+            if (!multiple && !inFilter && (names.isEmpty() || attributeType(visible, names) == null)) return false;
             if (is == cursor - 1) suggest("NOT", "Negation");
             if (multiple) suggest("EMPTY", "No matching element");
             if (!multiple || !at(is - 1, "]")) {

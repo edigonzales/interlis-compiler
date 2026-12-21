@@ -93,6 +93,8 @@ final class IqlSql {
         final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
+        final Map<IqlBinder.Key, String> booleanKeys = new HashMap<>();
+        boolean filtering;
         final Map<String, IqlSyntax.Token> decimalInputs = new HashMap<>();
         final Map<Occurrence, String> projectedStates = new HashMap<>();
         final Map<Occurrence, String> collectionCounts = new HashMap<>();
@@ -229,9 +231,22 @@ final class IqlSql {
         boolean aggregate = bound.aggregate();
         int afterExpansionChecks = checks.size();
         boolean navigable = bound.navigable() && occurrence != null;
+        // Lift grouped predicates once. DuckDB cannot group by correlated subqueries and
+        // repeated JDBC placeholders are distinct expressions even for identical values.
+        for (var key : bound.groups()) {
+            if (key instanceof IqlSyntax.Predicate || key instanceof IqlSyntax.Literal) {
+                String expression = predicate(scope, key, true);
+                String tableName = alias();
+                scope.joins.add(" CROSS JOIN LATERAL (SELECT " + expression + " AS flag) " + tableName);
+                scope.booleanKeys.put(IqlBinder.key(key, bound.paths()), tableName + ".flag");
+            }
+        }
         var output = results.render(scope, occurrence, navigable);
         int firstFilterCheck = checks.size();
+        // WHERE needs its own spatial guards even if it uses a projected grouping key.
+        scope.filtering = true;
         String filter = query.filter() == null ? null : predicate(scope, query.filter());
+        scope.filtering = false;
         String where = filter == null ? "" : " AND (" + filter + ")";
         int lastFilterCheck = checks.size();
         var ordering = new ArrayList<String>();
@@ -321,7 +336,8 @@ final class IqlSql {
             case IqlSyntax.Arithmetic a -> new Computed(Kind.NUMBER, IqlNumbers.canonical(scalars.arithmetic(scope, a,
                     IqlSyntax.containsAggregate(a))));
             case IqlSyntax.AggregateCall call -> scalars.aggregate(scope, call);
-            default -> throw new IllegalArgumentException("Expected a bound expression");
+            case IqlSyntax.Predicate p -> new Computed(Kind.BOOLEAN, predicate(scope, p, true));
+            case IqlSyntax.Literal l -> new Computed(Kind.BOOLEAN, predicate(scope, l, true));
         };
     }
 
@@ -338,6 +354,11 @@ final class IqlSql {
     }
 
     String predicate(Scope scope, IqlSyntax.Expression expression, boolean distinguishUnknown) {
+        if (!scope.filtering && !scope.booleanKeys.isEmpty() && (expression instanceof IqlSyntax.Predicate || expression instanceof IqlSyntax.Literal)
+                && !IqlSyntax.containsAggregate(expression)) {
+            var grouped = scope.booleanKeys.get(IqlBinder.key(expression, bound.paths()));
+            if (grouped != null) return grouped;
+        }
         return switch (expression) {
             case IqlSyntax.Junction junction -> junction(scope, junction, distinguishUnknown);
             case IqlSyntax.Not not -> "(NOT " + predicate(scope, not.operand(), true) + ")";

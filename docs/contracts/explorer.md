@@ -159,6 +159,14 @@ bleibt unverändert.
 `ExplorerQueries` begrenzt die Vorschau und bietet daneben natives
 schreibgeschütztes SQL an.
 
+Berechnete Bedingungen liefern `Kind.BOOLEAN` und im Cursor einen
+`Boolean` oder bei unbekanntem Ergebnis `null` mit `State.NULL`. Sie haben
+keine eigene Transferwertquelle. Die Zeilenherkunft bleibt bei navigierbaren
+Abfragen erhalten. Direkt projizierte boolesche Attribute behalten ihren
+Transferzustand. Nur in Filtern, die ausschliesslich TRUE übernehmen, darf
+der Generator FALSE und UNKNOWN gleich behandeln. Gruppierte Bedingungen
+werden vor der Gruppierung einmal als boolesche Schlüssel gebunden.
+
 Die IQL-Erweiterungen für Sammlungen, STATE, Aggregate und räumliche
 Messungen verwenden die bestehenden Tabellen und Cursor-Typen.
 Messwerte sind berechnete NUMBER-Spalten ohne Modellattribut. Der Binder

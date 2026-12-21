@@ -52,10 +52,11 @@ column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
               | (MIN | MAX | SUM | AVG) "(" value ")"
 sort        = value [ASC | DESC]
-value       = term {("+" | "-") term}
-term        = path | aggregate | number | ":" name | "(" value ")"
+value       = predicate
+operand     = term {("+" | "-") term}
+term        = path | aggregate | literal | "(" value ")"
               | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
-              | COALESCE "(" operand "," operand {"," operand} ")"
+              | COALESCE "(" value "," value {"," value} ")"
               | (DATE | YEAR | MONTH | DAY) "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE | ENUM_ROOT) "(" path ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
@@ -68,14 +69,14 @@ path        = name [selector] {"." name [selector]}
 selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
 predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
-condition   = NOT condition | "(" predicate ")" | operand
+condition   = NOT condition | operand
               | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
               | path IS [NOT] EMPTY
               | path IS [NOT] OF [ONLY] qualifiedName
               | path IS [NOT] (DEFINED | MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
-              | value [NOT] IN "(" literal {"," literal} ")"
-              | value [NOT] IN ("#" path | ":" name)
-              | value [NOT] BETWEEN literal AND literal
+              | operand [NOT] IN "(" literal {"," literal} ")"
+              | operand [NOT] IN ("#" path | ":" name)
+              | operand [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
               | EXISTS "(" path [elementFilter] ")"
@@ -85,16 +86,15 @@ condition   = NOT condition | "(" predicate ")" | operand
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-operand     = value | literal
 literal     = text | number | TRUE | FALSE | "#" path | ":" name
 ```
 
 Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
 arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
 enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
-zulässig. Ein einzelnes Literal ist keine Ergebnisspalte.
+zulässig. Als einzelne Literale lassen sich TRUE und FALSE projizieren.
 
-Ein allein stehender Operand muss boolesch sein. Einfache Hochkommas
+In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Einfache Hochkommas
 begrenzen Text, zwei Hochkommas ergeben eines. Zahlen verwenden den
 Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
 `--` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
@@ -311,6 +311,34 @@ Links stellen ihre Attribute bereit. Der Assoziationsname muss zur Rolle
 passen. Bei geordneten Rollen folgt `AT pos` nach dem Linkalias.
 Ohne Treffer erhält LEFT EXPAND den Besitzer und lässt beide Aliase leer.
 
+### Boolesche Ergebnisspalten
+
+Bedingungen lassen sich auswählen, gruppieren und sortieren. Klammern
+bestimmen die Auswertung. Ohne Klammern bindet Arithmetik vor Vergleichen,
+danach folgen NOT, AND und OR. Ein Vergleich mit einem fehlenden Wert
+ergibt UNKNOWN. Die berechnete Spalte enthält dann SQL-NULL. Zum Beispiel
+ergibt FALSE AND UNKNOWN den Wert FALSE und TRUE OR UNKNOWN den Wert TRUE.
+
+```sql
+SELECT g.EGID,
+       g.Gebaeudeeingang IS EMPTY AS OhneEingang,
+       ELEMENT_COUNT(g.Gebaeudeeingang) > 1 AS Mehrere,
+       EXISTS(g.Gebaeudeeingang[PLZ = 4500]) AS InSolothurn
+FROM Gebaeude g
+WHERE OhneEingang OR Mehrere
+```
+
+```sql
+SELECT INTERSECTS(h.impact_zone, BOX(2597500,1197500,2602500,1202500)) AS ImGebiet,
+       COUNT(*) AS Anzahl
+FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
+GROUP BY ALL
+```
+
+Die zweite Abfrage bildet für fehlende Geometrien eine eigene NULL-Gruppe.
+Projektionsfehler bleiben Diagnosen. Ein boolescher Ausdruck mit einem
+Gruppenaggregat wie `COUNT(*) > 1` ist selbst ein Aggregatausdruck.
+
 ### Berechnete Spalten im Filter
 
 ```sql
@@ -491,8 +519,8 @@ SELECT g.* FROM Grundstueck g WHERE IS_DUPLICATE(g.NBIdent, g.Nummer)
 `IS_DUPLICATE` prüft die Kombination der skalaren Pfade über alle
 Vorkommen der FROM-Quelle inklusive Unterklassen, ausser bei FROM ONLY.
 Jedes Vorkommen eines doppelten Schlüssels trifft zu. Weitere WHERE-Filter,
-EXPAND und LIMIT ändern die Vergleichsmenge nicht. Der Test steht im
-äusseren WHERE und verwendet ausschliesslich Pfade der FROM-Quelle.
+EXPAND und LIMIT ändern die Vergleichsmenge nicht. Der Test verwendet ausschliesslich Pfade der äusseren FROM-Quelle.
+Er ist zum Beispiel in SELECT und im äusseren WHERE zulässig.
 Fehlt ein Schlüsselteil (SQL-NULL), ist das Ergebnis unbekannt, auch unter
 NOT. Zahlen werden wie beim Gruppieren nach ihrem Dezimalwert verglichen.
 Die Prüfung dient der Inspektion und ersetzt keine UNIQUE-Validierung.

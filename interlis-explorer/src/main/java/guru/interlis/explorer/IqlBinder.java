@@ -176,7 +176,7 @@ final class IqlBinder {
             columns.add(new Projection(selection, type, geometry));
         }
         if (query.filter() != null) {
-            var filter = where(scope, query.filter(), columns);
+            var filter = aliases(scope, query.filter(), columns, false);
             predicate(scope, filter);
             query = new Query(query.selections(), query.source(), query.alias(), query.expansions(), filter,
                     query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
@@ -209,8 +209,9 @@ final class IqlBinder {
         Expression having = null;
         if (query.having() != null) {
             if (!aggregate) throw query.having().keyword().error("HAVING requires a group or aggregate");
-            having = having(scope, query.having().condition(), columns, groups);
+            having = aliases(scope, query.having().condition(), columns, true);
             predicate(scope, having);
+            requireGrouped(having, groups);
         }
         var order = new ArrayList<Ordering>();
         for (var sort : query.order()) {
@@ -230,26 +231,29 @@ final class IqlBinder {
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
-    // Substitute once, in scalar positions of the outer WHERE only. Nested scopes bind independently.
-    private Expression where(Scope scope, Expression e, List<Projection> columns) {
+    // Substitute once. Aggregates, collection filters and independent sources bind their own input.
+    private Expression aliases(Scope scope, Expression e, List<Projection> columns, boolean having) {
+        java.util.function.UnaryOperator<Expression> resolve = child -> aliases(scope, child, columns, having);
         return switch (e) {
-            case Junction j -> new Junction(where(scope, j.left(), columns), j.operator(), where(scope, j.right(), columns));
-            case Not n -> new Not(where(scope, n.operand(), columns));
-            case Comparison c -> new Comparison(where(scope, c.left(), columns), c.operator(), where(scope, c.right(), columns));
-            case In i -> new In(where(scope, i.value(), columns), i.options(), i.negated());
-            case Branch i -> new Branch(where(scope, i.value(), columns), i.node(), i.negated());
-            case Between b -> new Between(where(scope, b.value(), columns), b.lower(), b.upper(), b.negated());
-            case Arithmetic a -> new Arithmetic(a.operator(), where(scope, a.left(), columns),
-                    a.right() == null ? null : where(scope, a.right(), columns), a.scale());
-            case Call c -> new Call(c.name(), c.arguments().stream().map(arg -> where(scope, arg, columns)).toList());
+            case Junction j -> new Junction(resolve.apply(j.left()), j.operator(), resolve.apply(j.right()));
+            case Not n -> new Not(resolve.apply(n.operand()));
+            case Comparison c -> new Comparison(resolve.apply(c.left()), c.operator(), resolve.apply(c.right()));
+            case In i -> new In(resolve.apply(i.value()), i.options(), i.negated());
+            case Branch i -> new Branch(resolve.apply(i.value()), i.node(), i.negated());
+            case Between b -> new Between(resolve.apply(b.value()), b.lower(), b.upper(), b.negated());
+            case Arithmetic a -> new Arithmetic(a.operator(), resolve.apply(a.left()),
+                    a.right() == null ? null : resolve.apply(a.right()), a.scale());
+            case Call c -> new Call(c.name(), c.arguments().stream().map(resolve).toList());
+            case Test t when having -> new Test(groupedPath(t.path(), resolve), t.state(), t.negated());
+            case TextSearch t when having -> new TextSearch(groupedPath(t.path(), resolve), t.text(), t.prefix());
             case Path p -> {
-                if (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
-                        || model.member(scope.aliases().get(scope.implicit()).row(), p.name()).isPresent()) yield p;
+                if (!having && (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
+                        || model.member(scope.aliases().get(scope.implicit()).row(), p.name()).isPresent())) yield p;
                 int index = aliasIndex(columns, p);
                 if (index < 0) yield p;
                 var column = columns.get(index);
                 var value = column.selection().expression();
-                if (containsAggregate(value)) throw p.last().error("Use aggregate aliases in HAVING");
+                if (!having && containsAggregate(value)) throw p.last().error("Use aggregate aliases in HAVING");
                 if (!column.type().scalar()) throw p.last().error("WHERE requires a scalar alias");
                 yield value;
             }
@@ -257,16 +261,17 @@ final class IqlBinder {
         };
     }
 
+    private static Path groupedPath(Path path, java.util.function.UnaryOperator<Expression> resolve) {
+        if (resolve.apply(path) instanceof Path grouped) return grouped;
+        throw path.last().error("Expected a grouped attribute");
+    }
+
     private void requireGrouped(Expression expression, Map<Key, Expression> groups) {
         if (expression instanceof AggregateCall || expression instanceof Literal) return;
         if (!containsAggregate(expression) && groups.containsKey(key(expression))) return;
-        if (expression instanceof Call call) {
-            call.arguments().forEach(arg -> requireGrouped(arg, groups));
-            return;
-        }
-        if (expression instanceof Arithmetic a) {
-            requireGrouped(a.left(), groups);
-            if (a.right() != null) requireGrouped(a.right(), groups);
+        var operands = operands(expression);
+        if (!operands.isEmpty()) {
+            operands.forEach(arg -> requireGrouped(arg, groups));
             return;
         }
         throw anchor(expression).error("Selected values must appear in GROUP BY");
@@ -284,77 +289,16 @@ final class IqlBinder {
         return match;
     }
 
-    // Resolve aliases before applying the usual comparison and literal rules. An
-    // aggregate can read input rows, all other values must come from the group.
-    private Expression having(Scope scope, Expression e, List<Projection> columns, Map<Key, Expression> groups) {
-        return switch (e) {
-            case Junction j -> new Junction(having(scope, j.left(), columns, groups), j.operator(),
-                    having(scope, j.right(), columns, groups));
-            case Not n -> new Not(having(scope, n.operand(), columns, groups));
-            case Comparison c -> new Comparison(having(scope, c.left(), columns, groups), c.operator(),
-                    having(scope, c.right(), columns, groups));
-            case In i -> new In(having(scope, i.value(), columns, groups), i.options(), i.negated());
-            case Branch i -> new Branch(having(scope, i.value(), columns, groups), i.node(), i.negated());
-            case Between b -> new Between(having(scope, b.value(), columns, groups), b.lower(), b.upper(), b.negated());
-            case Test t -> new Test(groupedPath(scope, t.path(), columns, groups), t.state(), t.negated());
-            case TextSearch t -> new TextSearch(groupedPath(scope, t.path(), columns, groups), t.text(), t.prefix());
-            case Literal l -> l;
-            case Arithmetic a -> {
-                var resolved = scalarAliases(a, columns);
-                checkScalar(scope, resolved);
-                requireGrouped(resolved, groups);
-                yield resolved;
-            }
-            case AggregateCall call -> call;
-            case Path p -> groupedValue(scope, p, columns, groups);
-            case Call c -> {
-                var resolved = scalarAliases(c, columns);
-                checkScalar(scope, resolved);
-                requireGrouped(resolved, groups);
-                yield resolved;
-            }
-            case Function f -> groupedValue(scope, f, columns, groups);
-            case Measurement m -> groupedValue(scope, m, columns, groups);
-            default -> throw new IllegalStateException("Unexpected row predicate in HAVING");
-        };
-    }
-
-    // Validate the complete expression after substitution. It may itself be
-    // the grouping key even when its individual operands are not.
-    private static Expression scalarAliases(Expression expression, List<Projection> columns) {
-        if (expression instanceof Call c) {
-            return new Call(c.name(), c.arguments().stream().map(arg -> scalarAliases(arg, columns)).toList());
-        }
-        if (expression instanceof Arithmetic a) {
-            return new Arithmetic(a.operator(), scalarAliases(a.left(), columns),
-                    a.right() == null ? null : scalarAliases(a.right(), columns), a.scale());
-        }
-        int index = aliasIndex(columns, expression);
-        return index < 0 ? expression : columns.get(index).selection().expression();
-    }
-
-    private Path groupedPath(Scope scope, Path path, List<Projection> columns, Map<Key, Expression> groups) {
-        if (groupedValue(scope, path, columns, groups) instanceof Path grouped) return grouped;
-        throw path.last().error("Expected a grouped attribute");
-    }
-
-    private Expression groupedValue(Scope scope, Expression e, List<Projection> columns, Map<Key, Expression> groups) {
-        int index = aliasIndex(columns, e);
-        if (index >= 0) return columns.get(index).selection().expression();
-        checkScalar(scope, e);
-        if (!groups.containsKey(key(e))) throw anchor(e).error("HAVING requires a grouping key or aggregate");
-        return e;
-    }
-
     // Compare bound members, independent of source offsets and optional root qualification.
     private Key key(Expression expression) {
         return key(expression, paths);
     }
 
     static Key key(Expression expression, Map<Path, BoundPath> paths) {
+        if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
         if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT), null,
                 c.arguments().stream().map(arg -> key(arg, paths)).toList());
-        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.value()));
+        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value()));
         if (expression instanceof Arithmetic a) {
             return new Key(a.operator().text().toUpperCase(Locale.ROOT), null, a.right() == null
                     ? List.of(key(a.left(), paths), a.scale()) : List.of(key(a.left(), paths), key(a.right(), paths)));
@@ -367,6 +311,31 @@ final class IqlBinder {
             return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), List.of());
         }
         return new Key("", paths.get((Path) expression), List.of());
+    }
+
+    private static Key predicateKey(Predicate predicate, Map<Path, BoundPath> paths) {
+        return switch (predicate) {
+            case Not n -> new Key("NOT", null, List.of(key(n.operand(), paths)));
+            case Junction j -> new Key(j.operator(), null, List.of(key(j.left(), paths), key(j.right(), paths)));
+            case Comparison c -> new Key(c.operator().text(), null, List.of(key(c.left(), paths), key(c.right(), paths)));
+            case In i -> new Key("IN", null, List.of(key(i.value(), paths), i.negated(),
+                    i.options().stream().map(l -> key(l, paths)).toList()));
+            case Branch b -> new Key("branch", null, List.of(key(b.value(), paths), b.negated(), key(b.node(), paths)));
+            case Between b -> new Key("BETWEEN", null, List.of(key(b.value(), paths), b.negated(),
+                    key(b.lower(), paths), key(b.upper(), paths)));
+            case Test t -> new Key("IS", paths.get(t.path()), List.of(t.state(), t.negated()));
+            case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
+            case TextSearch t -> new Key("text", paths.get(t.path()), List.of(t.prefix(), t.text().value()));
+            case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).toList());
+            case Exists e -> new Key("EXISTS", paths.get(e.path()), List.of());
+            case Intersects i -> new Key(i.operation(), paths.get(i.path()), i.box());
+            case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other())));
+            case WithinDistance w -> new Key("WITHIN_DISTANCE", paths.get(w.path()), List.of(w.x(), w.y(), w.radius()));
+            case SpatialExists e -> new Key("spatialExists", null, List.of(e.source().name(), e.only(),
+                    e.alias().text(), e.expansions().stream().map(x -> List.of(paths.get(x.path()), x.optional(),
+                            x.alias().text(), x.link() == null ? "" : x.link().text(),
+                            x.position() == null ? "" : x.position().text())).toList(), key(e.filter(), paths)));
+        };
     }
 
     private enum PathUse { VALUE, COLLECTION, ELEMENT_AGGREGATE, EXISTS }
@@ -447,6 +416,10 @@ final class IqlBinder {
     }
 
     private Type expression(Scope scope, Expression expression) {
+        if (expression instanceof Predicate || expression instanceof Literal l && l.kind() == IqlSyntax.LiteralKind.BOOLEAN) {
+            predicate(scope, expression);
+            return Type.computed(Kind.BOOLEAN);
+        }
         if (expression instanceof Call c) {
             if (!c.name().is("COALESCE")) {
                 if (c.arguments().size() != 1) throw c.name().error("Expected one temporal argument");
@@ -695,7 +668,7 @@ final class IqlBinder {
     }
 
     private Type checkScalar(Scope scope, Expression expression) {
-        if (expression instanceof Literal) throw anchor(expression).error("Expected a scalar attribute or function");
+        if (expression instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.BOOLEAN) throw anchor(expression).error("Expected a scalar attribute or function");
         var type = expression(scope, expression);
         if (!type.scalar()) throw anchor(expression).error("Expected a scalar attribute or function");
         return type;
@@ -750,7 +723,21 @@ final class IqlBinder {
             case Measurement m -> m.name();
             case AggregateCall call -> call.argument() == null ? call.name() : anchor(call.argument());
             case IqlSyntax.Literal literal -> literal.token();
-            default -> throw new IllegalArgumentException("Expected a scalar expression");
+            case Test t -> t.path().last();
+            case ClassTest t -> t.object().last();
+            case Duplicate d -> d.fields().getFirst().last();
+            case Exists e -> e.path().last();
+            case SpatialExists e -> e.source().last();
+            case TextSearch t -> t.path().last();
+            case SpatialRelation r -> r.path().last();
+            case Intersects i -> i.path().last();
+            case WithinDistance w -> w.anchor();
+            case Comparison c -> c.operator();
+            case Not n -> anchor(n.operand());
+            case Junction j -> anchor(j.left());
+            case In i -> anchor(i.value());
+            case Branch b -> anchor(b.value());
+            case Between b -> anchor(b.value());
         };
     }
 

@@ -54,6 +54,98 @@ class IqlTest {
     @TempDir Path directory;
 
     @Test
+    void projectsTheThreeValuedTruthTablesWithoutInventingSourceAttributes() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf"))
+                .replace("</Data>", "<Item i:tid=\"absent\"/></Data>"));
+        var terms = List.of("TRUE", "FALSE", "count > 0");
+        Boolean[] values = {true, false, null};
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) {
+                    var query = "SELECT %1$s AND %2$s, %1$s OR %2$s, NOT %1$s FROM Item WHERE count IS MISSING"
+                            .formatted(terms.get(i), terms.get(j));
+                    try (var rows = store.query(query, QueryOptions.defaults(), RUN)) {
+                        assertTrue(rows.next());
+                        assertTrue(rows.occurrence().isPresent());
+                        assertTrue(rows.occurrence(0).isEmpty());
+                        assertTrue(rows.sourceValue(0).isEmpty());
+                        assertEquals(QueryCursor.Kind.BOOLEAN, rows.columns().getFirst().kind());
+                        assertEquals(i == 1 || j == 1 ? Boolean.FALSE : i == 2 || j == 2 ? null : Boolean.TRUE, rows.getBoolean(0));
+                        assertEquals(i == 0 || j == 0 ? Boolean.TRUE : i == 2 || j == 2 ? null : Boolean.FALSE, rows.getBoolean(1));
+                        assertEquals(values[i == 2 ? 2 : 1 - i], rows.getBoolean(2));
+                        assertEquals(i == 2 ? QueryCursor.State.NULL : QueryCursor.State.VALUE, rows.state(2));
+                        assertFalse(rows.next());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void groupsAndFiltersComputedPredicatesWithTheirAliases() throws Exception {
+        var plan = plan("Reference24");
+        var file = loadText(plan, Files.readString(fixture("structures-and-link.xtf")).replace("</Data>", """
+                <Item i:tid="b"><count>5</count></Item>
+                <Item i:tid="c"><count>3</count></Item>
+                <Item i:tid="d"/>
+                </Data>"""));
+        assertEquals(List.of("i1", "b"), values(file, plan, """
+                SELECT TID(i), IS_DUPLICATE(count) AS repeated FROM Item i WHERE repeated"""));
+        assertEquals(List.of("2", "1", "1"), values(file, plan, """
+                SELECT COUNT(*) AS n, count > 4 AS big FROM Item GROUP BY ALL ORDER BY n DESC"""));
+        assertEquals(List.of("2"), values(file, plan, """
+                SELECT COUNT(*), i.count > 4 AS big FROM Item i GROUP BY count > 4 HAVING big"""));
+        assertEquals(List.of("2"), values(file, plan, """
+                SELECT COUNT(*), i.count > 4 FROM Item i GROUP BY ALL HAVING count > 4"""));
+        assertEquals(List.of("i1"), values(file, plan, """
+                SELECT TID(i), EXISTS(details[label = 'first']) AS found FROM Item i WHERE found = TRUE"""));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("""
+                     SELECT EXISTS(details[label = :label]) AS found, details IS EMPTY AS emptyList,
+                            COUNT(*) > 1 AS multiple
+                     FROM Item GROUP BY ALL ORDER BY found DESC""",
+                     QueryOptions.defaults().withParameters(Map.of("label", "first")), RUN)) {
+            assertTrue(rows.next());
+            assertTrue(rows.getBoolean(0));
+            assertFalse(rows.getBoolean(1));
+            assertFalse(rows.getBoolean(2));
+            assertTrue(rows.next());
+            assertFalse(rows.getBoolean(0));
+            assertTrue(rows.getBoolean(1));
+            assertTrue(rows.getBoolean(2));
+            assertFalse(rows.next());
+        }
+        assertTrue(completionTexts(plan, "SELECT i.count IS | FROM Item i").contains("MISSING"));
+        assertTrue(completionTexts(plan, "SELECT count > 1 AS big FROM Item WHERE |").contains("big"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count > 5, COUNT(*) FROM Item", 5));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count AND TRUE FROM Item", 5));
+    }
+
+    @Test
+    void preservesUnknownSpatialResultsWhenProjectingAndGrouping() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = ", "    !!@CRS=EPSG:2056\n    P = "));
+        var file = loadText(plan, Files.readString(fixture("geometry.xtf"))
+                .replace("</Data>", "<Item i:tid=\"absent\"/></Data>"));
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            var query = "SELECT INTERSECTS(shape, BOX(-1,-1,20,20)) AS inside, COUNT(*) FROM Item GROUP BY ALL ORDER BY inside";
+            if (!store.spatialAvailable()) {
+                assertEquals(Iql.Code.SPATIAL, assertThrows(Iql.QueryException.class,
+                        () -> store.query(query, QueryOptions.defaults(), RUN)).code());
+                return;
+            }
+            try (var rows = store.query(query, QueryOptions.defaults(), RUN)) {
+                assertTrue(rows.next());
+                assertTrue(rows.getBoolean(0));
+                assertTrue(rows.next());
+                assertNull(rows.getBoolean(0));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
     void filtersEachOccurrenceBeforeCountingAggregatingAndExpanding() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("label : TEXT*20;", "label : TEXT*20; amount : 0..10; grade : (low,high);")
