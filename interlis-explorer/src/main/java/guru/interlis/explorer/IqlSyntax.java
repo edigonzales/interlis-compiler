@@ -119,7 +119,7 @@ final class IqlSyntax {
     record Order(Expression expression, boolean descending) {}
     sealed interface Body permits Query, Catalog {}
     record Statement(Path context, Body body) {}
-    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, DESCRIBE }
+    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE }
     record Catalog(Listing listing, Path path) implements Body {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) implements Body {}
@@ -162,7 +162,8 @@ final class IqlSyntax {
     private Catalog listing() {
         for (var kind : Listing.values()) {
             if (kind != Listing.DESCRIBE && take(kind.name())) {
-                return new Catalog(kind, kind == Listing.RELATIONSHIPS ? qualifiedName() : null);
+                boolean named = kind == Listing.RELATIONSHIPS || kind == Listing.ENUM;
+                return new Catalog(kind, named ? qualifiedName() : null);
             }
         }
         throw peek().error("Expected a model listing after SHOW");

@@ -284,3 +284,13 @@ Ihre Reihenfolge folgt bei Klassen zuerst den Attributen, dann den
 sichtbaren Rollen in Transferplanreihenfolge. Assoziationsobjekte behalten
 die Slotfolge einschliesslich konkreter Rollenenden. Der Katalog prüft
 keine referenzielle Existenz und liest keine Transferobjekte.
+
+SHOW ENUM verwendet die effektive Aufzählung der Domäne oder des
+Attributs in der Reihenfolge des Compilers. Dieselbe Entscheidung über
+Blätter und `ALL OF` steuert Gleichheitsvergleiche, `ENUM_ORDER` und
+die Spalten `selectable` und `ordinal`. Eine reine Kategorie ohne
+zulässigen Einzelwert behält ihre Zeile und hat keine Position.
+
+Der Katalog serialisiert höchstens die angeforderte Anzahl Zeilen
+und eine weitere Zeile zur Kürzungserkennung. Das Speicherformat und
+die Projektionsversion 4 bleiben unverändert.

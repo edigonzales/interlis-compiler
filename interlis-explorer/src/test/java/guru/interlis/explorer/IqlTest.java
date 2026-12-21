@@ -2323,9 +2323,15 @@ class IqlTest {
     }
 
     static TransferPlan plan(String name, String text) {
-        var source = new SourceText(new SourceId("fixture:/" + name + ".ili"), new SourceRevision(1),
+        return plan(List.of(name), text);
+    }
+
+    static TransferPlan plan(List<String> roots, String text) {
+        var source = new SourceText(new SourceId("fixture:/" + roots.getFirst() + ".ili"), new SourceRevision(1),
                 text);
-        var request = new CompilationRequest(List.of(new ModelSelector.ByName(name, Optional.empty(), Optional.empty())),
+        var selectors = roots.stream().<ModelSelector>map(name ->
+                new ModelSelector.ByName(name, Optional.empty(), Optional.empty())).toList();
+        var request = new CompilationRequest(selectors,
                 SourceSet.of(Map.of(source.id(), source)), CompilerOptions.defaults());
         var compiled = assertInstanceOf(CompilationOutcome.Succeeded.class, CompilerEngines.create().compile(request, RUN));
         return assertInstanceOf(TransferPlanningResult.Ready.class,

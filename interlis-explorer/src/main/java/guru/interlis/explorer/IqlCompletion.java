@@ -117,11 +117,15 @@ final class IqlCompletion {
                 for (var listing : IqlSyntax.Listing.values()) {
                     if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
                 }
-            } else if (at(statement + 1, "RELATIONSHIPS")) catalogSuggestions(prefix, statement + 2, true);
+            } else if (at(statement + 1, "RELATIONSHIPS")) {
+                catalogSuggestions(prefix, statement + 2, IqlSyntax.Listing.RELATIONSHIPS);
+            } else if (at(statement + 1, "ENUM")) {
+                catalogSuggestions(prefix, statement + 2, IqlSyntax.Listing.ENUM);
+            }
             return List.copyOf(matches.values());
         }
         if (at(statement, "DESCRIBE")) {
-            catalogSuggestions(prefix, statement + 1, false);
+            catalogSuggestions(prefix, statement + 1, IqlSyntax.Listing.DESCRIBE);
             return List.copyOf(matches.values());
         }
         int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);
@@ -231,8 +235,29 @@ final class IqlCompletion {
         return List.copyOf(matches.values());
     }
 
-    private void catalogSuggestions(Prefix prefix, int first, boolean relationships) {
+    private void enumDomainSuggestions(Prefix prefix) {
+        int length = prefix.qualifiers().size();
+        var domains = model.enumerationDomains();
+        var shortNames = new LinkedHashMap<String, List<String>>();
+        for (var domain : domains) {
+            var name = domain.name();
+            var parts = name.segments();
+            if (length < parts.size() && parts.subList(0, length).equals(prefix.qualifiers())) {
+                suggest(parts.get(length), length == parts.size() - 1 ? "Enumeration domain" : "Namespace");
+            }
+            if (length == 0 && model.visible(name)) {
+                shortNames.computeIfAbsent(name.last(), ignored -> new ArrayList<>()).add(name.toString());
+            }
+        }
+        shortNames.forEach((name, qualified) -> {
+            if (qualified.size() == 1) suggest(name, "Enumeration domain");
+            else qualified.forEach(full -> suggestMatching(name, full, "Enumeration domain"));
+        });
+    }
+
+    private void catalogSuggestions(Prefix prefix, int first, IqlSyntax.Listing listing) {
         if (prefix.left() != first) return;
+        if (listing == IqlSyntax.Listing.ENUM) enumDomainSuggestions(prefix);
         sourceSuggestions(prefix, model.describable(null));
         if (prefix.qualifiers().isEmpty()) return;
         var names = new ArrayList<IqlSyntax.Token>();
@@ -246,7 +271,12 @@ final class IqlCompletion {
             if (owner == null) return;
             for (var member : model.members(owner)) {
                 if (model.member(owner, member.name()).isEmpty()) continue;
-                if (relationships && model.elementTarget(member).isEmpty()) continue;
+                if (listing == IqlSyntax.Listing.ENUM && member instanceof IqlModel.Attribute attr
+                        && model.elementType(attr) instanceof EnumerationType) {
+                    suggest(member.name(), "Enumeration");
+                    continue;
+                }
+                if (listing != IqlSyntax.Listing.DESCRIBE && model.elementTarget(member).isEmpty()) continue;
                 if (member instanceof IqlModel.Role) suggest(member.name(), "Role");
                 else suggest(member.name(), ((IqlModel.Attribute) member).type().kind().name());
             }

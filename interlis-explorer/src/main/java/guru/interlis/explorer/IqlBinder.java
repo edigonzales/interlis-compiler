@@ -94,7 +94,8 @@ final class IqlBinder {
         if (matches.isEmpty() && model.unsupportedView(path.name())) {
             throw path.first().error("Unsupported INTERLIS view " + path.name());
         }
-        if (matches.size() != 1) throw diagnostics.source(path, matches, null);
+        if (matches.isEmpty()) throw diagnostics.source(path, matches, null);
+        if (matches.size() > 1) throw diagnostics.ambiguousSource(path, matches);
         return matches.getFirst();
     }
 

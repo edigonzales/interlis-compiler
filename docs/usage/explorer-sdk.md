@@ -209,3 +209,18 @@ in den Spalten 0 bis 3. Nutze für Entscheidungen über die Navigation die
 typisierten Spalten von `SHOW RELATIONSHIPS Grundstueck`, insbesondere
 `getBoolean(6)` für multiple und `getBoolean(10)` für navigable.
 `getBoolean(8)` für embedded kann bei Referenzattributen null sein.
+
+Die Modellposition eines Aufzählungswerts kannst du direkt mit
+`ENUM_ORDER` in einer Objektabfrage vergleichen. Für eine nicht wählbare
+Kategorie liefert `getDecimal(5)` den Wert `null`.
+
+```java
+try (var rows = store.query("SHOW ENUM Bodenbedeckungsart", QueryOptions.defaults(), cancellation)) {
+    while (rows.next()) {
+        String path = rows.getString(0);
+        var depth = rows.getDecimal(1);
+        boolean selectable = rows.getBoolean(4);
+        var ordinal = rows.getDecimal(5);
+    }
+}
+```

@@ -21,6 +21,26 @@ import static guru.interlis.explorer.IqlSyntax.*;
 record IqlDiagnostics(IqlModel model, String text) {
     private static final int MAX_HINTS = 5;
 
+    QueryException ambiguousSource(Path path, List<ObjectDescriptor> matches) {
+        var qualified = source(path, matches, null);
+        var choices = new ArrayList<>(qualified.corrections());
+        var tokens = scan(text, true);
+        // A context can change every class test, inner source or VIA binding in a statement.
+        if (tokens.getFirst().is("USING") || path.segments().size() != 1
+                || tokens.stream().filter(t -> t.is("FROM")).count() != 1
+                || tokens.stream().anyMatch(t -> t.is("VIA") || t.is("OF"))) return qualified;
+        if (choices.size() == MAX_HINTS) return qualified;
+        var models = matches.stream().map(t -> t.name().declared().segments().getFirst()).sorted().toList();
+        for (var name : models) {
+            if (choices.size() == MAX_HINTS) break;
+            if (java.util.Collections.frequency(models, name) != 1) continue;
+            int start = tokens.getFirst().start();
+            String clause = "USING " + name;
+            choices.add(new Correction(clause, List.of(new TextEdit(start, start, clause + " "))));
+        }
+        return problem(path.first(), qualified.getMessage(), choices);
+    }
+
     QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related) {
         return source(path, matches, related, "class or association");
     }
@@ -40,6 +60,17 @@ record IqlDiagnostics(IqlModel model, String text) {
         });
         return suggest(path.first(), path.last().end(), "Unknown " + kind + " " + name,
                 name, candidates);
+    }
+
+    QueryException enumerationDomain(Path path, List<IqlModel.EnumDomain> matches, List<IqlModel.EnumDomain> domains) {
+        if (!matches.isEmpty()) {
+            var names = matches.stream().map(d -> d.name().toString()).limit(MAX_HINTS).toList();
+            return alternatives(text, path.first(), path.last().end(),
+                    "Ambiguous enumeration domain " + path.name() + ". Qualify the name with " + String.join(", ", names), names);
+        }
+        var names = domains.stream().map(d -> d.name().toString()).toList();
+        return suggest(path.first(), path.last().end(), "Unknown enumeration domain " + path.name()
+                + ". Use a domain name or a path such as Class.attribute", path.name(), names);
     }
 
     QueryException scalarElement(Token token, Collection<String> aliases) {

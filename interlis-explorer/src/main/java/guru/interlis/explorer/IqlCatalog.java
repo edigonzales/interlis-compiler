@@ -3,16 +3,16 @@ package guru.interlis.explorer;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.explorer.QueryCursor.Kind;
 import guru.interlis.model.*;
-import guru.interlis.transfer.ObjectDescriptor;
 import guru.interlis.transfer.AttributeSlot;
+import guru.interlis.transfer.ObjectDescriptor;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.transfer.TransferSlot;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Logical model listings. No data or physical table names are involved. */
@@ -27,13 +27,15 @@ final class IqlCatalog {
 
     private final IqlModel model;
     private final TransferPlan plan;
+    private final int limit;
     private final CancellationToken cancellation;
     private final List<List<Object>> rows = new ArrayList<>();
 
     private final Map<SymbolId, String> names = new HashMap<>();
     private final IqlDiagnostics diagnostics;
 
-    IqlCatalog(IqlModel model, String text, CancellationToken cancellation) {
+    IqlCatalog(IqlModel model, String text, int limit, CancellationToken cancellation) {
+        this.limit = limit;
         diagnostics = new IqlDiagnostics(model, text);
         this.model = model;
         this.plan = model.plan();
@@ -46,7 +48,8 @@ final class IqlCatalog {
 
     private void row(Object... cells) {
         cancellation.throwIfCancellationRequested();
-        rows.add(Collections.unmodifiableList(Arrays.asList(cells)));
+        // One lookahead row lets QueryCursor distinguish an exact limit from truncation.
+        if (rows.size() <= limit) rows.add(Collections.unmodifiableList(Arrays.asList(cells)));
     }
 
     Table describe(IqlSyntax.Catalog command) {
@@ -60,8 +63,49 @@ final class IqlCatalog {
             case DOMAINS -> domains();
             case DESCRIBE -> describePath(command.path());
             case RELATIONSHIPS -> relationships(command.path());
+            case ENUM -> enumeration(command.path());
         };
         return new Table(columns, rows);
+    }
+
+    private EnumerationType enumerationType(IqlSyntax.Path path) {
+        String name = path.name();
+        // A domain is declared at model or topic level. Longer paths always select an attribute.
+        if (path.segments().size() > 3 || path.segments().size() > 1 && !model.modelNames().contains(path.first().text())) {
+            return enumerationAttribute(path);
+        }
+        var domains = model.enumerationDomains();
+        var matches = domains.stream().filter(d -> model.matches(d.name(), name)).toList();
+        if (matches.size() == 1) return matches.getFirst().type();
+        if (!matches.isEmpty() || path.segments().size() == 1) {
+            throw diagnostics.enumerationDomain(path, matches, domains);
+        }
+        return enumerationAttribute(path);
+    }
+
+    private EnumerationType enumerationAttribute(IqlSyntax.Path path) {
+        var resolved = IqlCatalogPath.resolve(model, diagnostics, path);
+        if (resolved.member() instanceof IqlModel.Attribute attr
+                && model.elementType(attr) instanceof EnumerationType type) return type;
+        throw path.last().error("SHOW ENUM requires an enumeration domain or attribute");
+    }
+
+    private List<Column> enumeration(IqlSyntax.Path path) {
+        var type = enumerationType(path);
+        int ordinal = 0;
+        for (int i = 0; i < type.values().size() && rows.size() <= limit; i++) {
+            String value = type.values().get(i).path();
+            int first = value.indexOf('.');
+            int last = value.lastIndexOf('.');
+            int depth = 1;
+            for (int j = first; j >= 0; j = value.indexOf('.', j + 1)) depth++;
+            boolean selectable = IqlModel.selectable(type, i);
+            row(value, depth, last < 0 ? null : value.substring(0, last), IqlModel.leaf(type, i),
+                    selectable, selectable ? ++ordinal : null, value.substring(last + 1),
+                    first < 0 ? value : value.substring(0, first), type.ordered(), type.circular());
+        }
+        return List.of(text("path"), number("depth"), text("parent"), flag("leaf"), flag("selectable"),
+                number("ordinal"), text("name"), text("root"), flag("ordered"), flag("circular"));
     }
 
     private List<Column> describePath(IqlSyntax.Path path) {
@@ -85,7 +129,7 @@ final class IqlCatalog {
         if (member instanceof IqlModel.Attribute attr) {
             var attribute = attr.slot();
             var type = attr.type();
-            var element = type instanceof CollectionType collection ? model.type(collection.elementType()) : type;
+            var element = model.elementType(attr);
             String unit = element instanceof NumericType n ? n.range().unit().map(this::qualified).orElse(null) : null;
             boolean ordered = type instanceof CollectionType collection && collection.collectionKind() == CollectionKind.LIST;
             row(member.name(), "ATTRIBUTE", typeName(attribute, type, target), cardinality(attribute.cardinality()),
@@ -113,8 +157,7 @@ final class IqlCatalog {
                         end.external(), navigable(owner, role, target));
             } else if (member instanceof IqlModel.Attribute attr) {
                 var collection = attr.type() instanceof CollectionType c ? c : null;
-                var type = collection == null ? attr.type() : model.type(collection.elementType());
-                if (!(type instanceof ReferenceType reference)) continue;
+                if (!(model.elementType(attr) instanceof ReferenceType reference)) continue;
                 String target = targetName(attr);
                 row(attr.name(), "REFERENCE", target, null, null, cardinality(attr.slot().cardinality()),
                         collection != null, collection != null && collection.collectionKind() == CollectionKind.LIST,

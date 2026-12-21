@@ -147,8 +147,8 @@ public final class Iql {
             return switch (syntax.body()) {
                 case IqlSyntax.Query query -> new IqlSql(model, new IqlBinder(model, query, text).bind()).compile(previewLimit);
                 case IqlSyntax.Catalog command -> {
-                    var table = new IqlCatalog(model, text, cancellation).describe(command);
-                    yield IqlCatalogSql.compile(table, previewLimit, cancellation);
+                    var table = new IqlCatalog(model, text, previewLimit, cancellation).describe(command);
+                    yield IqlCatalogSql.compile(table, cancellation);
                 }
             };
         } catch (QueryException problem) {

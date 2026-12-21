@@ -5,22 +5,22 @@ import guru.interlis.model.CollectionType;
 import guru.interlis.model.ComparisonOperator;
 import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.DomainSymbol;
-import guru.interlis.model.Symbol;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
 import guru.interlis.model.Origin;
 import guru.interlis.model.QualifiedName;
-import guru.interlis.model.ViewSymbol;
-import guru.interlis.model.UnitSymbol;
 import guru.interlis.model.ReferenceType;
 import guru.interlis.model.RelationDecision;
 import guru.interlis.model.StructureValueType;
+import guru.interlis.model.Symbol;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.model.TypeDescriptor;
 import guru.interlis.model.TypeId;
 import guru.interlis.model.TypeRef;
+import guru.interlis.model.UnitSymbol;
+import guru.interlis.model.ViewSymbol;
 import guru.interlis.model.query.TypeRelations;
 import guru.interlis.transfer.AttributeSlot;
 import guru.interlis.transfer.ObjectDescriptor;
@@ -31,8 +31,8 @@ import guru.interlis.transfer.TransferSlot;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 final class IqlModel {
@@ -201,6 +201,22 @@ final class IqlModel {
         return type(plan.schema().queries().effectiveType(ref(domain.id())).known().orElseThrow().effectiveType());
     }
 
+    record EnumDomain(QualifiedName name, EnumerationType type) {}
+
+    List<EnumDomain> enumerationDomains() {
+        var result = new ArrayList<EnumDomain>();
+        for (var entry : declarations(DomainSymbol.class)) {
+            if (domainType(entry.symbol()) instanceof EnumerationType type) {
+                result.add(new EnumDomain(entry.name(), type));
+            }
+        }
+        return result;
+    }
+
+    TypeDescriptor elementType(Attribute attribute) {
+        return attribute.type() instanceof CollectionType c ? type(c.elementType()) : attribute.type();
+    }
+
     List<ObjectDescriptor> describable(String name) {
         var candidates = new ArrayList<>(matchingSources(name));
         for (var object : plan.objects()) {
@@ -253,14 +269,20 @@ final class IqlModel {
     }
 
     static boolean selectable(EnumerationType type, int index) {
+        return type.treeValues() || leaf(type, index);
+    }
+
+    static boolean leaf(EnumerationType type, int index) {
         var values = type.values();
-        return type.treeValues() || index + 1 == values.size()
+        return index + 1 == values.size()
                 || !values.get(index + 1).path().startsWith(values.get(index).path() + ".");
     }
 
     static boolean validEnumerationValue(EnumerationType type, String name) {
-        return type.values().stream().anyMatch(option -> option.path().equals(name))
-                && (type.treeValues() || type.values().stream().noneMatch(option -> option.path().startsWith(name + ".")));
+        for (int i = 0; i < type.values().size(); i++) {
+            if (type.values().get(i).path().equals(name)) return selectable(type, i);
+        }
+        return false;
     }
 
     // The effective enumeration is in preorder. A branch is followed immediately

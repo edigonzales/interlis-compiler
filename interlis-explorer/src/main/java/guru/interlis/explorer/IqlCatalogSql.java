@@ -12,7 +12,7 @@ import java.util.StringJoiner;
 final class IqlCatalogSql {
     private IqlCatalogSql() {}
 
-    static IqlSql.Program compile(IqlCatalog.Table table, int limit, CancellationToken cancellation) {
+    static IqlSql.Program compile(IqlCatalog.Table table, CancellationToken cancellation) {
         var columns = new ArrayList<IqlSql.CursorColumn>();
         var fields = new StringJoiner(", ");
         var schema = new JsonObject();
@@ -31,7 +31,6 @@ final class IqlCatalogSql {
         var data = new JsonArray();
         for (var row : table.rows()) {
             cancellation.throwIfCancellationRequested();
-            if (data.size() > limit) break;
             var item = new JsonObject();
             item.addProperty("_row", data.size());
             for (int i = 0; i < row.size(); i++) {

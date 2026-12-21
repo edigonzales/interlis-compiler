@@ -26,6 +26,9 @@ anderswo eindeutig wäre. Vollständig qualifizierte Namen bleiben zulässig.
 Diese Regeln gelten für FROM, ONLY, IS OF, VIA und innere räumliche
 Abfragen. Gebundene Rollen und Referenzen dürfen Modellgrenzen überschreiten.
 Zwischen USING und der Anweisung steht kein Semikolon.
+Bei mehrdeutigen Kurznamen in FROM kann IQL neben der vollständigen
+Qualifikation einen eindeutigen Modellkontext vorschlagen. Der Vorschlag
+entfällt bei bestehendem Kontext, mehreren FROM-Quellen, VIA oder IS OF.
 
 ## Das Modell erkunden
 
@@ -98,6 +101,44 @@ Grundstueck aus mehrwertig. Am einzelnen Link GrundstueckLiegenschaft
 bezeichnet die Rolle einen Teilnehmer. Referenzattribute haben keine
 Assoziation. Bei ANYCLASS ohne gemeinsamen Zieltyp ist `target` NULL.
 
+## Aufzählungen erkunden
+
+```sql
+SHOW ENUM Bodenbedeckungsart
+```
+
+```sql
+SHOW ENUM Bodenbedeckung.Bodenbedeckungsart
+```
+
+```sql
+USING Hazard_Mapping_LV95_V1_3
+SHOW ENUM hazard_area.hazard_level
+```
+
+Gib eine Aufzählungsdomäne oder einen Attributpfad an. Der Pfad eignet
+sich auch für direkt am Attribut deklarierte Aufzählungen. Qualifiziere
+mehrdeutige Domänen mit Modell und gegebenenfalls Topic. Das Ergebnis
+enthält alle Knoten der effektiven Aufzählung in Modellreihenfolge,
+einschliesslich Erweiterungen und in der Lieferung unbenutzter Werte.
+
+| Spalte | Bedeutung |
+|---|---|
+| path | Vollständiger Pfad ohne `#`, z. B. `befestigt.Strasse_Weg` |
+| depth | Anzahl Pfadsegmente ab 1, wie `ENUM_DEPTH` |
+| parent | Übergeordneter Pfad oder NULL auf oberster Ebene, wie `ENUM_PARENT` |
+| leaf | TRUE für einen Knoten ohne Kinder |
+| selectable | TRUE, wenn der Wert im Gleichheitsvergleich zulässig ist |
+| ordinal | Position ab 1 unter den wählbaren Werten, wie `ENUM_ORDER`, sonst NULL |
+| name | Letztes Pfadsegment, wie `ENUM_NAME` |
+| root | Erstes Pfadsegment, wie `ENUM_ROOT` |
+| ordered | Die Aufzählung ist geordnet |
+| circular | Die Aufzählung ist zyklisch |
+
+Bei einer gewöhnlichen Aufzählung sind nur Blätter wählbar.
+Bei `ALL OF` erhalten auch innere Knoten eine Position. Mit
+`IN #befestigt` kannst du in beiden Fällen einen ganzen Zweig abfragen.
+
 ## Einstieg
 
 ```sql
@@ -134,7 +175,7 @@ Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 ```text
 statement   = [USING name ["." name]] (query | listing | description) [";"]
 listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
-description = (DESCRIBE | SHOW RELATIONSHIPS) qualifiedName
+description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName
 query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}

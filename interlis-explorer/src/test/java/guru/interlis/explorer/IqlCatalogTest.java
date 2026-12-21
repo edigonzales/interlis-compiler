@@ -4,8 +4,8 @@ import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.xtf24.Xtf24Reader;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
@@ -194,6 +194,111 @@ class IqlCatalogTest {
             assertFalse(ref.getBoolean(10));
             assertEquals("REFERENCE TO ANYCLASS", preview(store, "DESCRIBE Detail.owner").getFirst().get(2));
         }
+    }
+
+    @Test
+    void listsEffectiveEnumerationNodesAndNumbersOnlySelectableValues() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = COORD", """
+                            Cover = (road(main,side(north,south)),water);
+                            ExtendedCover EXTENDS Cover = (road(bridge));
+                            Tree = ALL OF ExtendedCover;
+                            P = COORD""")
+                .replace("    label :", "    art : ExtendedCover; label :")
+                .replace("      required :", "      cover : ExtendedCover; node : Tree; required :"));
+        var xml = Files.readString(fixture("simple.xtf")).replace("<required>",
+                "<cover>road.bridge</cover><node>road.side</node><required>");
+        try (var store = openStore(plan, xml)) {
+            var expected = List.of("road", "road.main", "road.side", "road.side.north", "road.side.south", "road.bridge", "water");
+            var listing = preview(store, "SHOW ENUM ExtendedCover");
+            assertEquals(expected, listing.stream().map(List::getFirst).toList());
+            assertEquals(listing, preview(store, "SHOW ENUM Item.cover"));
+            assertEquals(listing, preview(store, "SHOW ENUM Reference24.ExtendedCover"));
+            assertEquals(listing, preview(store, "USING Reference24.Data SHOW ENUM Item.details.art"));
+            assertEquals(List.of("road.side.north", "3", "road.side", "true", "true", "2", "north", "road"),
+                    listing.get(3).subList(0, 8));
+            var tree = preview(store, "SHOW ENUM Item.node");
+            assertEquals(expected, tree.stream().map(List::getFirst).toList());
+            assertEquals(List.of("false", "true", "3"), tree.get(2).subList(3, 6));
+            try (var rows = store.query("SHOW ENUM ExtendedCover", QueryOptions.defaults(), RUN)) {
+                assertTrue(rows.next());
+                assertNull(rows.getString(2));
+                assertFalse(rows.getBoolean(3));
+                assertFalse(rows.getBoolean(4));
+                assertNull(rows.getDecimal(5));
+                assertEquals("road", rows.getString(7));
+            }
+            assertEquals(List.of(List.of(listing.get(5).get(5), tree.get(2).get(5))),
+                    preview(store, "SELECT ENUM_ORDER(cover), ENUM_ORDER(node) FROM Item"));
+            for (var row : listing) {
+                String query = "SELECT * FROM Item WHERE cover = #" + row.getFirst();
+                if (Boolean.parseBoolean(row.get(4))) Iql.compile(plan, query, 10);
+                else assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 10));
+            }
+        }
+        assertEquals(List.of("SHOW ENUM Reference24.ExtendedCover"), corrected(plan, "SHOW ENUM ExtenedCover"));
+        assertTrue(completionTexts(plan, "SHOW ENUM Ext|").contains("ExtendedCover"));
+        assertTrue(completionTexts(plan, "SHOW ENUM Item.|").containsAll(List.of("cover", "node", "details")));
+        assertFalse(completionTexts(plan, "SHOW ENUM Item.|").contains("count"));
+        assertEquals(List.of("art"), completionTexts(plan, "SHOW ENUM Item.details.|"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SHOW ENUM Item.count", 10));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SHOW ENUM P", 10));
+    }
+
+    @Test
+    void qualifiesAmbiguousDomainNamesAndKeepsTheChosenTopic() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("TOPIC Data =", "TOPIC Data = DOMAIN State = (old, current);")
+                .replace("END Reference24.", "TOPIC Other = DOMAIN State = (planned, active); END Other; END Reference24."));
+        assertEquals(List.of("SHOW ENUM Reference24.Data.State", "SHOW ENUM Reference24.Other.State"),
+                corrected(plan, "SHOW ENUM State"));
+        assertEquals(Iql.compile(plan, "SHOW ENUM Reference24.Data.State", 5),
+                Iql.compile(plan, "USING Reference24.Data SHOW ENUM State", 5));
+    }
+
+    @Test
+    void exposesInlineAndCircularDomainsForInterlis23() throws Exception {
+        var source = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(source.resolve("Reference23.ili"))
+                .replace("    DOMAIN Point", "    DOMAIN Season (FINAL) = (winter, spring, summer, autumn) CIRCULAR; Point")
+                .replace("      UNIQUE code;", "      priority : (high,medium,low) ORDERED; UNIQUE code;"));
+        var file = directory.resolve("profile23.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new guru.interlis.xtf23.Xtf23Reader(plan, Files.newInputStream(source.resolve("identity.xtf")))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertEquals("2.3", preview(store, "SHOW MODELS").getFirst().get(1));
+            var seasons = preview(store, "USING Reference23.Records SHOW ENUM Season");
+            assertEquals("winter", seasons.getFirst().getFirst());
+            assertEquals("true", seasons.getFirst().get(9));
+            var priority = preview(store, "SHOW ENUM Item.priority");
+            assertEquals("true", priority.getFirst().get(8));
+            assertEquals("false", priority.getFirst().get(9));
+            assertEquals(List.of("high", "medium", "low"), priority.stream().map(List::getFirst).toList());
+        }
+    }
+
+    @Test
+    void offersModelContextsOnlyForASingleUnambiguousBinding() throws Exception {
+        var plan = plan(List.of("Inventory", "Survey"), """
+                INTERLIS 2.4;
+                MODEL Inventory (en) AT "https://example.org/original" VERSION "1" =
+                  TOPIC Data = CLASS Item = label : TEXT; END Item; END Data;
+                END Inventory.
+                MODEL Survey (en) AT "https://example.org/survey" VERSION "1" =
+                  TOPIC Data = CLASS Item = title : TEXT; END Item; END Data;
+                END Survey.
+                """);
+        var choices = corrected(plan, "/* context */ SELECT COUNT(*) FROM Item");
+        assertEquals(List.of("/* context */ SELECT COUNT(*) FROM Inventory.Data.Item",
+                "/* context */ SELECT COUNT(*) FROM Survey.Data.Item",
+                "/* context */ USING Inventory SELECT COUNT(*) FROM Item",
+                "/* context */ USING Survey SELECT COUNT(*) FROM Item"), choices);
+        var constrained = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT COUNT(*) FROM Item i WHERE i IS OF Item", 5));
+        assertEquals(2, constrained.corrections().size());
+        assertTrue(constrained.corrections().stream().noneMatch(c -> c.title().startsWith("USING")));
     }
 
     private static TransferPlan topics() throws Exception {
