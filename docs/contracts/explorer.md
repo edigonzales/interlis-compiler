@@ -222,3 +222,13 @@ Zeitwerte haben nun Java-Zeittypen. Aufrufer mit vollständigen Enum-Switches
 müssen diese Fälle ergänzen. Die IQL-Syntax wird erweitert. Das Modul ist kein
 Bestandteil der veröffentlichten Compiler-API. Deren Vertragsversion sowie
 die Versionen von Diagnosekatalog und Bridge bleiben unverändert.
+
+## IQL-Diagnostik
+
+Die Bindung erzeugt kontextbezogene Hinweise aus dem Transferplan. Dieselben
+Quellen, übertragbaren Attribute und effektiven Rollen stehen der
+Autovervollständigung zur Verfügung. Die Ähnlichkeitssuche läuft nur nach
+einem Fehler und nennt höchstens fünf Alternativen in deterministischer
+Reihenfolge. Der Datenbestand beeinflusst die Auswahl nie. Für die
+maschinelle Auswertung dienen Diagnosecode und halboffener UTF-16-Bereich.
+Der englische Meldungstext kann sich ändern.

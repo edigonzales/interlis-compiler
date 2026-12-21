@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 import static guru.interlis.explorer.IqlModel.shortName;
 import static guru.interlis.explorer.IqlSyntax.*;
@@ -81,6 +80,8 @@ final class IqlBinder {
     private final IqlModel model;
     private final Map<Path, BoundPath> paths = new HashMap<>();
 
+    private IqlDiagnostics diagnostics;
+
     IqlBinder(IqlModel model) { this.model = model; }
 
     private ObjectDescriptor source(Path path) {
@@ -88,11 +89,7 @@ final class IqlBinder {
         if (matches.isEmpty() && model.unsupportedView(path.name())) {
             throw path.first().error("Unsupported INTERLIS view " + path.name());
         }
-        if (matches.isEmpty()) throw path.first().error("Unknown class or association " + path.name());
-        if (matches.size() != 1) {
-            var names = matches.stream().map(t -> t.name().declared().toString()).sorted().collect(Collectors.joining(", "));
-            throw path.first().error("Ambiguous class or association " + path.name() + ": " + names);
-        }
+        if (matches.size() != 1) throw diagnostics.source(path, matches, null);
         return matches.getFirst();
     }
 
@@ -136,6 +133,7 @@ final class IqlBinder {
     }
 
     Bound bind(Query query) {
+        diagnostics = new IqlDiagnostics(model, query);
         var source = source(query.source());
         var root = query.alias() == null ? query.source().last() : query.alias();
         var input = input(source, root, query.expansions());
@@ -162,9 +160,6 @@ final class IqlBinder {
         }
         boolean aggregate = grouped || selections.stream().anyMatch(s -> containsAggregate(s.expression()));
         if (grouped && selections.stream().anyMatch(Selection::wildcard)) throw root.error("GROUP BY requires explicit SELECT columns");
-        if (aggregate && !grouped && !query.order().isEmpty()) {
-            throw anchor(query.order().getFirst().expression()).error("ORDER BY is unavailable for a single aggregate row");
-        }
         var columns = new ArrayList<Projection>();
         for (var selection : selections) {
             var token = anchor(selection.expression());
@@ -172,7 +167,7 @@ final class IqlBinder {
             boolean geometry = selection.geometry() || !selection.wildcard() && type.kind() == Kind.GEOMETRY;
             if (geometry && type.kind() != Kind.GEOMETRY) throw token.error("GEOMETRY requires a geometry attribute");
             if ((aggregate || query.distinct()) && !type.scalar()) throw token.error("Expected a scalar projection");
-            if (aggregate && !grouped && !containsAggregate(selection.expression())) throw token.error("Expected a grouping key");
+            if (aggregate && !grouped && !containsAggregate(selection.expression())) throw diagnostics.grouping(token);
             columns.add(new Projection(selection, type, geometry));
         }
         if (query.filter() != null) {
@@ -212,6 +207,9 @@ final class IqlBinder {
             having = aliases(scope, query.having().condition(), columns, true);
             predicate(scope, having);
             requireGrouped(having, groups);
+        }
+        if (aggregate && !grouped && !query.order().isEmpty()) {
+            throw anchor(query.order().getFirst().expression()).error("ORDER BY is unavailable for a single aggregate row");
         }
         var order = new ArrayList<Ordering>();
         for (var sort : query.order()) {
@@ -274,7 +272,7 @@ final class IqlBinder {
             operands.forEach(arg -> requireGrouped(arg, groups));
             return;
         }
-        throw anchor(expression).error("Selected values must appear in GROUP BY");
+        throw anchor(expression).error("Selected values must appear in GROUP BY. Include the missing key or use GROUP BY ALL");
     }
 
     private static int aliasIndex(List<Projection> columns, Expression expression) {
@@ -359,10 +357,10 @@ final class IqlBinder {
             Token token = path.segments().get(i);
             var owner = type.row();
             if (owner == null) {
-                if (i == 0) throw token.error("Use THIS for a scalar element or qualify an outer attribute");
+                if (i == 0) throw diagnostics.scalarElement(token, scope.aliases().keySet());
                 var previous = path.segments().get(i - 1);
                 if (type.role() != null && type.role().multiple() || type.value() instanceof CollectionType) {
-                    throw previous.error("Use EXISTS or EXPAND for a multi-valued path");
+                    throw diagnostics.collection(path, i - 1, type);
                 }
                 if (type.role() == null && type.value() == null) throw previous.error("This value has no members");
                 owner = (type.role() == null ? model.target(type.value()) : model.target(type.role()))
@@ -371,8 +369,8 @@ final class IqlBinder {
             var member = model.member(owner, token.text()).orElse(null);
             if (member == null) {
                 boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(token.text()));
-                throw token.error((ambiguous ? "Ambiguous" : "Unknown") + " member " + token.text()
-                        + " on " + owner.name().declared());
+                if (ambiguous) throw token.error("Ambiguous member " + token.text() + " on " + owner.name().declared());
+                throw diagnostics.member(owner, token, i == 0 ? scope.aliases().keySet() : List.of());
             }
             steps.add(member);
             type = switch (member) {
@@ -383,7 +381,7 @@ final class IqlBinder {
                 boolean ordered = type.role() == null ? type.value() instanceof CollectionType collection
                         && collection.collectionKind() == CollectionKind.LIST
                         : type.role().multiple() && type.role().target().role().ordered();
-                if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role");
+                if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role. Use EXPAND or a collection filter instead");
                 indices.put(steps.size() - 1, position.index());
                 type = element(type, token, false);
             } else if (path.selectors().get(i) instanceof ElementFilter selector) {
@@ -592,8 +590,10 @@ final class IqlBinder {
                 var related = model.relatedSources(owner);
                 var matches = candidates.stream().filter(related::contains).toList();
                 if (matches.size() != 1) {
-                    String message = candidates.isEmpty() ? "Unknown" : matches.isEmpty() ? "Unrelated" : "Ambiguous";
-                    throw test.type().last().error(message + " class or association " + test.type().name());
+                    if (matches.isEmpty() && !candidates.isEmpty()) {
+                        throw test.type().last().error("Unrelated class or association " + test.type().name());
+                    }
+                    throw diagnostics.source(test.type(), matches, related);
                 }
                 classes.put(test, test.only() ? matches : model.descendants(matches.getFirst()));
             }
@@ -616,7 +616,7 @@ final class IqlBinder {
                 Type right = c.right() instanceof Literal ? null : checkScalar(scope, c.right());
                 if (left != null && right != null) validateComparison(left, right, c.operator());
                 var a = c.left() instanceof Literal l ? bindLiteral(l, right) : left.kind();
-                var b = c.right() instanceof Literal l ? bindLiteral(l, left) : right.kind();
+                var b = c.right() instanceof Literal l ? bindLiteral(l, left, c.operator()) : right.kind();
                 if (a != b) throw c.operator().error("Values have incompatible comparison types");
                 if ((a == Kind.ENUMERATION || a == Kind.BOOLEAN) && !List.of("=", "!=", "<>").contains(c.operator().text())) {
                     throw c.operator().error("This value type supports equality comparisons only");
@@ -634,7 +634,7 @@ final class IqlBinder {
                 var node = branch.node();
                 if (node.kind() != IqlSyntax.LiteralKind.ENUMERATION) throw node.token().error("Expected an enumeration node");
                 var options = IqlModel.branchValues(enumeration, node.value().toString());
-                if (options.isEmpty()) throw node.token().error("Unknown enumeration node #" + node.value());
+                if (options.isEmpty()) throw diagnostics.enumeration(enumeration, node, true, null);
                 branches.put(node, options);
             }
             case Between between -> {
@@ -684,6 +684,10 @@ final class IqlBinder {
     }
 
     private Kind bindLiteral(Literal literal, Type expected) {
+        return bindLiteral(literal, expected, null);
+    }
+
+    private Kind bindLiteral(Literal literal, Type expected, Token operator) {
         var token = literal.token();
         Kind kind = switch (literal.kind()) {
             case TEXT -> expected != null && temporal(expected.kind()) ? expected.kind() : Kind.TEXT;
@@ -711,7 +715,7 @@ final class IqlBinder {
         }
         if (expected != null && expected.value() instanceof EnumerationType enumeration
                 && !IqlModel.validEnumerationValue(enumeration, value.toString())) {
-            throw token.error("Unknown enumeration value #" + value);
+            throw diagnostics.enumeration(enumeration, literal, false, operator);
         }
         literals.put(literal, new LiteralValue(kind, value));
         return kind;
@@ -772,7 +776,8 @@ final class IqlBinder {
                     && model.metricUnit(numeric.range().unit().orElseThrow(), measurement.metric() == Metric.SQUARE_METRES)) {
                 return;
             }
-            throw operator.error("Spatial measurements require matching units (m or m²)");
+            throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                    "Spatial measurements require matching units (m or m²)");
         }
         TypeDescriptor left = leftBinding.value();
         TypeDescriptor right = rightBinding.value();
@@ -781,7 +786,8 @@ final class IqlBinder {
             if (other instanceof NumericType numeric && (numeric.range().unit().isPresent()
                     || numeric.range().referenceSystem().isPresent() || numeric.range().direction() != NumericDirection.NONE
                     || numeric.range().circular())) {
-                throw operator.error("A LIST position or element count can only be compared with a unitless number");
+                throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                    "A LIST position or element count can only be compared with a unitless number");
             }
         }
         if (left instanceof NumericType a && right instanceof NumericType b) {
@@ -790,15 +796,19 @@ final class IqlBinder {
             if (!leftUnit.equals(rightUnit)) {
                 if (leftUnit.isPresent() && rightUnit.isPresent()
                         && model.hasDeclaredUnitConversion(leftUnit.orElseThrow(), rightUnit.orElseThrow())) {
-                    throw operator.error("Comparing these attributes requires unit conversion. IQL comparisons require the same unit");
+                    throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                            "Comparing these attributes requires unit conversion. IQL comparisons require the same unit");
                 }
-                throw operator.error("Comparing these attributes requires matching units");
+                throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                    "Comparing these attributes requires matching units");
             }
             if (!a.range().referenceSystem().equals(b.range().referenceSystem())) {
-                throw operator.error("Comparing these attributes requires matching reference systems and axes");
+                throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                    "Comparing these attributes requires matching reference systems and axes");
             }
             if (a.range().direction() != b.range().direction() || a.range().circular() != b.range().circular()) {
-                throw operator.error("Comparing these attributes requires matching numeric directions and circularity");
+                throw diagnostics.quantities(operator, leftBinding, rightBinding,
+                    "Comparing these attributes requires matching numeric directions and circularity");
             }
         } else if (left instanceof EnumerationType a && right instanceof EnumerationType b
                 && !model.relatedEnumerations(a, b)) {

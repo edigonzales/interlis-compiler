@@ -67,7 +67,7 @@ class IqlTypedComparisonTest {
     void rejectsIncompatibleAttributesBeforeSqlExecution() {
         var plan = plan();
         Iql.compile(plan, SELECT + "AREA(shape) = area AND DISTANCE(shape, POINT(0,0)) = length", 10);
-        assertComparisonError(plan, "AREA(shape) = length", "matching units");
+        assertComparisonError(plan, "AREA(shape) = length", "matching units (m or m²). Left operand [m²], right operand [m]");
         assertComparisonError(plan, "lengthKm = DISTANCE(shape, POINT(0,0))", "matching units");
         assertComparisonError(plan, "length = duration", "matching units");
         assertComparisonError(plan, "length = lengthKm", "requires unit conversion");

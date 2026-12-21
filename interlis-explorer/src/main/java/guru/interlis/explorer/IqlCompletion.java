@@ -9,7 +9,6 @@ import guru.interlis.model.ReferenceType;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.TextType;
 import guru.interlis.model.TypeDescriptor;
-import guru.interlis.transfer.AttributeSlot;
 import guru.interlis.transfer.ObjectDescriptor;
 
 import java.util.ArrayDeque;
@@ -192,12 +191,7 @@ final class IqlCompletion {
             }
         }
         if (length == 0 && !at(cursor + 1, ".")) {
-            var byShortName = new LinkedHashMap<String, List<ObjectDescriptor>>();
-            for (var type : sources) {
-                String shortName = type.name().declared().segments().getLast();
-                byShortName.computeIfAbsent(shortName, ignored -> new ArrayList<>()).add(type);
-            }
-            for (var entry : byShortName.entrySet()) {
+            for (var entry : IqlModel.byShortName(sources).entrySet()) {
                 String name = entry.getKey();
                 var candidates = entry.getValue();
                 if (candidates.size() == 1) suggest(name, candidates.getFirst().kind().toString());
@@ -296,8 +290,7 @@ final class IqlCompletion {
             }
         }
         if (effective == null || kind == FieldKind.OBJECT_ALIAS && prefix.qualifiers().isEmpty()) return;
-        for (var slot : effective.slots()) {
-            if (!(slot instanceof AttributeSlot attr) || attr.attribute().transientAttribute()) continue;
+        for (var attr : IqlModel.attributes(effective)) {
             var type = model.type(attr);
             if (suggestAttribute(type, kind)) {
                 String description = type instanceof CollectionType collection ? collection.collectionKind().name()

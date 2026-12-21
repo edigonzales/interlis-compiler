@@ -696,3 +696,19 @@ Projektionsfehler und einen einheitlichen bekannten CRS. Räumlich unabhängige
 Bedingungen begrenzen diesen Bereich. Gleichartige AND- oder OR-Ketten
 werden gemeinsam betrachtet. Zusätzliche Klammern innerhalb einer solchen
 Kette ändern das Ergebnis der Vorprüfung nicht.
+
+## Hinweise bei Abfragefehlern
+
+IQL meldet den ersten Fehler auf Englisch. Bei einem unbekannten Namen
+berücksichtigt die Suche den aktuellen Modelltyp, seine effektiven Attribute
+und Rollen sowie sichtbare Aliase. Im Elementfilter gehört ein unqualifizierter
+Name zum Element. Ein mehrdeutiger Klassenname benötigt die Qualifikation
+mit Modell und Thema.
+
+Für `SELECT i.details.label FROM Item i` zeigt die Meldung die Kardinalität
+der LIST an. Mit `SELECT d.label FROM Item i EXPAND i.details AS d` entsteht
+eine Zeile pro Element. Zum Filtern der Besitzer eignet sich
+`WHERE EXISTS(i.details[label = 'first'])`.
+Bei einer Aufzählung mit Blattwerten prüft `IN #road` den ganzen Teilbaum.
+Bei `ALL OF` kann auch der innere Knoten selbst ein zulässiger Wert für
+`= #road` sein.

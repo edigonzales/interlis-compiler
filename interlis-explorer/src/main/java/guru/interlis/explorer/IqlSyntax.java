@@ -577,7 +577,7 @@ final class IqlSyntax {
         if (name.kind() == Kind.WORD && tokens.get(index + 1).is("(")) {
             for (var operation : Aggregate.values()) {
                 if (!takeCall(operation.name())) continue;
-                if (!aggregates) throw name.error("Group aggregates are unavailable in this expression");
+                if (!aggregates) throw name.error("Group aggregates are unavailable in this expression. Use HAVING to filter groups");
                 if (operation == Aggregate.COUNT_IF) {
                     boolean outerHaving = inHaving;
                     inHaving = false;

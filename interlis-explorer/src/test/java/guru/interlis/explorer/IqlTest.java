@@ -550,6 +550,24 @@ class IqlTest {
     }
 
     @Test
+    void explainsBindingErrorsInTheirModelAndElementContext() throws Exception {
+        var plan = plan("Reference24");
+        for (var example : Map.of(
+                "SELECT coutn FROM Item", "Did you mean count?",
+                "SELECT * FROM ITEm", "Did you mean Item?",
+                "SELECT p.itmes FROM Parent p", "Did you mean items?",
+                "SELECT p.items.count FROM Parent p", "multi-valued role with cardinality 0..*",
+                "SELECT details.label FROM Item", "LIST with cardinality 0..2",
+                "SELECT * FROM Item WHERE details.label = 'x'", "Use EXISTS",
+                "SELECT * FROM Item WHERE EXISTS(details[lable = 'x'])", "Did you mean label?",
+                "SELECT count, COUNT(*) FROM Item", "GROUP BY ALL",
+                "SELECT * FROM Item WHERE COUNT(*) > 1", "HAVING").entrySet()) {
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, example.getKey(), 10));
+            assertTrue(error.getMessage().contains(example.getValue()), error::getMessage);
+        }
+    }
+
+    @Test
     void filtersEffectiveEnumerationBranchesAndGroupsByRoot() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("    P = COORD", """
@@ -595,6 +613,10 @@ class IqlTest {
         assertEquals(List.of("u"), values(file, plan, select + "cover IS UNDEFINED"));
         assertEquals(List.of("a", "b"), values(file, plan, select + "node IN #road"));
         assertEquals(List.of("a"), values(file, plan, select + "node = #road"));
+        var branch = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, select + "cover = #road", 5));
+        assertTrue(branch.getMessage().contains("Use IN #road"), branch::getMessage);
+        var typo = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, select + "cover = #road.mian", 5));
+        assertTrue(typo.getMessage().contains("road.main"), typo::getMessage);
         assertEquals(List.of("a"), values(file, plan, select + "cover IN (#road.main)"));
         assertEquals(List.of("road"), values(file, plan, """
                 SELECT ENUM_ROOT(cover) AS cat FROM Item GROUP BY cat HAVING COUNT(*) = 3

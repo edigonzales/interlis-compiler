@@ -93,6 +93,24 @@ final class IqlModel {
         associations = plan.objects().stream().filter(type -> type.kind() == SymbolKind.ASSOCIATION).toList();
     }
 
+    static Map<String, List<ObjectDescriptor>> byShortName(List<ObjectDescriptor> sources) {
+        var names = new java.util.LinkedHashMap<String, List<ObjectDescriptor>>();
+        for (var type : sources) {
+            names.computeIfAbsent(type.name().declared().last(), ignored -> new ArrayList<>()).add(type);
+        }
+        return names;
+    }
+
+    static List<AttributeSlot> attributes(ObjectDescriptor owner) {
+        return owner.slots().stream().filter(AttributeSlot.class::isInstance).map(AttributeSlot.class::cast)
+                .filter(slot -> !slot.attribute().transientAttribute()).toList();
+    }
+
+    String symbolName(SymbolId id) {
+        return plan.schema().semanticGraph().symbol(id).map(s -> s.bindingName().orElse(s.name().value()))
+                .orElse("unknown");
+    }
+
     List<ObjectDescriptor> sources() { return matchingSources(null); }
 
     private static boolean matches(QualifiedName name, String requested) {
@@ -131,6 +149,12 @@ final class IqlModel {
                 || derives(owner, candidate.symbol())).toList();
     }
 
+    static boolean selectable(EnumerationType type, int index) {
+        var values = type.values();
+        return type.treeValues() || index + 1 == values.size()
+                || !values.get(index + 1).path().startsWith(values.get(index).path() + ".");
+    }
+
     static boolean validEnumerationValue(EnumerationType type, String name) {
         return type.values().stream().anyMatch(option -> option.path().equals(name))
                 && (type.treeValues() || type.values().stream().noneMatch(option -> option.path().startsWith(name + ".")));
@@ -144,7 +168,7 @@ final class IqlModel {
         for (int i = 0; i < values.size(); i++) {
             var path = values.get(i).path();
             if (!path.equals(node) && !path.startsWith(node + ".")) continue;
-            if (type.treeValues() || i + 1 == values.size() || !values.get(i + 1).path().startsWith(path + ".")) {
+            if (selectable(type, i)) {
                 result.add(path);
             }
         }
