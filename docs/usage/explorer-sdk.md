@@ -166,3 +166,10 @@ static String apply(String original, Iql.Correction selected) {
 Alle Änderungen einer Alternative gehören zusammen. So kann IQL einen
 Pfad in SELECT kürzen und zugleich EXPAND ergänzen. Kompiliere den neuen
 Text mit denselben Parametern erneut. Es können weitere Fehler vorliegen.
+
+## Hierarchie abfragen
+
+Für `SELECT ENUM_LEVEL(art, :level), ENUM_DEPTH(art) FROM Item` bindet
+`QueryOptions.defaults().withParameters(Map.of("level", 2))` die zweite
+Ebene. Lies den Pfad mit `getString(0)` und die Tiefe mit `getDecimal(1)`.
+Beide können bei fehlendem Eingangswert null sein.

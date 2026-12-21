@@ -311,7 +311,7 @@ final class IqlBinder {
                     m.point() == null ? List.of() : List.of(m.point()));
         }
         if (expression instanceof Function f) {
-            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), List.of());
+            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), f.level() == 0 ? List.of() : List.of(f.level()));
         }
         return new Key("", paths.get((Path) expression), List.of());
     }
@@ -486,9 +486,9 @@ final class IqlBinder {
             return aggregateType(operation, path(scope, fn.path(), PathUse.ELEMENT_AGGREGATE), fn.path().last());
         }
         var type = path(scope, fn.path(), fn.name().is("ELEMENT_COUNT") ? PathUse.COLLECTION : PathUse.VALUE);
-        if (fn.name().is("ENUM_ROOT")) {
-            if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error("ENUM_ROOT requires an enumeration");
-            return Type.computed(Kind.TEXT);
+        if (fn.enumeration()) {
+            if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error(fn.name().text() + " requires an enumeration");
+            return Type.computed(fn.name().is("ENUM_DEPTH") ? Kind.NUMBER : Kind.TEXT);
         }
         if (fn.name().is("STATE")) {
             if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");

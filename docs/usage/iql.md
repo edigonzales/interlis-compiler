@@ -59,7 +59,9 @@ term        = path | aggregate | literal | "(" value ")"
               | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
               | COALESCE "(" value "," value {"," value} ")"
               | (DATE | YEAR | MONTH | DAY) "(" value ")"
-              | (TID | OID | BID | CLASSNAME | STATE | ENUM_ROOT) "(" path ")"
+              | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
+              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH) "(" path ")"
+              | ENUM_LEVEL "(" path "," (integer | parameter) ")"
               | ELEMENT_COUNT "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
@@ -478,7 +480,34 @@ Einträge. Ein Blatt trifft sich selbst. Bei `ALL OF` zählt auch der
 Knoten selbst. `=` und `IN (...)` vergleichen weiterhin einzelne Werte.
 Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
 undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
-`ENUM_ROOT` liefert das erste Segment als Text, bei NULL wieder NULL.
+
+### Hierarchie einer Aufzählung auswerten
+
+Für den Wert `#humusiert.Intensivkultur.Reben` liefern die Funktionen
+folgende Ergebnisse.
+
+| Ausdruck | Ergebnis |
+|---|---|
+| `ENUM_ROOT(art)` | `humusiert` |
+| `ENUM_NAME(art)` | `Reben` |
+| `ENUM_PARENT(art)` | `humusiert.Intensivkultur` |
+| `ENUM_DEPTH(art)` | 3 |
+| `ENUM_LEVEL(art, 2)` | `humusiert.Intensivkultur` |
+
+Die Tiefe ist eine Zahl, die Pfade sind Texte ohne `#`. Die Wurzel hat
+Tiefe 1 und keinen Elternknoten, daher ergibt `ENUM_PARENT` dort NULL.
+`ENUM_LEVEL(art, 1)` entspricht `ENUM_ROOT(art)`. Die Ebene ist eine positive
+ganze Zahl bis 2’147’483’647, auch als Parameter. Bei kürzeren Pfaden bleibt
+der vollständige Wert erhalten. Dekodierbare modellfremde Pfade lassen sich
+ebenfalls untersuchen. Fehlende, undefinierte und nicht projizierbare Werte
+ergeben NULL.
+
+```sql
+SELECT ENUM_LEVEL(Bodenbedeckungsart, 2) AS Kategorie, COUNT(*) AS Anzahl
+FROM Bodenbedeckung
+GROUP BY ALL
+ORDER BY Anzahl DESC
+```
 
 ```sql
 SELECT COUNT(*) FROM Bodenbedeckung WHERE Bodenbedeckungsart IN #befestigt

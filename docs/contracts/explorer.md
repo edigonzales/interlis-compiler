@@ -240,3 +240,11 @@ sich nicht. Der Host entscheidet über die Anwendung jeweils einer Alternative
 und kompiliert den geänderten Text erneut. Die Erweiterung ist additiv.
 Konstruktoren, Diagnosecodes, Projektionsversion 4 und veröffentlichte
 Compilerverträge bleiben unverändert.
+
+## Hierarchische Aufzählungspfade
+
+Der Binder prüft den effektiven Aufzählungstyp. Die Ebene von `ENUM_LEVEL`
+gehört zur Identität des Ausdrucks. Die Hierarchiefunktionen lesen den
+übertragenen Pfad aus der Skalarprojektion, auch bei einem unbekannten
+Modellwert. Das Ergebnis ist berechnet und besitzt keine eigene
+Wertvorkommensidentität. Die Projektion bleibt auf Version 4.

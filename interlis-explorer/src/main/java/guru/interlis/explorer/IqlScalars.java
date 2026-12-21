@@ -16,15 +16,32 @@ final class IqlScalars {
 
     IqlScalars(IqlSql sql) { this.sql = sql; }
 
+    private static Computed enumeration(IqlSyntax.Function function, String input) {
+        String parts = "string_split(" + input + ", '.')";
+        if (function.name().is("ENUM_DEPTH")) {
+            return new Computed(Kind.NUMBER, "array_length(" + parts + ")::VARCHAR");
+        }
+        String value = switch (function.name().text().toUpperCase(Locale.ROOT)) {
+            case "ENUM_ROOT" -> "split_part(" + input + ", '.', 1)";
+            case "ENUM_NAME" -> "split_part(" + input + ", '.', -1)";
+            case "ENUM_PARENT" -> "CASE WHEN contains(" + input + ", '.') THEN array_to_string(list_slice("
+                    + parts + ", 1, -2), '.') END";
+            case "ENUM_LEVEL" -> function.level() == 1 ? "split_part(" + input + ", '.', 1)"
+                    : "array_to_string(list_slice(" + parts + ", 1, " + function.level() + "), '.')";
+            default -> throw new IllegalStateException("Unknown enumeration function");
+        };
+        return new Computed(Kind.TEXT, value);
+    }
+
     Binding function(Scope scope, IqlSyntax.Function function) {
         var operation = function.elementAggregate();
         if (operation != null) {
             return scope.elementAggregates.computeIfAbsent(IqlBinder.key(function, sql.bound.paths()),
                     ignored -> elementAggregate(scope, function.path(), operation));
         }
-        if (function.name().is("ENUM_ROOT")) {
+        if (function.enumeration()) {
             var input = sql.scalar(scope, sql.resolve(scope, function.path()), function.path().last());
-            return new Computed(Kind.TEXT, "split_part(" + input.sql() + ", '.', 1)");
+            return enumeration(function, input.sql());
         }
         if (function.name().is("STATE")) {
             var field = sql.resolve(scope, function.path());

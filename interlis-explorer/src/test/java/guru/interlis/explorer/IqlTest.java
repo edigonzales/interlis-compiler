@@ -662,6 +662,9 @@ class IqlTest {
         assertEquals(List.of("b"), values(file, plan, select + "cover IN #road.side"));
         assertEquals(List.of("d"), values(file, plan, select + "cover NOT IN #road"));
         assertEquals(List.of("u"), values(file, plan, select + "cover IS UNDEFINED"));
+        assertEquals(java.util.Collections.singletonList(null), values(file, plan,
+                "SELECT ENUM_DEPTH(cover) FROM Item WHERE cover IS UNDEFINED"));
+        assertEquals(List.of("road"), values(file, plan, "SELECT ENUM_PARENT(node) FROM Item WHERE node = #road.side"));
         assertEquals(List.of("a", "b"), values(file, plan, select + "node IN #road"));
         assertEquals(List.of("a"), values(file, plan, select + "node = #road"));
         var branch = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, select + "cover = #road", 5));
@@ -688,6 +691,66 @@ class IqlTest {
                 "count IN #road", "ENUM_ROOT(count) = 'road'")) {
             assertEquals(Iql.Code.BINDING, assertThrows(Iql.QueryException.class,
                     () -> Iql.compile(plan, select + wrong, 20)).code());
+        }
+    }
+
+    @Test
+    void navigatesEnumerationLevelsIncludingUnknownPathsAndRepeatedLeafNames() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = COORD", "    Cover = (road(side(north),main),park(north),water);\n    P = COORD")
+                .replace("    label :", "    art : Cover; label :")
+                .replace("      required :", "      cover : Cover; required :"));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>", """
+                <Item i:tid="a"><cover>road.side.north</cover>
+                  <details><Detail><art>park.north</art></Detail></details></Item>
+                <Item i:tid="b"><cover>water</cover></Item>
+                <Item i:tid="c"><cover>unknown.path</cover></Item>
+                <Item i:tid="d"><cover>park.north</cover></Item>
+                </Data>
+                """));
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("""
+                     SELECT ENUM_DEPTH(cover), ENUM_NAME(cover), ENUM_PARENT(cover),
+                            ENUM_LEVEL(cover, :level), ENUM_LEVEL(cover, 1), ENUM_LEVEL(cover, 9)
+                     FROM Item
+                     """, QueryOptions.defaults().withParameters(Map.of("level", 2)), RUN)) {
+            assertTrue(rows.next());
+            for (int i = 0; i < 6; i++) assertNull(rows.getObject(i));
+            assertTrue(rows.next());
+            assertEquals(new BigDecimal("3"), rows.getDecimal(0));
+            assertEquals("north", rows.getString(1));
+            assertEquals("road.side", rows.getString(2));
+            assertEquals("road.side", rows.getString(3));
+            assertEquals("road", rows.getString(4));
+            assertEquals("road.side.north", rows.getString(5));
+            assertTrue(rows.next());
+            assertEquals("water", rows.getString(1));
+            assertNull(rows.getObject(2));
+            assertEquals("water", rows.getString(3));
+            assertTrue(rows.next());
+            assertEquals("unknown", rows.getString(2));
+            assertEquals("path", rows.getString(1));
+        }
+        assertEquals(List.of("north"), values(file, plan,
+                "SELECT ENUM_NAME(cover) FROM Item GROUP BY ALL HAVING COUNT(*) = 2"));
+        assertEquals(List.of("a"), values(file, plan, """
+                SELECT TID(i) FROM Item i WHERE EXISTS(details[ENUM_DEPTH(art) > 1])
+                    AND ALL(details WHERE ENUM_PARENT(art) = 'park')
+                """));
+        assertEquals(List.of("1"), values(file, plan, """
+                SELECT COUNT_IF(ENUM_LEVEL(cover, 1) <> ENUM_LEVEL(cover, 2) AND ENUM_DEPTH(cover) > 2) FROM Item
+                """));
+        for (String level : List.of("0", "-1", "1.1", "2147483648", "'2'")) {
+            var query = "SELECT ENUM_LEVEL(cover, " + level + ") FROM Item";
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+            assertEquals(level, query.substring(error.start(), error.end()));
+        }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT ENUM_LEVEL(cover, :n) FROM Item",
+                5, Map.of("n", new BigDecimal("1.2"))));
+        for (var fn : List.of("ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL")) {
+            var fields = completionTexts(plan, "SELECT " + fn + "(i.|) FROM Item i");
+            assertTrue(fields.contains("cover"));
+            assertFalse(fields.contains("count"));
         }
     }
 

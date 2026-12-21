@@ -210,7 +210,7 @@ final class IqlCompletion {
             if (at(function, "YEAR") || at(function, "MONTH") || at(function, "DAY") || at(function, "DATE")) {
                 return FieldKind.CALENDAR;
             }
-            if (at(function, "ENUM_ROOT")) return FieldKind.ENUMERATION;
+            if (IqlSyntax.ENUM_FUNCTIONS.stream().anyMatch(name -> at(function, name))) return FieldKind.ENUMERATION;
             if (at(function, "AREA")) return FieldKind.SURFACE;
             if (at(function, "LENGTH")) return FieldKind.LINE;
             if (at(function, "DISTANCE")) return FieldKind.GEOMETRY;
