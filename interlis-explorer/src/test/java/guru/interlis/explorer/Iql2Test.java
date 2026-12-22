@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static guru.interlis.explorer.IqlTest.completionTexts;
 import static guru.interlis.explorer.IqlTest.fixture;
 import static guru.interlis.explorer.IqlTest.plan;
 import static org.junit.jupiter.api.Assertions.*;
@@ -100,6 +101,35 @@ class Iql2Test {
         }
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
                 "SELECT SUM(count) AS n FROM Item WHERE DEFINED(n)", 10));
+    }
+
+    @Test
+    void completesOnlyCompatibleArgumentsAndAliasesAtTheUseSite() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("count : 0..10;", "count : 0..10; scores : BAG OF 0..10; art : (red, blue);"));
+        assertEquals(List.of("details"), completionTexts(plan, "SELECT INTERLIS.elementCount(|) FROM Item"));
+        assertEquals(List.of("items"), completionTexts(plan, "SELECT INTERLIS.objectCount(|) FROM Parent"));
+        assertTrue(completionTexts(plan, "SELECT INTERLIS.objectCount(|) FROM Item").isEmpty());
+        assertTrue(completionTexts(plan, "SELECT ELEMENT_COUNT(|) FROM Item").containsAll(List.of("details", "scores")));
+        assertEquals(List.of("category"), completionTexts(plan, "SELECT art AS category, ENUM_ROOT(cat|) FROM Item"));
+        assertEquals(List.of("red"), completionTexts(plan, "SELECT art AS category FROM Item WHERE category == #r|"));
+        assertEquals(List.of("geom"), completionTexts(plan, "SELECT shape AS geom, AREA(ge| FROM Item"));
+        assertTrue(completionTexts(plan, "SELECT shape AS geom, LENGTH(ge|) FROM Item").isEmpty());
+        assertEquals(List.of("copied"), completionTexts(plan, "SELECT count AS copied, STATE(cop|) FROM Item"));
+        assertTrue(completionTexts(plan, "SELECT count / 2 AS half FROM Item WHERE half IS |").isEmpty());
+        assertTrue(completionTexts(plan, "SELECT count / 2 AS half, STATE(hal|) FROM Item").isEmpty());
+        assertEquals(List.of("half"), completionTexts(plan, "SELECT count / 2 AS half FROM Item WHERE DEFINED(hal|)"));
+        String text = "SELECT cou FROM Item";
+        var count = Iql.complete(plan, text, text.indexOf(" FROM")).stream()
+                .filter(c -> c.text().equals("count")).findFirst().orElseThrow();
+        assertTrue(count.description().contains("0..10"), count.description());
+        assertEquals("cou", text.substring(count.start(), count.end()));
+        for (var fn : List.of("AREA", "ENUM_ROOT", "INTERLIS.objectCount")) {
+            var query = "SELECT count AS copied, " + fn + "(copied) FROM Item";
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+            assertEquals(query.lastIndexOf("copied"), error.start());
+            assertEquals("copied", query.substring(error.start(), error.end()));
+        }
     }
 
     @Test

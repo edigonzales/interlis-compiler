@@ -168,6 +168,13 @@ final class IqlCatalog {
                 text("unit"), text("target"), text("declared_in"), flag("inherited"), flag("ordered"), flag("navigable"));
     }
 
+    String description(IqlModel.Member member) {
+        var target = targetName(member);
+        if (member instanceof IqlModel.Attribute attr) return typeName(attr.slot(), attr.type(), target);
+        var end = ((IqlModel.Role) member).target().role();
+        return "Role → " + targetType(target, end.targetRoots(), "ROLE") + " {" + cardinality(end.cardinality()) + "}";
+    }
+
     private void describeMember(ObjectDescriptor owner, IqlModel.Member member) {
         TransferSlot slot = member.transferSlot();
         String target = targetName(member);

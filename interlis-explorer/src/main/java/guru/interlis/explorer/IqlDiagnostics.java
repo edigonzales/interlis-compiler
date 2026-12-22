@@ -79,6 +79,10 @@ record IqlDiagnostics(IqlModel model, String text) {
     }
 
     QueryException member(ObjectDescriptor owner, Token token, Collection<String> aliases) {
+        return member(owner, token, aliases, false);
+    }
+
+    QueryException member(ObjectDescriptor owner, Token token, Collection<String> aliases, boolean selectAliases) {
         var candidates = new ArrayList<>(aliases);
         IqlModel.attributes(owner).forEach(a -> candidates.add(IqlModel.shortName(a)));
         model.roles(owner).forEach(r -> candidates.add(IqlModel.shortName(r.target())));
@@ -88,7 +92,8 @@ record IqlDiagnostics(IqlModel model, String text) {
             if (!seen.add(name) && !aliases.contains(name)) ambiguous.add(name);
         }
         candidates.removeAll(ambiguous);
-        return suggest(token, token.end(), "Unknown member " + token.text() + " on " + owner.name().declared(),
+        String message = selectAliases ? "Unknown attribute or SELECT alias " : "Unknown member ";
+        return suggest(token, token.end(), message + token.text() + " on " + owner.name().declared(),
                 token.text(), candidates);
     }
 

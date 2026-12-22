@@ -343,6 +343,12 @@ Pfadprüfung und der Ergebnisprüfung. Berechnete Skalare und Katalogfelder
 sind bei NULL oder leerem Text undefiniert. Ausdrucksfehler werden
 weitergegeben. Die Prüfung erzeugt keine zusätzlichen Transferzustände.
 
+Die Autovervollständigung nutzt die Argumentprüfungen des Binders und
+Typbeschreibungen des Katalogs. Sie kann vollständige frühere SELECT-Spalten
+mit der aktuellen Quelle separat binden. Dafür sind weder eine vollständige
+Abfrage noch ein Store nötig. Diagnose- und Ersetzungsbereiche beziehen
+sich auf die aktuelle Eingabe. Die öffentliche Completion-API bleibt gleich.
+
 ### Bestandsstatistiken
 
 SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan

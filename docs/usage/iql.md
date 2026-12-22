@@ -1092,6 +1092,21 @@ Bedingungen begrenzen diesen Bereich. Gleichartige AND- oder OR-Ketten
 werden gemeinsam betrachtet. Zusätzliche Klammern innerhalb einer solchen
 Kette ändern das Ergebnis der Vorprüfung nicht.
 
+## Autovervollständigung
+
+Die Vorschläge verwenden den aktuellen Modellkontext und den erwarteten
+Argumenttyp. Für `INTERLIS.elementCount(` schlägt IQL bei Grundstueck
+die Strukturensammlung Textposition vor. Für `INTERLIS.objectCount(`
+erscheinen Liegenschaft, SelbstaendigesDauerndesRecht und Bergwerk.
+Bei allgemeinen Funktionen können auch Zwischenpfade zum Weiterführen
+mit `->` erscheinen. Die Beschreibung enthält nach Möglichkeit Wertebereich,
+Einheit, Typ oder Rollenziel mit Kardinalität.
+
+Vollständige frühere SELECT-Spalten liefern typisierte Aliasvorschläge.
+Fehlt einer Spalte noch der Typ, etwa bei einem unbekannten Parameter,
+bleiben die Modellattribute verfügbar. Die verbindliche Prüfung erfolgt
+beim Binden der vollständigen Abfrage.
+
 ## Hinweise bei Abfragefehlern
 
 IQL meldet den ersten Fehler auf Englisch. Bei einem unbekannten Namen

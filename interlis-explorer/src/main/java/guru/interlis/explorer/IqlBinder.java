@@ -37,6 +37,33 @@ final class IqlBinder {
         boolean scalar() { return kind != Kind.GEOMETRY && kind != Kind.OBJECT && kind != Kind.VALUE; }
     }
 
+    /** Shared checks for bound arguments and unfinished argument lists in completion. */
+    enum Argument {
+        ANY, COLLECTION, STRUCTURES, ROLE_TARGETS, ELEMENT, NUMBER, EXTREMUM, CALENDAR,
+        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, ENUMERATION, ORIGINAL;
+
+        boolean accepts(IqlModel model, Type type) {
+            return switch (this) {
+                case ANY -> true;
+                case ORIGINAL -> type.row() == null;
+                case STRUCTURES -> type.value() instanceof CollectionType list
+                        && model.type(list.elementType()) instanceof StructureValueType;
+                case ROLE_TARGETS -> type.role() != null && model.collectionTarget(type.role()).isPresent();
+                case COLLECTION, ELEMENT -> type.value() instanceof CollectionType || ROLE_TARGETS.accepts(model, type);
+                case NUMBER -> type.kind() == Kind.NUMBER;
+                case EXTREMUM -> type.kind() == Kind.NUMBER || temporal(type.kind());
+                case CALENDAR -> type.kind() == Kind.DATE || type.kind() == Kind.DATETIME;
+                case GEOMETRY -> type.kind() == Kind.GEOMETRY;
+                case SURFACE -> type.value() != null && IqlModel.isSurface(type.value());
+                case LINE -> type.value() instanceof GeometryType && !IqlModel.isSurface(type.value());
+                case OBJECT_ALIAS -> type.row() != null && type.row().kind() != SymbolKind.STRUCTURE
+                        || type.role() != null && !type.role().multiple() || type.value() instanceof ReferenceType;
+                case TEXT -> type.kind() == Kind.TEXT;
+                case ENUMERATION -> type.value() instanceof EnumerationType;
+            };
+        }
+    }
+
     // The tokens identify the predicate (including parameter names) independently of source offsets.
     record BoundFilter(int step, Type element, ElementFilter syntax) {
         @Override public boolean equals(Object other) {
@@ -174,6 +201,33 @@ final class IqlBinder {
         return new Input(scope, navigable);
     }
 
+    /** Bind only complete earlier columns. Completion must work before WHERE or GROUP BY is complete. */
+    List<Projection> completionColumns() {
+        var root = syntax.alias() == null ? syntax.source().last() : syntax.alias();
+        var scope = input(source(syntax.source()), root, syntax.expansions()).scope();
+        return projections(scope, syntax.selections().stream().filter(s -> !s.wildcard()).toList());
+    }
+
+    private List<Projection> projections(Scope scope, List<Selection> selections) {
+        var columns = new ArrayList<Projection>();
+        for (var selection : selections) {
+            var value = selection.expression();
+            if (!columns.isEmpty() && !selection.wildcard()) {
+                value = aliases(scope, value, columns, Clause.SELECT);
+                selection = new Selection(value, selection.alias(), selection.geometry(), false);
+            }
+            var token = anchor(value);
+            int weight = weight(value);
+            var type = expression(scope, value);
+            boolean geometry = selection.geometry() || !selection.wildcard() && type.kind() == Kind.GEOMETRY;
+            if (geometry && type.kind() != Kind.GEOMETRY) throw token.error("GEOMETRY requires a geometry attribute");
+            var bound = new BoundExpression(value, type, token, containsAggregate(value), weight);
+            selected.put(value, bound);
+            columns.add(new Projection(selection, bound, geometry));
+        }
+        return columns;
+    }
+
     Bound bind() {
         var query = syntax;
         var source = catalog == null ? source(query.source()) : null;
@@ -209,22 +263,7 @@ final class IqlBinder {
                 selections.addAll(star(type.row(), alias, alias));
             } else selections.add(selection);
         }
-        var columns = new ArrayList<Projection>();
-        for (var selection : selections) {
-            var value = selection.expression();
-            if (!columns.isEmpty() && !selection.wildcard()) {
-                value = aliases(scope, value, columns, Clause.SELECT);
-                selection = new Selection(value, selection.alias(), selection.geometry(), false);
-            }
-            var token = anchor(value);
-            int weight = weight(value);
-            var type = expression(scope, value);
-            boolean geometry = selection.geometry() || !selection.wildcard() && type.kind() == Kind.GEOMETRY;
-            if (geometry && type.kind() != Kind.GEOMETRY) throw token.error("GEOMETRY requires a geometry attribute");
-            var bound = new BoundExpression(value, type, token, containsAggregate(value), weight);
-            selected.put(value, bound);
-            columns.add(new Projection(selection, bound, geometry));
-        }
+        var columns = projections(scope, selections);
         if (query.groupAll() != null) grouping = columns.stream().map(Projection::value)
                 .filter(value -> !value.aggregate()).map(BoundExpression::expression).toList();
         boolean grouped = !grouping.isEmpty();
@@ -305,7 +344,16 @@ final class IqlBinder {
             case Between b -> new Between(resolve.apply(b.value()), b.lower(), b.upper(), b.negated());
             case Arithmetic a -> new Arithmetic(a.operator(), resolve.apply(a.left()),
                     a.right() == null ? null : resolve.apply(a.right()), a.scale());
-            case Call c -> new Call(c.name(), c.arguments().stream().map(resolve).toList(), c.level());
+            case Call c -> {
+                var arguments = c.arguments().stream().map(resolve).toList();
+                if (c.enumeration()) {
+                    var alias = selected.get(arguments.getFirst());
+                    if (alias != null && !Argument.ENUMERATION.accepts(model, alias.type())) {
+                        throw anchor(c.arguments().getFirst()).error(c.name().text() + " requires an enumeration value");
+                    }
+                }
+                yield new Call(c.name(), arguments, c.level());
+            }
             case TextSearch t -> new TextSearch(resolve.apply(t.value()), t.text(), t.prefix());
             case Defined d -> new Defined(resolve.apply(d.value()));
             case Test t -> new Test(pathArgument(t.path(), resolve, t.state().name()), t.state(), t.negated());
@@ -325,7 +373,16 @@ final class IqlBinder {
                         && (syntax.alias() != null || !scope.implicit().equals(p.name()))
                         || hasMember(scope, p.name()))) yield p;
                 int index = aliasIndex(columns, p);
-                if (index < 0) yield p;
+                if (index < 0) {
+                    if (catalog == null && p.segments().size() == 1 && p.selectors().isEmpty()
+                            && !p.first().is("THIS") && !scope.aliases().containsKey(p.name()) && !hasMember(scope, p.name())
+                            && columns.stream().anyMatch(c -> c.selection().alias() != null)) {
+                        var names = new ArrayList<>(scope.aliases().keySet());
+                        for (var c : columns) if (c.selection().alias() != null) names.add(c.selection().alias().text());
+                        throw diagnostics.member(scope.aliases().get(scope.implicit()).row(), p.first(), names, true);
+                    }
+                    yield p;
+                }
                 var column = columns.get(index);
                 var value = column.selection().expression();
                 if ((clause == Clause.WHERE || clause == Clause.GROUP) && column.value().aggregate()) {
@@ -338,9 +395,17 @@ final class IqlBinder {
     }
 
     private static Path pathArgument(Path path, java.util.function.UnaryOperator<Expression> resolve, String operation) {
-        if (resolve.apply(path) instanceof Path original) return original;
-        throw path.last().error(operation + " requires an original attribute or role path. "
-                + "Use DEFINED to inspect a calculated value");
+        if (!(resolve.apply(path) instanceof Path original)) {
+            throw path.last().error(operation + " requires an original attribute or role path. "
+                    + "Use DEFINED to inspect a calculated value");
+        }
+        if (original == path) return original;
+        // Keep the member identity. Diagnostics and use-specific binding (e.g. element
+        // aggregation) belong to this occurrence of the alias, not the declaring column.
+        var parts = new ArrayList<>(original.segments());
+        var member = parts.removeLast();
+        parts.add(new Token(member.kind(), member.text(), path.last().start(), path.last().end()));
+        return new Path(parts, original.selectors(), original.qualification());
     }
 
     // Derive a sort key only from values already constant within the group.
@@ -560,7 +625,7 @@ final class IqlBinder {
             if (!c.name().is("COALESCE") && !c.name().is("CASE")) {
                 if (c.arguments().size() != 1) throw c.name().error("Expected one temporal argument");
                 var type = checkScalar(scope, c.arguments().getFirst());
-                if (type.kind() != Kind.DATE && type.kind() != Kind.DATETIME) throw c.name().error("Expected a date or datetime");
+                if (!Argument.CALENDAR.accepts(model, type)) throw c.name().error("Expected a date or datetime");
                 return Type.computed(c.name().is("DATE") ? Kind.DATE : Kind.NUMBER);
             }
             if (c.arguments().size() < 2) throw c.name().error("COALESCE requires at least two arguments");
@@ -621,10 +686,10 @@ final class IqlBinder {
         }
         if (expression instanceof Measurement m) {
             var type = geometry(scope, m.path());
-            if (m.name().is("AREA") && !IqlModel.isSurface(type.value())) {
+            if (m.name().is("AREA") && !Argument.SURFACE.accepts(model, type)) {
                 throw m.path().last().error("AREA requires a surface or area geometry");
             }
-            if (m.name().is("LENGTH") && (!(type.value() instanceof GeometryType) || IqlModel.isSurface(type.value()))) {
+            if (m.name().is("LENGTH") && !Argument.LINE.accepts(model, type)) {
                 throw m.path().last().error("LENGTH requires a polyline geometry");
             }
             return new Type(Kind.NUMBER, null, null, null, m.name().is("AREA") ? Metric.SQUARE_METRES : Metric.METRES);
@@ -637,19 +702,17 @@ final class IqlBinder {
         }
         var type = path(scope, fn.path(), fn.count() ? PathUse.COLLECTION : PathUse.VALUE);
         if (fn.name().is("STATE")) {
-            if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");
+            if (!Argument.ORIGINAL.accepts(model, type) && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");
             return Type.computed(Kind.TEXT);
         }
         if (fn.count()) {
-            if (fn.name().is("INTERLIS.elementCount") && (!(type.value() instanceof CollectionType list)
-                    || !(model.type(list.elementType()) instanceof StructureValueType))) {
+            if (fn.name().is("INTERLIS.elementCount") && !Argument.STRUCTURES.accepts(model, type)) {
                 throw fn.path().last().error("INTERLIS.elementCount requires a LIST or BAG of structures");
             }
-            if (fn.name().is("INTERLIS.objectCount") && type.role() == null) {
+            if (fn.name().is("INTERLIS.objectCount") && !Argument.ROLE_TARGETS.accepts(model, type)) {
                 throw fn.path().last().error("INTERLIS.objectCount requires a navigable multi-valued role");
             }
-            if (!(type.value() instanceof CollectionType)
-                    && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {
+            if (!Argument.COLLECTION.accepts(model, type)) {
                 throw fn.path().last().error("ELEMENT_COUNT requires a LIST, BAG or navigable multi-valued role");
             }
             return Type.computed(Kind.NUMBER);
@@ -658,9 +721,8 @@ final class IqlBinder {
         return Type.computed(Kind.TEXT);
     }
 
-    private static void requireObject(Type type, Path path) {
-        if (type.row() != null && type.row().kind() != SymbolKind.STRUCTURE
-                || type.role() != null && !type.role().multiple() || type.value() instanceof ReferenceType) return;
+    private void requireObject(Type type, Path path) {
+        if (Argument.OBJECT_ALIAS.accepts(model, type)) return;
         throw path.last().error("Expected an object alias, single role or reference");
     }
 
@@ -831,7 +893,7 @@ final class IqlBinder {
                 bindLiteral(between.upper(), type);
             }
             case TextSearch search -> {
-                if (checkScalar(scope, search.value()).kind() != Kind.TEXT) throw anchor(search.value()).error("Expected text");
+                if (!Argument.TEXT.accepts(model, checkScalar(scope, search.value()))) throw anchor(search.value()).error("Expected text");
             }
             case SpatialExists exists -> correlate(scope, exists);
             case All all -> {
@@ -926,7 +988,7 @@ final class IqlBinder {
 
     private Type geometry(Scope scope, Path path) {
         var type = path(scope, path);
-        if (type.kind() != Kind.GEOMETRY) throw path.last().error("Spatial search requires a geometry attribute");
+        if (!Argument.GEOMETRY.accepts(model, type)) throw path.last().error("Spatial search requires a geometry attribute");
         return type;
     }
 
