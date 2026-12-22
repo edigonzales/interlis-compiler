@@ -573,7 +573,7 @@ final class IqlSql {
         return new Scalar(kind, sql);
     }
 
-    private String knownCollection(Scope scope, Value field) {
+    String knownCollection(Scope scope, Value field) {
         String owner = field.owner() == null ? field.position() : ownerKey(field.owner());
         String known = owner + " IS NOT NULL";
         if (field.role() == null) {

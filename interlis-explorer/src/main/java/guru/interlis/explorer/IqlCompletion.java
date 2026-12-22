@@ -111,6 +111,12 @@ final class IqlCompletion {
                 return List.copyOf(matches.values());
             }
         }
+        if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
+            suggest("elementCount", "Count structures");
+            suggest("objectCount", "Count a complete set of role targets");
+            return List.copyOf(matches.values());
+        }
+        if (at(cursor - 2, "ELEMENT_COUNT") && at(cursor - 1, "(")) suggest("DISTINCT", "Distinct scalar values");
         Prefix prefix = prefix();
         if (at(statement, "SHOW")) {
             if (cursor == statement + 1) {

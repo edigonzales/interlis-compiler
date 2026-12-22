@@ -204,7 +204,8 @@ term        = path | aggregate | literal | "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
               | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" path ")"
               | ENUM_LEVEL "(" path "," (integer | ":" name) ")"
-              | ELEMENT_COUNT "(" path [elementFilter] ")"
+              | ELEMENT_COUNT "(" (DISTINCT path | path [elementFilter]) ")"
+              | ("INTERLIS.elementCount" | "INTERLIS.objectCount") "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
@@ -256,6 +257,17 @@ LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
 Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
 sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
+
+## Mengen zählen
+
+`ELEMENT_COUNT(details)` zählt erreichbare Vorkommen einschliesslich
+Duplikaten. Eine fehlende Sammlung zählt als leer. Bei unerreichbarem
+Besitzer, undefinierter oder fehlerhafter Sammlung ist die Anzahl unbekannt.
+`INTERLIS.elementCount(details)` verlangt eine LIST oder BAG von Strukturen.
+`INTERLIS.objectCount(items)` verlangt eine mehrwertige Rolle. Schon ein
+fehlerhaftes, unauflösbares oder typfremdes Linkende ergibt NULL, auch
+bei einem Filter. `ELEMENT_COUNT(DISTINCT details->label)` zählt über
+genau einen Sammlungsschritt unterschiedliche Skalarwerte ohne NULL.
 
 ## Quellen, Identität und Reihenfolge
 

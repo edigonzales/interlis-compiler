@@ -85,4 +85,21 @@ class Iql2Test {
                 Iql.compile(plan, "SELECT #true => #true => #false FROM Item", 1));
     }
 
+
+    @Test
+    void separatesStructureObjectAndDistinctCounts() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("2", "1", "1")), rows(store, """
+                    SELECT INTERLIS.elementCount(details),
+                           ELEMENT_COUNT(DISTINCT details[label == "first"]->label),
+                           INTERLIS.objectCount(parent->items) FROM Item
+                    """));
+        }
+        for (var function : List.of("INTERLIS.elementCount(parent->items)", "INTERLIS.objectCount(details)",
+                "ELEMENT_COUNT(DISTINCT details)")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + function + " FROM Item", 10));
+        }
+    }
+
 }

@@ -499,7 +499,7 @@ final class IqlBinder {
         if (operation != null) {
             return aggregateType(operation, path(scope, fn.path(), PathUse.ELEMENT_AGGREGATE), fn.path().last());
         }
-        var type = path(scope, fn.path(), fn.name().is("ELEMENT_COUNT") ? PathUse.COLLECTION : PathUse.VALUE);
+        var type = path(scope, fn.path(), fn.count() ? PathUse.COLLECTION : PathUse.VALUE);
         if (fn.enumeration()) {
             if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error(fn.name().text() + " requires an enumeration");
             return Type.computed(fn.name().is("ENUM_DEPTH") || fn.name().is("ENUM_ORDER") ? Kind.NUMBER : Kind.TEXT);
@@ -508,7 +508,14 @@ final class IqlBinder {
             if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");
             return Type.computed(Kind.TEXT);
         }
-        if (fn.name().is("ELEMENT_COUNT")) {
+        if (fn.count()) {
+            if (fn.name().is("INTERLIS.elementCount") && (!(type.value() instanceof CollectionType list)
+                    || !(model.type(list.elementType()) instanceof StructureValueType))) {
+                throw fn.path().last().error("INTERLIS.elementCount requires a LIST or BAG of structures");
+            }
+            if (fn.name().is("INTERLIS.objectCount") && type.role() == null) {
+                throw fn.path().last().error("INTERLIS.objectCount requires a navigable multi-valued role");
+            }
             if (!(type.value() instanceof CollectionType)
                     && (type.role() == null || model.collectionTarget(type.role()).isEmpty())) {
                 throw fn.path().last().error("ELEMENT_COUNT requires a LIST, BAG or navigable multi-valued role");
@@ -526,6 +533,10 @@ final class IqlBinder {
     }
 
     private static Type aggregateType(Aggregate operation, Type input, Token token) {
+        if (operation == Aggregate.COUNT) {
+            if (!input.scalar()) throw token.error("Expected a scalar element value after DISTINCT");
+            return Type.computed(Kind.NUMBER);
+        }
         boolean extrema = operation == Aggregate.MIN || operation == Aggregate.MAX;
         if (input.kind() != Kind.NUMBER && !(extrema && temporal(input.kind()))) {
             throw token.error(extrema ? "Expected a number or date" : "Expected a numeric aggregate operand");

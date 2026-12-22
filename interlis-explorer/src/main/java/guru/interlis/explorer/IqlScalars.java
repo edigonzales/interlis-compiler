@@ -82,7 +82,7 @@ final class IqlScalars {
             }
             return new Computed(Kind.TEXT, "coalesce(" + status + ", 'VALUE')");
         }
-        if (function.name().is("ELEMENT_COUNT")) {
+        if (function.count()) {
             var path = function.path();
             var field = value(sql.resolve(scope, path), path.last());
             if (sql.bound.paths().get(path).filter() != null) {
@@ -92,13 +92,13 @@ final class IqlScalars {
                     scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + source + ") " + table + " ON TRUE");
                     return table + ".n";
                 });
-                return countValue(scope, field, count);
+                return countValue(scope, field, count, function);
             }
-            if (field.role() != null) return new Computed(Kind.NUMBER, sql.paths.roleCount(scope, field));
+            if (field.role() != null) return countValue(scope, field, sql.paths.roleCount(scope, field), function);
             String counts = sql.projectionTable(scope, field, scope.collectionCounts,
                     "(SELECT source_position, collection_path AS value_path, count(*) AS n"
                             + " FROM collection_element GROUP BY source_position, collection_path)");
-            return countValue(scope, field, "coalesce(" + counts + ".n, 0)");
+            return countValue(scope, field, "coalesce(" + counts + ".n, 0)", function);
         }
         var row = sql.paths.identity(scope, function.path());
         if (function.name().is("CLASSNAME")) return new Computed(Kind.TEXT, row.typeName());
@@ -120,11 +120,14 @@ final class IqlScalars {
         return new Computed(Kind.TEXT, id);
     }
 
-    Computed countValue(Scope scope, Value field, String count) {
-        if (field.role() != null) return new Computed(Kind.NUMBER, count);
-        // Empty and missing collections count as zero. An explicit undefined or malformed value has no count.
-        String state = sql.projectionTable(scope, field, scope.projectedStates, "value_state");
-        return new Computed(Kind.NUMBER, "CASE WHEN " + state + ".state IS NULL THEN " + count + " END");
+    private Computed countValue(Scope scope, Value field, String count, IqlSyntax.Function function) {
+        String known = sql.knownCollection(scope, field);
+        if (function.name().is("INTERLIS.objectCount")) {
+            // Check the unfiltered population. A filter cannot make a missing target known.
+            String end = sql.paths.endpoint(scope, field);
+            known += " AND NOT coalesce(" + end + ".invalid, false) AND " + end + ".n = " + sql.paths.roleCount(scope, field);
+        }
+        return new Computed(Kind.NUMBER, "CASE WHEN " + known + " THEN " + count + " END");
     }
 
     Computed aggregate(Scope scope, IqlSyntax.AggregateCall call) {
@@ -148,6 +151,7 @@ final class IqlScalars {
         var resolved = sql.bound.paths().get(path);
         Scope scope = parent;
         IqlPaths.Elements elements = null;
+        String known = null;
         Binding binding = scope.alias(resolved.root());
         int start = path.segments().size() - resolved.steps().size();
         for (int i = 0; i < resolved.steps().size(); i++) {
@@ -156,6 +160,7 @@ final class IqlScalars {
             Value field = sql.paths.member(scope, row, token, resolved.steps().get(i));
             binding = sql.paths.indexed(scope, field, resolved.indices().get(i));
             if (i == resolved.expansionIndex()) {
+                if (op == IqlSyntax.Aggregate.COUNT) known = sql.knownCollection(parent, field);
                 elements = sql.paths.elements(parent, field, path);
                 scope = elements.scope();
                 binding = elements.item();
@@ -167,11 +172,13 @@ final class IqlScalars {
                 + elements.source() + ") " + table + " ON TRUE");
         String value = table + ".result";
         if (op == IqlSyntax.Aggregate.SUM || op == IqlSyntax.Aggregate.AVG) value = IqlNumbers.canonical(value);
+        if (known != null) value = "CASE WHEN " + known + " THEN " + value + " END";
         return new Computed(result.kind(), value);
     }
 
     Computed aggregate(IqlSyntax.Aggregate operation, Scalar scalar, IqlSyntax.Token token) {
         var input = scalar.sql();
+        if (operation == IqlSyntax.Aggregate.COUNT) return new Computed(Kind.NUMBER, "count(DISTINCT " + input + ")");
         if (operation == IqlSyntax.Aggregate.MIN || operation == IqlSyntax.Aggregate.MAX) {
             String name = operation.name().toLowerCase(Locale.ROOT);
             if (IqlBinder.temporal(scalar.kind())) return new Computed(scalar.kind(), name + "(" + input + ")");

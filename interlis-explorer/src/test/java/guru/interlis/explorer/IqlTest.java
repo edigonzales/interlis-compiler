@@ -1852,6 +1852,10 @@ class IqlTest {
                         """));
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
             var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("2", "1")), execute(queries, """
+                    SELECT COUNT(*) - COUNT(INTERLIS.objectCount(subject)),
+                           COUNT_IF(INTERLIS.objectCount(subject[title == "missing"]) == 0) FROM Parent
+                    """).rows());
             assertEquals(List.of(List.of("p1", "2")), execute(queries, """
                     SELECT TID(p), ELEMENT_COUNT(p->subject AS s WHERE s->title == "Item with relationships")
                     FROM Parent p WHERE EXISTS(p->subject)

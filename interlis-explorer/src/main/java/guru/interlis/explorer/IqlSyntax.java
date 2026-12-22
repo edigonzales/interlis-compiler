@@ -53,10 +53,15 @@ final class IqlSyntax {
     }
 
     record Function(Token name, Path path, int level) implements Expression {
+        boolean count() {
+            return name.is("ELEMENT_COUNT") || name.is("INTERLIS.elementCount") || name.is("INTERLIS.objectCount");
+        }
+
         boolean enumeration() { return ENUM_FUNCTIONS.stream().anyMatch(name::is); }
 
 
         Aggregate elementAggregate() {
+            if (name.is("ELEMENT_COUNT DISTINCT")) return Aggregate.COUNT;
             if (name.is("ELEMENT_SUM")) return Aggregate.SUM;
             if (name.is("ELEMENT_AVG")) return Aggregate.AVG;
             if (name.is("ELEMENT_MIN")) return Aggregate.MIN;
@@ -768,8 +773,22 @@ final class IqlSyntax {
 
     private Expression pathOrFunction() {
         Token name = peek();
+        if (name.is("INTERLIS") && tokens.get(index + 1).is(".")) {
+            index += 2;
+            Token function = word();
+            if (!function.is("elementCount") && !function.is("objectCount")) {
+                throw function.error("Expected INTERLIS.elementCount or INTERLIS.objectCount");
+            }
+            require("(");
+            Path path = filteredPath(path());
+            require(")");
+            return new Function(new Token(Kind.WORD, "INTERLIS." + function.text(), name.start(), function.end()), path, 0);
+        }
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {
+                if (name.is("ELEMENT_COUNT") && take("DISTINCT")) {
+                    name = new Token(Kind.WORD, "ELEMENT_COUNT DISTINCT", name.start(), tokens.get(index - 1).end());
+                }
                 Path path = path();
                 if (name.is("AREA") || name.is("LENGTH") || name.is("DISTANCE")) {
                     Point point = null;
