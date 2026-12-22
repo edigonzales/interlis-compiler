@@ -22,6 +22,32 @@ class Iql2Test {
     @TempDir Path directory;
 
     @Test
+    void checksClassValuesOnNavigatedObjectsAndStructures() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("Reference24.Data.Item", "true", "true", "false")), rows(store, """
+                    SELECT INTERLIS.myClass(THIS) AS actual, INTERLIS.isOfClass(i->parent, >Parent),
+                           INTERLIS.isSubClass(actual, >Reference24.Data.Item), INTERLIS.isSubClass(>Parent, actual)
+                    FROM Item i EXPAND details AS d
+                    WHERE actual == >Item AND INTERLIS.isOfClass(d, >Detail) AND d->label == "first"
+                    """));
+        }
+        assertTrue(completionTexts(plan, "SELECT INTERLIS.isOfClass(THIS, >It|) FROM Item").contains("Item"));
+        for (var condition : List.of("INTERLIS.myClass(THIS) == \"Item\"", "INTERLIS.myClass(THIS) == >Oops",
+                "INTERLIS.isOfClass(count, >Item)", "INTERLIS.isSubClass(required, >Parent)")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + condition + " FROM Item", 5));
+        }
+    }
+
+    @Test
+    void missingReferenceHasNoKnownClass() throws Exception {
+        try (var store = open(plan("Reference24"), "simple.xtf")) {
+            assertEquals(List.of(List.of("true")), rows(store,
+                    "SELECT INTERLIS.isOfClass(parent, >Parent) IS UNKNOWN FROM Item"));
+        }
+    }
+
+    @Test
     void measuresCanonicalStartersAndTrimsOnlySpaces() throws Exception {
         var plan = plan("Reference24");
         try (var store = open(plan, "simple.xtf")) {

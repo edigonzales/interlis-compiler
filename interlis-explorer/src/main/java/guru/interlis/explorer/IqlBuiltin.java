@@ -5,6 +5,9 @@ import static guru.interlis.explorer.QueryCursor.Kind;
 
 /** Qualified INTERLIS calls. The parser, binder and completion use the same spellings. */
 enum IqlBuiltin {
+    MY_CLASS("myClass", Kind.TEXT, "Actual class or structure of an occurrence", Argument.INSTANCE),
+    IS_OF_CLASS("isOfClass", Kind.BOOLEAN, "Instance of a class or subclass", Argument.INSTANCE, Argument.CLASS),
+    IS_SUB_CLASS("isSubClass", Kind.BOOLEAN, "Same class or subclass", Argument.CLASS, Argument.CLASS),
     SUB_VALUE("isEnumSubVal", Kind.BOOLEAN, "Strict descendant of an enumeration node",
             Argument.ENUMERATION, Argument.ENUMERATION),
     IN_RANGE("inEnumRange", Kind.BOOLEAN, "Inclusive model range between enumeration branches",

@@ -168,6 +168,25 @@ WHERE o IS OF parameter
 GROUP BY CLASSNAME(o)
 ```
 
+### Klassenwerte
+
+```sql
+SELECT INTERLIS.myClass(THIS) AS Typ, COUNT(*) AS Anzahl
+FROM basic_object
+WHERE INTERLIS.isSubClass(Typ, >basic_object)
+GROUP BY ALL
+```
+
+`INTERLIS.myClass(objekt)` liefert den tatsächlichen Typ des Objekts oder
+der Struktur. Im Cursor erscheint der voll qualifizierte Name als Text.
+In Ausdrücken ist der Klassenwert typisiert. Für exakte Gleichheit verwende
+`INTERLIS.myClass(THIS) == >hazard_area`. Mit
+`INTERLIS.isOfClass(THIS, >hazard_area)` sind auch Unterklassen enthalten.
+`INTERLIS.isSubClass` vergleicht zwei Klassenwerte einschliesslich Identität.
+Bei Mehrdeutigkeit folgt auf `>` der vollständige Modellname mit Thema
+und Klasse. Ein fehlendes Navigationsziel ergibt UNKNOWN.
+`CLASSNAME` bleibt für Textausgaben und Textvergleiche verfügbar.
+
 ### Projektionsviews
 
 ```sql

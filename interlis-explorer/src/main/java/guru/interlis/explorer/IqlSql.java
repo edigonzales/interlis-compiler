@@ -367,7 +367,8 @@ final class IqlSql {
             case IqlSyntax.Arithmetic a -> calculation(scope, a);
             case IqlSyntax.AggregateCall call -> scalars.aggregate(scope, call);
             case IqlSyntax.Predicate p -> new Computed(Kind.BOOLEAN, predicate(scope, p, true));
-            case IqlSyntax.Literal l -> new Computed(Kind.BOOLEAN, predicate(scope, l, true));
+            case IqlSyntax.Literal l -> l.kind() == IqlSyntax.LiteralKind.CLASS
+                    ? new Computed(Kind.TEXT, scalars.literal(l)) : new Computed(Kind.BOOLEAN, predicate(scope, l, true));
         };
     }
 

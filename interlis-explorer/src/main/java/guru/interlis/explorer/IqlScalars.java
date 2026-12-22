@@ -270,8 +270,38 @@ final class IqlScalars {
         return result.append(" END").toString();
     }
 
+    private Computed classFunction(Scope scope, IqlSyntax.Call call, IqlBuiltin builtin) {
+        var first = call.arguments().getFirst();
+        String actual;
+        if (builtin == IqlBuiltin.IS_SUB_CLASS) {
+            actual = operand(scope, first);
+        } else {
+            var path = (IqlSyntax.Path) first;
+            actual = switch (sql.resolve(scope, path)) {
+                case Row row -> row.typeName();
+                case Value v when v.type() instanceof guru.interlis.model.StructureValueType -> structureName(v);
+                default -> sql.paths.identity(scope, path).typeName();
+            };
+        }
+        if (builtin == IqlBuiltin.MY_CLASS) return new Computed(Kind.TEXT, actual);
+        var last = call.arguments().getLast();
+        if (last instanceof IqlSyntax.Literal literal) {
+            var base = sql.model.classValues(sql.bound.literals().get(literal).value().toString()).getFirst();
+            return new Computed(Kind.BOOLEAN, "(" + actual + " IN " + typeNames(sql.model.descendants(base)) + ")");
+        }
+        var test = new StringBuilder("CASE ").append(operand(scope, last));
+        for (var base : sql.model.classValues(null)) {
+            test.append(" WHEN ").append(quote(name(base))).append(" THEN ").append(actual)
+                    .append(" IN ").append(typeNames(sql.model.descendants(base)));
+        }
+        return new Computed(Kind.BOOLEAN, test.append(" END").toString());
+    }
+
     Computed call(Scope scope, IqlSyntax.Call call) {
         var builtin = IqlBuiltin.qualified(call.name());
+        if (builtin == IqlBuiltin.MY_CLASS || builtin == IqlBuiltin.IS_OF_CLASS || builtin == IqlBuiltin.IS_SUB_CLASS) {
+            return classFunction(scope, call, builtin);
+        }
         if (builtin == IqlBuiltin.SUB_VALUE || builtin == IqlBuiltin.IN_RANGE) {
             return enumPredicate(scope, call, builtin);
         }
@@ -399,6 +429,7 @@ final class IqlScalars {
 
     String literal(IqlSyntax.Literal literal) {
         var value = sql.bound.literals().get(literal);
+        if (literal.kind() == IqlSyntax.LiteralKind.CLASS) return quote(value.value().toString());
         String input = constant(value);
         return value.kind() == Kind.NUMBER ? IqlNumbers.key(input) : input;
     }

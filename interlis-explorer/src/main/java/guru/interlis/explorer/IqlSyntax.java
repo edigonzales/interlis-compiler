@@ -31,7 +31,7 @@ final class IqlSyntax {
     sealed interface Predicate extends Expression permits Defined, Test, ClassTest, Duplicate, Not, Truth, Comparison, In, Branch, Between,
             SpatialRelation, TextSearch, Junction, Exists, All, SpatialExists, Intersects, WithinDistance {}
 
-    enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
+    enum LiteralKind { CLASS, TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
     enum State { EMPTY, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
     sealed interface Selector permits PositionSelector, ElementFilter {}
@@ -787,6 +787,11 @@ final class IqlSyntax {
 
     private Literal unqualifiedLiteral() {
         Token token = peek();
+        if (take(">")) {
+            var name = qualifiedName();
+            return new Literal(new Token(Kind.WORD, ">" + name.name(), token.start(), name.last().end()),
+                    LiteralKind.CLASS, name);
+        }
         if (take(":")) {
             var name = word();
             var range = new Token(Kind.WORD, name.text(), token.start(), name.end());

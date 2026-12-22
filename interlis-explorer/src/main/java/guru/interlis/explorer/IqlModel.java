@@ -228,6 +228,11 @@ final class IqlModel {
         return candidates;
     }
 
+    List<ObjectDescriptor> classValues(String name) {
+        return plan.objects().stream().filter(type -> type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.STRUCTURE)
+                .filter(type -> matches(type.name().declared(), name)).toList();
+    }
+
     List<ObjectDescriptor> sources() { return matchingSources(null); }
 
     boolean matches(QualifiedName name, String requested) {

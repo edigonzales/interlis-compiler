@@ -201,6 +201,12 @@ final class IqlCompletion {
             catalogSuggestions(prefix, statement + 1, IqlSyntax.Listing.DESCRIBE);
             return List.copyOf(matches.values());
         }
+        if (at(prefix.left() - 1, ">") && (at(prefix.left() - 2, ",") || at(prefix.left() - 2, "(")
+                || at(prefix.left() - 2, "==") || at(prefix.left() - 2, "<>") || at(prefix.left() - 2, "!=")
+                || at(prefix.left() - 2, "SELECT"))) {
+            sourceSuggestions(prefix, model.classValues(null));
+            return List.copyOf(matches.values());
+        }
         int of = prefix.left() - (at(prefix.left() - 1, "ONLY") ? 2 : 1);
         if (at(of, "OF") && (at(of - 1, "IS") || at(of - 1, "NOT") && at(of - 2, "IS"))) {
             Root root = source();
@@ -515,7 +521,7 @@ final class IqlCompletion {
                     suggest(scope.alias(), scope.description());
                 }
             }
-            if (kind == Argument.ANY || kind == Argument.OBJECT_ALIAS && visible.getLast().type() != null
+            if (kind == Argument.ANY || kind == Argument.INSTANCE || kind == Argument.OBJECT_ALIAS && visible.getLast().type() != null
                     && visible.getLast().type().kind() != SymbolKind.STRUCTURE) suggest("THIS", "Current object or element");
             effective = visible.getLast().type();
         } else {

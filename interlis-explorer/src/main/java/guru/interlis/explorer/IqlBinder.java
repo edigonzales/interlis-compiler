@@ -40,7 +40,7 @@ final class IqlBinder {
     /** Shared checks for bound arguments and unfinished argument lists in completion. */
     enum Argument {
         ANY, COLLECTION, STRUCTURES, ROLE_TARGETS, ELEMENT, NUMBER, EXTREMUM, CALENDAR,
-        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, SINGLE_TEXT, ENUM_VALUE, ENUMERATION, ORIGINAL;
+        GEOMETRY, SURFACE, LINE, INSTANCE, CLASS, OBJECT_ALIAS, TEXT, SINGLE_TEXT, ENUM_VALUE, ENUMERATION, ORIGINAL;
 
         boolean accepts(IqlModel model, Type type) {
             return switch (this) {
@@ -58,8 +58,11 @@ final class IqlBinder {
                 case LINE -> type.value() instanceof GeometryType && !IqlModel.isSurface(type.value());
                 case OBJECT_ALIAS -> type.row() != null && type.row().kind() != SymbolKind.STRUCTURE
                         || type.role() != null && !type.role().multiple() || type.value() instanceof ReferenceType;
-                case TEXT -> type.kind() == Kind.TEXT;
-                case SINGLE_TEXT -> type.kind() == Kind.TEXT
+                case INSTANCE -> type.value() instanceof StructureValueType || type.row() != null
+                        && type.row().kind() != SymbolKind.ASSOCIATION || type.row() == null && OBJECT_ALIAS.accepts(model, type);
+                case CLASS -> type.value() instanceof ClassValueType;
+                case TEXT -> type.kind() == Kind.TEXT && !(type.value() instanceof ClassValueType);
+                case SINGLE_TEXT -> TEXT.accepts(model, type)
                         && (!(type.value() instanceof TextType t) || t.textKind() != TextKind.MTEXT);
                 case ENUM_VALUE -> type.value() instanceof EnumerationType e && !e.treeValues();
                 case ENUMERATION -> type.value() instanceof EnumerationType;
@@ -453,7 +456,7 @@ final class IqlBinder {
         if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
         if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT) + (c.level() == 0 ? "" : ":" + c.level()), null,
                 c.arguments().stream().map(arg -> key(arg, paths)).toList());
-        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value(), l.unit() == null ? "" : l.unit().name()));
+        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value() instanceof Path path ? path.name() : l.value(), l.unit() == null ? "" : l.unit().name()));
         if (expression instanceof Arithmetic a) {
             return new Key(a.operator().text().toUpperCase(Locale.ROOT), null, a.right() == null
                     ? List.of(key(a.left(), paths), a.scale()) : List.of(key(a.left(), paths), key(a.right(), paths)));
@@ -639,12 +642,37 @@ final class IqlBinder {
         return Type.computed(Kind.BOOLEAN);
     }
 
+    private static final Type CLASS_TYPE = new Type(Kind.TEXT,
+            new ClassValueType(new TypeId("IQL.CLASS"),
+                    new Origin.SyntheticOrigin(SyntheticReason.IMPLICIT_ELEMENT, java.util.Optional.empty()),
+                    false, List.of()), null, null, null);
+
+    private Type classFunction(Scope scope, Call call, IqlBuiltin builtin) {
+        for (int i = 0; i < call.arguments().size(); i++) {
+            var argument = call.arguments().get(i);
+            if (builtin.arguments.get(i) == Argument.INSTANCE) {
+                if (catalog != null || !(argument instanceof Path p) || !Argument.INSTANCE.accepts(model, path(scope, p))) {
+                    throw anchor(argument).error("Expected a single object or structure");
+                }
+            } else if (argument instanceof Literal l) {
+                bindLiteral(l, CLASS_TYPE);
+            } else if (!Argument.CLASS.accepts(model, checkScalar(scope, argument))) {
+                throw anchor(argument).error("Expected a class value such as >Class or INTERLIS.myClass(THIS)");
+            }
+        }
+        return builtin == IqlBuiltin.MY_CLASS ? CLASS_TYPE : Type.computed(Kind.BOOLEAN);
+    }
+
     private Type builtin(Scope scope, Call call, IqlBuiltin builtin) {
+        if (builtin == IqlBuiltin.MY_CLASS || builtin == IqlBuiltin.IS_OF_CLASS || builtin == IqlBuiltin.IS_SUB_CLASS) {
+            return classFunction(scope, call, builtin);
+        }
         if (builtin == IqlBuiltin.SUB_VALUE || builtin == IqlBuiltin.IN_RANGE) {
             return enumPredicate(scope, call, builtin);
         }
         var argument = call.arguments().getFirst();
-        var type = argument instanceof Literal literal ? Type.computed(bindLiteral(literal, null)) : checkScalar(scope, argument);
+        var type = argument instanceof Literal literal && literal.kind() != IqlSyntax.LiteralKind.CLASS
+                ? Type.computed(bindLiteral(literal, null)) : checkScalar(scope, argument);
         if (!builtin.arguments.getFirst().accepts(model, type)) {
             throw anchor(argument).error(call.name().text() + " requires "
                     + (builtin.arguments.getFirst() == Argument.SINGLE_TEXT ? "TEXT" : "MTEXT or TEXT"));
@@ -693,8 +721,8 @@ final class IqlBinder {
                     continue;
                 }
                 results.add(arg);
-                if (arg instanceof Literal l && l.unit() == null) continue;
-                var type = arg instanceof Literal l ? literalType(l) : checkScalar(scope, arg);
+                if (arg instanceof Literal l && l.unit() == null && l.kind() != IqlSyntax.LiteralKind.CLASS) continue;
+                var type = arg instanceof Literal l && l.kind() == IqlSyntax.LiteralKind.NUMBER ? literalType(l) : checkScalar(scope, arg);
                 if (result == null) result = type;
                 else {
                     if (result.kind() != type.kind()) throw anchor(arg).error("Incompatible " + c.name().text() + " types");
@@ -708,6 +736,10 @@ final class IqlBinder {
             }
             for (var arg : results) if (arg instanceof Literal l) bindLiteral(l, result);
             return result;
+        }
+        if (expression instanceof Literal l && l.kind() == IqlSyntax.LiteralKind.CLASS) {
+            bindLiteral(l, CLASS_TYPE);
+            return CLASS_TYPE;
         }
         if (expression instanceof Literal l) throw l.token().error("Expected an attribute or function");
         if (expression instanceof Arithmetic a) {
@@ -907,14 +939,14 @@ final class IqlBinder {
                 if (c.left() instanceof Literal x && c.right() instanceof Literal y && x.unit() != null && y.unit() != null) {
                     validateComparison(literalType(x), literalType(y), c.operator());
                 }
-                Type left = c.left() instanceof Literal ? null : checkScalar(scope, c.left());
-                Type right = c.right() instanceof Literal ? null : checkScalar(scope, c.right());
+                Type left = c.left() instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS ? null : checkScalar(scope, c.left());
+                Type right = c.right() instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS ? null : checkScalar(scope, c.right());
                 if (left != null && right != null) validateComparison(left, right, c.operator());
                 var a = c.left() instanceof Literal l ? bindLiteral(l, right) : left.kind();
                 var b = c.right() instanceof Literal l ? bindLiteral(l, left, c.operator()) : right.kind();
                 if (a != b) throw c.operator().error("Values have incompatible comparison types");
                 if (!List.of("=", "!=", "<>").contains(c.operator().text())) {
-                    if (a == Kind.BOOLEAN) throw c.operator().error("This value type supports equality comparisons only");
+                    if (a == Kind.BOOLEAN || left == CLASS_TYPE || right == CLASS_TYPE) throw c.operator().error("This value type supports equality comparisons only");
                     if (a == Kind.ENUMERATION) {
                         if (left == null && right == null) throw c.operator().error("Expected a model enumeration");
                         orderings.put(c, model.ordering((EnumerationType) (left == null ? right : left).value(),
@@ -988,7 +1020,7 @@ final class IqlBinder {
     }
 
     private Type checkScalar(Scope scope, Expression expression) {
-        if (expression instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.BOOLEAN) throw anchor(expression).error("Expected a scalar attribute or function");
+        if (expression instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.BOOLEAN && l.kind() != IqlSyntax.LiteralKind.CLASS) throw anchor(expression).error("Expected a scalar attribute or function");
         var type = expression(scope, expression);
         if (!type.scalar()) throw anchor(expression).error("Expected a scalar attribute or function");
         return type;
@@ -1004,7 +1036,11 @@ final class IqlBinder {
 
     private Kind bindLiteral(Literal literal, Type expected, Token operator) {
         var token = literal.token();
+        if (expected != null && (expected.value() instanceof ClassValueType) != (literal.kind() == IqlSyntax.LiteralKind.CLASS)) {
+            throw token.error("Class values require >Class or INTERLIS.myClass(object)");
+        }
         Kind kind = switch (literal.kind()) {
+            case CLASS -> Kind.TEXT;
             case TEXT -> expected != null && temporal(expected.kind()) ? expected.kind() : Kind.TEXT;
             case TIME -> Kind.TIME;
             case DATETIME -> Kind.DATETIME;
@@ -1017,6 +1053,13 @@ final class IqlBinder {
         if (literal.unit() != null) {
             var quantity = literalType(literal);
             if (expected != null) validateComparison(expected, quantity, literal.unit().last());
+        }
+        if (literal.kind() == IqlSyntax.LiteralKind.CLASS) {
+            var path = (Path) literal.value();
+            var matches = model.classValues(path.name());
+            if (matches.size() != 1) throw diagnostics.source(path, matches, model.classValues(null), "class or structure");
+            literals.put(literal, new LiteralValue(kind, matches.getFirst().name().declared().toString()));
+            return kind;
         }
         Object value = kind == Kind.ENUMERATION ? literal.value().toString() : literal.value();
         try {
@@ -1088,6 +1131,9 @@ final class IqlBinder {
     }
 
     private void validateComparison(Type leftBinding, Type rightBinding, Token operator) {
+        if ((leftBinding.value() instanceof ClassValueType) != (rightBinding.value() instanceof ClassValueType)) {
+            throw operator.error("Class values require >Class or INTERLIS.myClass(object)");
+        }
         if (leftBinding.coordinateSystem() != null && rightBinding.coordinateSystem() != null
                 && !leftBinding.coordinateSystem().equals(rightBinding.coordinateSystem())) {
             throw operator.error("Coordinate axes require matching reference systems");
