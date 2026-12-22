@@ -1,4 +1,4 @@
-# IQL im INTERLIS Object Explorer
+# IQL 2 im INTERLIS Object Explorer
 
 IQL fragt eine einzelne importierte Lieferung anhand ihres Transferplans ab.
 Die Einstiegsbeispiele verwenden die Modelle
@@ -7,6 +7,78 @@ und [Reference24](../../testdata/reference/iox/ili24/Reference24.ili).
 Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
 Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
+
+## Idiomatic IQL
+
+Verwende die Namen aus dem Modell. Mit `THIS` beziehst du dich auf das
+aktuelle Objekt. Ein Alias wie `g` macht den Besitzer in einem Elementfilter
+sichtbar. Ein Vergleich innerhalb der eckigen Klammern gilt für ein
+einzelnes Element. Die äussere Zeile bleibt dabei erhalten.
+
+```sql
+SELECT g->Nummer,
+       ELEMENT_SUM(g->Liegenschaft->Flaechenmass) AS Berechnet,
+       ABS(Gesamtflaechenmass - Berechnet) AS Differenz,
+       CASE WHEN NOT(DEFINED(Gesamtflaechenmass)) THEN "Unvollständig"
+            WHEN Differenz <= 1 [Units.m2] THEN "OK"
+            ELSE "Prüfen" END AS Beurteilung
+FROM Grundstueck g
+WHERE Beurteilung == "Prüfen"
+ORDER BY Differenz DESC
+```
+
+Mit `WHERE Bedingung IS NOT TRUE` siehst du auch Objekte mit unbekanntem
+Prüfergebnis. `WHERE NOT(Bedingung)` zeigt nur die falschen Fälle.
+
+## Unterschiede zwischen INTERLIS-Ausdrücken und IQL
+
+IQL 2 verwendet dieselben Ausdrücke über Transferplänen für INTERLIS 2.3
+und 2.4. SELECT, WHERE, EXPAND und die Gruppierung bestimmen, welche
+Vorkommen ausgewertet werden. Prädikate können unbekannt sein.
+`ALL(items WHERE DEFINED(count))` prüft jedes Element einer Sammlung.
+Beliebige externe INTERLIS-Funktionen und der Objektmengenausdruck
+`ALL(Klasse)` gehören nicht zur IQL. Der Validator bleibt für die
+formale Prüfung von Modellbedingungen zuständig.
+
+## Datenprofile
+
+`PROFILE Gebaeude` liefert pro effektivem übertragbarem Attribut eine
+Zeile in Modellreihenfolge. Geerbte Attribute sind enthalten. Rollen
+erscheinen in SHOW RELATIONSHIPS. Profile unterstützen Klassen und
+direkte Aufzählungsattribute.
+
+| Spalten | Bedeutung |
+|---|---|
+| name, type, unit | Attributname, Typ und gegebenenfalls qualifizierte Einheit |
+| object_count | Grundgesamtheit einschliesslich Unterklassen |
+| value_count, missing_count, undefined_count, invalid_count | Wert, fehlender Slot, explizit undefiniert und Darstellungsfehler |
+| unresolved_count, incompatible_count | Ziel fehlt oder Zieltyp passt nicht |
+| projection_error_count, unknown_count | Fehlgeschlagene Projektion und unbekannter Zustand |
+| distinct_count | Anzahl verschiedener gültiger Skalarwerte, bei anderen Typen NULL |
+| minimum, maximum | Exakte numerische Extremwerte, sonst NULL |
+
+Jedes Objekt trägt pro Attribut genau einmal zur Zustandsverteilung bei.
+Eine Sammlung zählt als ein Attribut, auch wenn ein Element fehlerhaft ist.
+Bei einer leeren Klasse sind die Zähler 0 und die Extremwerte NULL.
+
+```sql
+SELECT name, missing_count,
+       ROUND(100 * missing_count / object_count, 2) AS FehlendProzent
+FROM (PROFILE Gebaeude)
+WHERE missing_count > 0
+ORDER BY FehlendProzent DESC
+```
+
+Das Aufzählungsprofil ergänzt die Spalten von SHOW ENUM um zwei Zähler.
+`direct_count` erfasst den wählbaren Wert selbst und bleibt bei
+nicht wählbaren Knoten NULL. `total_count` schliesst seine Nachkommen
+ein. Modellfremde Werte tragen zu keinem Knoten bei.
+
+```sql
+SELECT path FROM (PROFILE Bodenbedeckung->Bodenbedeckungsart)
+WHERE selectable AND direct_count == 0
+ORDER BY ordinal
+```
 
 ## Klassenstatistik
 
@@ -75,7 +147,7 @@ beschreiben stets das gesamte jeweilige Modell.
 `is_root` kennzeichnet ein Wurzelmodell des Transferplans.
 `transferable` gibt an, ob der Typ als konkretes Objekt auftreten kann.
 `attribute_count` zählt die effektiven übertragbaren Attribute.
-Nicht unterstützte Views bleiben mit `queryable = FALSE` sichtbar.
+Nicht unterstützte Views bleiben mit `queryable == #false` sichtbar.
 Die Reihenfolge folgt dem Transferplan, bei Domänen und Views dem
 qualifizierten Namen. Eine Übersicht ist eine vollständige Anweisung.
 Zusätzliche SELECT-Klauseln wie WHERE oder LIMIT sind hier unzulässig.
@@ -197,11 +269,12 @@ Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
 Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
-statement   = [USING name ["." name]] (query | listing | description) [";"]
+statement   = [USING name ["." name]] (query | listing | description | profile) [";"]
 listing     = SHOW (MODELS | TOPICS | CLASSES [WITH COUNTS] | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
+profile     = PROFILE qualifiedName ["->" name]
 description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
 query       = SELECT [DISTINCT] ("*" | column {"," column})
-              FROM ([ONLY] qualifiedName | "(" (listing | description) ")") [[AS] name]
+              FROM ([ONLY] qualifiedName | "(" (listing | description | profile) ")") [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
               [GROUP BY (ALL | value {"," value})] [HAVING predicate]
@@ -254,7 +327,7 @@ condition   = NOT "(" predicate ")" | operand
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-literal     = text | number ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName | ":" name
+literal     = text | (number | ":" name) ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName
 ```
 
 Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
@@ -274,7 +347,7 @@ von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
 LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
 Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
-sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
+sind höchstens 16 aufeinanderfolgende Rechenoperationen je Prioritätsstufe zulässig.
 
 ## Geordnete Aufzählungen
 
@@ -294,6 +367,7 @@ Weitere zusammengesetzte Einheiten sind ausgeschlossen.
 
 `Geometrie[1]` bis `Geometrie[3]` wählen eine im COORD-Typ
 vorhandene Achse. MULTICOORD, FIRST und LAST sind hier unzulässig.
+Der Transferplan unterstützt zwei- und dreidimensionale Koordinaten.
 Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
 `sourceValue()` liefert die vollständige Originalkoordinate.
 Numerische Literale und Parameter erlauben eine Einheit, etwa
@@ -417,7 +491,7 @@ WHERE EXISTS(g->Liegenschaft[Flaechenmass > g->Gesamtflaechenmass])
 Alle Elementaggregate sowie ALL, EXPAND und LEFT EXPAND verwenden dieselbe
 Auswahl. Bei LEFT EXPAND bleibt der Besitzer auch ohne Treffer erhalten.
 AT gibt die ursprüngliche Position zurück. Doppelte Werte und Links bleiben
-einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ = :plz]` gleichwertig
+einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ == :plz]` gleichwertig
 zu `AS e WHERE e->PLZ == :plz`.
 
 Pro Schritt ist nur ein Selektor zulässig. Position und Filter sowie beide
@@ -677,10 +751,10 @@ Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 ## Typen, Gruppen und Genauigkeit
 
 Textsuche ist literal und berücksichtigt die Schreibweise. Für INTERLIS-Daten
-des Typs XMLDate gilt das ISO-Kalenderformat wie `'2026-02-28'`.
+des Typs XMLDate gilt das ISO-Kalenderformat wie `"2026-02-28"`.
 TIMEOFDAY bzw. XMLTime und DATETIME bzw. XMLDateTime sind lokale Werte
-ohne Zeitzone. Literale verwenden ISO-Schreibweise wie '09:08:07.125'
-oder '2024-02-29T09:08:07.125'. Die Auflösung beträgt eine Millisekunde.
+ohne Zeitzone. Literale verwenden ISO-Schreibweise wie "09:08:07.125"
+oder "2024-02-29T09:08:07.125". Die Auflösung beträgt eine Millisekunde.
 Auch die kürzeren Transferformate von INTERLIS 2.3 sind lesbar. Bei
 unmöglichen Kalenderwerten bleiben der Zustand INVALID und das Lexem
 erhalten. BETWEEN schliesst beide Grenzen ein und unterstützt Zahlen und
@@ -867,7 +941,7 @@ Die Prüfung dient der Inspektion und ersetzt keine UNIQUE-Validierung.
 
 Addition und Subtraktion werden von links nach rechts ausgewertet.
 Klammern ändern die Reihenfolge. Die Operanden brauchen kompatible
-Einheiten wie beim Vergleich. Zahlenliterale und Zahlenparameter stehen
+Einheiten wie beim Vergleich. Unqualifizierte Zahlenliterale und Zahlenparameter stehen
 in der Einheit des anderen Operanden. `ABS` berechnet den Betrag.
 `ROUND(x)` rundet auf ganze Zahlen, `ROUND(x, n)` auf n Nachkommastellen
 (−19 bis 18, negative Stellen links vom Dezimalpunkt). Bei halbem Abstand
@@ -914,7 +988,7 @@ Ein weiteres verschachteltes FROM, DISJOINT als Korrelation oder ein OR
 über die Korrelation sind ausgeschlossen.
 
 Ein Treffer reicht aus. Mehrere Treffer vervielfachen die äussere Zeile
-nicht. Ohne Geometriepaar ist EXISTS falsch und NOT EXISTS wahr.
+nicht. Ohne Geometriepaar ist EXISTS falsch und NOT(EXISTS(...)) wahr.
 Bei vorhandenen Paaren müssen die beteiligten Geometrien projizierbar
 sein und dasselbe bekannte CRS haben. Die Vorprüfung berücksichtigt
 die Einschränkungen der beiden Seiten und bildet keine Paartabelle.

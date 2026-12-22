@@ -53,6 +53,7 @@ final class IqlCatalog {
     }
 
     IqlCatalogSql.Relation relation(IqlSyntax.Catalog command) {
+        if (command.listing() == IqlSyntax.Listing.PROFILE) return profile(command.path());
         var table = describe(command);
         var base = IqlCatalogSql.relation(table, cancellation);
         return command.counts() ? IqlCatalogSql.classCounts(base, model) : base;
@@ -60,6 +61,7 @@ final class IqlCatalog {
 
     Table describe(IqlSyntax.Catalog command) {
         var columns = switch (command.listing()) {
+            case PROFILE -> throw new IllegalStateException("Profiles require a data relation");
             case MODELS -> models();
             case TOPICS -> topics();
             case CLASSES -> objects(SymbolKind.CLASS);
@@ -72,6 +74,45 @@ final class IqlCatalog {
             case ENUM -> enumeration(command.path());
         };
         return new Table(columns, rows);
+    }
+
+    private IqlCatalogPath profileTarget(IqlSyntax.Path path) {
+        if (path.segments().size() > path.qualification() + 1) {
+            throw path.last().error("PROFILE accepts a class or one direct enumeration attribute");
+        }
+        var target = IqlCatalogPath.resolve(model, diagnostics, path);
+        if (target.owner().kind() != SymbolKind.CLASS) throw path.first().error("PROFILE requires a class");
+        if (target.member() != null && (!(target.member() instanceof IqlModel.Attribute attr)
+                || !(attr.type() instanceof EnumerationType))) {
+            throw path.last().error("Expected a direct enumeration attribute");
+        }
+        return target;
+    }
+
+    List<Column> columns(IqlSyntax.Catalog command) {
+        if (command.listing() == IqlSyntax.Listing.PROFILE) {
+            return profileTarget(command.path()).member() == null ? IqlProfiles.COLUMNS
+                    : IqlCatalogSql.countColumns(enumerationColumns());
+        }
+        var fields = describe(command).columns();
+        return command.counts() ? IqlCatalogSql.countColumns(fields) : fields;
+    }
+
+    private IqlCatalogSql.Relation profile(IqlSyntax.Path path) {
+        var target = profileTarget(path);
+        if (target.member() instanceof IqlModel.Attribute field) {
+            var table = new Table(enumeration(path), rows);
+            return IqlProfiles.enumeration(model, target.owner(), field, IqlCatalogSql.relation(table, cancellation));
+        }
+        var attributes = IqlModel.attributes(target.owner());
+        for (var slot : attributes) {
+            var attr = new IqlModel.Attribute(slot, model.type(slot));
+            var element = model.elementType(attr);
+            var unit = element instanceof NumericType n ? n.range().unit().map(this::qualified).orElse(null) : null;
+            row(attr.name(), typeName(slot, attr.type(), targetName(attr)), unit);
+        }
+        var table = new Table(IqlProfiles.COLUMNS.subList(0, 3), rows);
+        return IqlProfiles.attributes(model, target.owner(), attributes, IqlCatalogSql.relation(table, cancellation), cancellation);
     }
 
     private EnumerationType enumerationType(IqlSyntax.Path path) {
@@ -110,6 +151,10 @@ final class IqlCatalog {
                     selectable, selectable ? ++ordinal : null, value.substring(last + 1),
                     first < 0 ? value : value.substring(0, first), type.ordered(), type.circular());
         }
+        return enumerationColumns();
+    }
+
+    private static List<Column> enumerationColumns() {
         return List.of(text("path"), number("depth"), text("parent"), flag("leaf"), flag("selectable"),
                 number("ordinal"), text("name"), text("root"), flag("ordered"), flag("circular"));
     }

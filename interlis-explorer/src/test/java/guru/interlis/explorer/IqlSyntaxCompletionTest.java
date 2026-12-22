@@ -140,7 +140,7 @@ class IqlSyntaxCompletionTest {
         assertEquals(List.of("\"MISSING\""), texts(plan, query + " WHERE STATE(u->label) IN (\"VALUE\", MIS|)"));
         assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u->la|bel) > 0").isEmpty());
         assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u->members AS m WHERE m->la|bel == \"a\") FROM Unique u"));
-        assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u->entries AS e"));
+        assertEquals(List.of("u", "THIS"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u->entries AS e"));
         String groups = "SELECT u->label AS category, COUNT(*) AS total FROM Unique u GROUP BY ";
         assertEquals(List.of("category"), texts(plan, groups + "cat|"));
         assertTrue(texts(plan, groups + "tot|").isEmpty());

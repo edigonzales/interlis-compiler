@@ -91,6 +91,7 @@ final class IqlCompletion {
             if (cursor == i + 2) {
                 suggest("SHOW", "Model listing");
                 suggest("DESCRIBE", "Model members");
+                suggest("PROFILE", "Data profile");
                 return true;
             }
             int end = i + 2;
@@ -99,8 +100,10 @@ final class IqlCompletion {
                 int start = i + 2;
                 if (at(start, "SHOW") && cursor == start + 1) {
                     for (var listing : IqlSyntax.Listing.values()) {
-                        if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
+                        if (listing != IqlSyntax.Listing.DESCRIBE && listing != IqlSyntax.Listing.PROFILE) suggest(listing.name(), "Model information");
                     }
+                } else if (at(start, "PROFILE")) {
+                    catalogSuggestions(prefix(), start + 1, IqlSyntax.Listing.PROFILE);
                 } else if (at(start, "DESCRIBE")) {
                     catalogSuggestions(prefix(), start + 1, IqlSyntax.Listing.DESCRIBE);
                 } else if (at(start + 1, "ENUM") || at(start + 1, "RELATIONSHIPS")) {
@@ -114,8 +117,7 @@ final class IqlCompletion {
                 String command = text.substring(tokens.get(i + 2).start(), tokens.get(end).start());
                 if (IqlSyntax.parse(command, Map.of()).body() instanceof IqlSyntax.Catalog catalog) {
                     var schema = new IqlCatalog(model, command, 0, guru.interlis.execution.CancellationToken.none());
-                    var fields = schema.describe(catalog).columns();
-                    if (catalog.counts()) fields = IqlCatalogSql.countColumns(fields);
+                    var fields = schema.columns(catalog);
                     for (var column : fields) suggest(column.name(), column.kind().name());
                     if (!at(cursor - 1, "->")) {
                         for (var keyword : List.of("WHERE", "GROUP BY", "ORDER BY", "LIMIT", "CASE", "COUNT")) {
@@ -134,6 +136,7 @@ final class IqlCompletion {
     private void statementSuggestions() {
         suggest("SELECT", "IQL query");
         suggest("SHOW", "Model information");
+        suggest("PROFILE", "Data profile");
         suggest("DESCRIBE", "Effective attributes and roles");
     }
 
@@ -178,7 +181,7 @@ final class IqlCompletion {
         if (at(statement, "SHOW")) {
             if (cursor == statement + 1) {
                 for (var listing : IqlSyntax.Listing.values()) {
-                    if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
+                    if (listing != IqlSyntax.Listing.DESCRIBE && listing != IqlSyntax.Listing.PROFILE) suggest(listing.name(), "Model information");
                 }
             } else if (at(statement + 1, "CLASSES")) {
                 if (cursor == statement + 2) suggest("WITH COUNTS", "Include class populations");
@@ -188,6 +191,10 @@ final class IqlCompletion {
             } else if (at(statement + 1, "ENUM")) {
                 catalogSuggestions(prefix, statement + 2, IqlSyntax.Listing.ENUM);
             }
+            return List.copyOf(matches.values());
+        }
+        if (at(statement, "PROFILE")) {
+            catalogSuggestions(prefix, statement + 1, IqlSyntax.Listing.PROFILE);
             return List.copyOf(matches.values());
         }
         if (at(statement, "DESCRIBE")) {
@@ -255,7 +262,7 @@ final class IqlCompletion {
             }
             if (bracket >= 0 && at(cursor - 1, "[")) {
                 var value = attributeType(visible, before(bracket).qualifiers());
-                if (value instanceof guru.interlis.model.CoordinateType coord && !coord.multiCoordinate()) {
+                if (value instanceof CoordinateType coord && !coord.multiCoordinate()) {
                     for (int i = 1; i <= coord.dimensions(); i++) suggest(Integer.toString(i), "Coordinate axis");
                     return List.copyOf(matches.values());
                 }
@@ -288,7 +295,7 @@ final class IqlCompletion {
             if (rowCondition && prefix.qualifiers().isEmpty() && kind == FieldKind.ANY) {
                 IqlSyntax.VALUE_FUNCTIONS.forEach(name -> suggest(name, "IQL function"));
                 if (!elementCondition) suggest("IS_DUPLICATE", "Duplicate key");
-                for (String op : List.of("EXISTS", "ALL", "NOT", "CONTAINS", "STARTS_WITH", "INTERSECTS",
+                for (String op : List.of("EXISTS", "ALL", "NOT", "DEFINED", "CASE", "CONTAINS", "STARTS_WITH", "INTERSECTS",
                         "WITHIN", "WITHIN_DISTANCE", "DISJOINT")) suggest(op, "Element predicate");
                 return List.copyOf(matches.values());
             }
@@ -329,7 +336,9 @@ final class IqlCompletion {
     private void catalogSuggestions(Prefix prefix, int first, IqlSyntax.Listing listing) {
         if (prefix.left() != first) return;
         if (listing == IqlSyntax.Listing.ENUM) enumDomainSuggestions(prefix);
-        sourceSuggestions(prefix, model.describable(null));
+        boolean profile = listing == IqlSyntax.Listing.PROFILE;
+        sourceSuggestions(prefix, profile ? model.describable(null).stream()
+                .filter(type -> type.kind() == SymbolKind.CLASS).toList() : model.describable(null));
         if (prefix.qualifiers().isEmpty()) return;
         var names = new ArrayList<IqlSyntax.Token>();
         for (int i = first; i < cursor; i += 2) {
@@ -342,6 +351,12 @@ final class IqlCompletion {
             if (owner == null) return;
             for (var member : model.members(owner)) {
                 if (model.member(owner, member.name()).isEmpty()) continue;
+                if (profile) {
+                    if (member instanceof IqlModel.Attribute attr && attr.type() instanceof EnumerationType) {
+                        suggest(member.name(), "Enumeration profile");
+                    }
+                    continue;
+                }
                 if (listing == IqlSyntax.Listing.ENUM && member instanceof IqlModel.Attribute attr
                         && model.elementType(attr) instanceof EnumerationType) {
                     suggest(member.name(), "Enumeration");
@@ -396,7 +411,8 @@ final class IqlCompletion {
             }
             if (at(function, "ELEMENT_SUM") || at(function, "ELEMENT_AVG")
                     || at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX")) return FieldKind.ELEMENT;
-            if (at(function, "ALL") || at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return FieldKind.COLLECTION;
+            if (at(function, "ALL") || at(function, "EXISTS") || at(function, "ELEMENT_COUNT")
+                    || at(function, "elementCount") || at(function, "objectCount")) return FieldKind.COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return FieldKind.TEXT;
             if (at(function, "CLASSNAME") || at(function, "TID") || at(function, "OID") || at(function, "BID")) return FieldKind.OBJECT_ALIAS;
         }
@@ -457,7 +473,8 @@ final class IqlCompletion {
                     suggest(scope.alias(), scope.description());
                 }
             }
-            if (kind == FieldKind.ANY) suggest("THIS", "Current object or element");
+            if (kind == FieldKind.ANY || kind == FieldKind.OBJECT_ALIAS && visible.getLast().type() != null
+                    && visible.getLast().type().kind() != SymbolKind.STRUCTURE) suggest("THIS", "Current object or element");
             effective = visible.getLast().type();
         } else {
             effective = follow(visible, prefix.qualifiers());
@@ -885,7 +902,14 @@ final class IqlCompletion {
         int operator = right - 1;
         if (at(operator, "(") || at(operator, ",")) {
             operator = listOperator(operator);
-        } else if (!at(operator, "IN") && !at(operator, "==") && !at(operator, "!=") && !at(operator, "<>")) {
+        } else if (at(operator, "AND")) {
+            int first = operator - 1;
+            while ((wordAt(first) && !at(first, "BETWEEN")) || at(first, ".") || at(first, "#")) first--;
+            if (!at(first, "BETWEEN")) return hash;
+            operator = first;
+        } else if (!at(operator, "IN") && !at(operator, "==") && !at(operator, "!=") && !at(operator, "<>")
+                && !at(operator, "<") && !at(operator, "<=") && !at(operator, ">") && !at(operator, ">=")
+                && !at(operator, "BETWEEN")) {
             return hash;
         }
         if (operator < 1) return hash;
@@ -895,7 +919,12 @@ final class IqlCompletion {
         while (separator(pathStart - 1) && wordAt(pathStart - 2)) pathStart -= 2;
         var names = new ArrayList<String>();
         path(pathStart, names);
-        if (!(attributeType(visible, names) instanceof EnumerationType enumeration)) return hash;
+        var expected = attributeType(visible, names);
+        if (expected != null && IqlBinder.kindOf(expected) == QueryCursor.Kind.BOOLEAN) {
+            for (var value : List.of("true", "false")) suggest(hash ? value : "#" + value, "Boolean literal");
+            return hash;
+        }
+        if (!(expected instanceof EnumerationType enumeration)) return hash;
         int length = prefix.qualifiers().size();
         for (var option : enumeration.values()) {
             List<String> segments = List.of(option.path().split("[.]"));

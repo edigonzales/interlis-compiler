@@ -19,9 +19,9 @@ import static guru.interlis.explorer.IqlSyntax.*;
 final class IqlBinder {
     enum Metric { METRES, SQUARE_METRES }
 
-    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric, SymbolId literalUnit) {
+    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric, SymbolId literalUnit, String coordinateSystem) {
         Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric) {
-            this(kind, value, row, role, metric, null);
+            this(kind, value, row, role, metric, null, null);
         }
         SymbolId unit() {
             return value instanceof NumericType number ? number.range().unit().orElse(null) : literalUnit;
@@ -489,7 +489,8 @@ final class IqlBinder {
             };
             if (path.selectors().get(i) instanceof PositionSelector position) {
                 if (type.value() instanceof CoordinateType coordinate) {
-                    type = Type.attribute(IqlModel.axis(coordinate, position.index(), token));
+                    type = new Type(Kind.NUMBER, IqlModel.axis(coordinate, position.index(), token),
+                            null, null, null, null, model.coordinateSystem((IqlModel.Attribute) member, coordinate));
                     indices.put(steps.size() - 1, position.index());
                     continue;
                 }
@@ -848,7 +849,7 @@ final class IqlBinder {
     }
 
     private Type literalType(Literal literal) {
-        return new Type(Kind.NUMBER, null, null, null, null, literal.unit() == null ? null : model.unit(literal.unit()));
+        return new Type(Kind.NUMBER, null, null, null, null, literal.unit() == null ? null : model.unit(literal.unit()), null);
     }
 
     private Kind bindLiteral(Literal literal, Type expected) {
@@ -882,7 +883,7 @@ final class IqlBinder {
             }
         } catch (java.time.format.DateTimeParseException ex) {
             if (kind != Kind.DATE) throw token.error("Expected a local ISO time or datetime without zone");
-            throw token.error("Expected an ISO date such as '2026-01-15'");
+            throw token.error("Expected an ISO date such as \"2026-01-15\"");
         } catch (ArithmeticException ex) {
             throw new Iql.QueryException(Iql.Code.PRECISION, ex.getMessage(), token.start(), token.end());
         }
@@ -940,6 +941,10 @@ final class IqlBinder {
     }
 
     private void validateComparison(Type leftBinding, Type rightBinding, Token operator) {
+        if (leftBinding.coordinateSystem() != null && rightBinding.coordinateSystem() != null
+                && !leftBinding.coordinateSystem().equals(rightBinding.coordinateSystem())) {
+            throw operator.error("Coordinate axes require matching reference systems");
+        }
         if (leftBinding.literalUnit() != null || rightBinding.literalUnit() != null) {
             var quantity = leftBinding.literalUnit() != null ? leftBinding : rightBinding;
             var other = quantity == leftBinding ? rightBinding : leftBinding;

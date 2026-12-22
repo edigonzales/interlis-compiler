@@ -465,7 +465,7 @@ class DuckDbStoreTest {
     @Test
     void preservesMixed2dAnd3dWkbAfterReopening() throws Exception {
         var file = temp.resolve("mixed-dimensions.duckdb");
-        var plan = compile(model()
+        var plan = compile(model().replace("    P = ", "    !!@CRS=EPSG:2056\n    P = ")
                 .replace("DOMAIN", """
                         DOMAIN
                           !!@CRS=EPSG:4979
@@ -495,6 +495,8 @@ class DuckDbStoreTest {
             assertEquals("3.25", cursor.getDecimal(1).toPlainString());
             assertInstanceOf(TransferGeometry.class, cursor.sourceValue(1).orElseThrow());
         }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT point[1] == point3[1] FROM Item", 5));
         for (var axis : List.of("point3[4]", "point[FIRST]", "points[1]")) {
             assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + axis + " FROM Item", 5));
         }

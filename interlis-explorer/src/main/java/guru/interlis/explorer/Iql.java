@@ -150,7 +150,8 @@ public final class Iql {
                             .relation(query.catalog());
                     yield new IqlSql(model, new IqlBinder(model, query, text, catalog).bind()).compile(previewLimit);
                 }
-                case IqlSyntax.Catalog command -> IqlCatalogSql.compile(new IqlCatalog(model, text, previewLimit, cancellation)
+                case IqlSyntax.Catalog command -> IqlCatalogSql.compile(new IqlCatalog(model, text,
+                        command.listing() == IqlSyntax.Listing.PROFILE ? Integer.MAX_VALUE : previewLimit, cancellation)
                         .relation(command), previewLimit);
             };
         } catch (QueryException problem) {

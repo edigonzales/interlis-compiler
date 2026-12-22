@@ -393,6 +393,20 @@ final class IqlModel {
         };
     }
 
+    String coordinateSystem(Attribute attribute, CoordinateType coordinate) {
+        var declared = plan.type(attribute.slot().declaredType()).known().orElse(null);
+        if (declared instanceof DomainReferenceType reference) {
+            var graph = plan.schema().semanticGraph();
+            var symbol = graph.symbol(reference.targetDomain()).orElse(null);
+            while (symbol instanceof DomainSymbol domain) {
+                var meta = domain.header().metaAttributes().values().get("CRS");
+                if (meta != null) return meta.text().strip().toUpperCase(java.util.Locale.ROOT);
+                symbol = domain.baseDomain().flatMap(graph::symbol).orElse(null);
+            }
+        }
+        return coordinate.referenceSystem().orElse(null);
+    }
+
     static NumericType axis(CoordinateType coordinate, PathIndex index, IqlSyntax.Token token) {
         var position = index.position().orElse(java.math.BigInteger.ZERO);
         if (coordinate.multiCoordinate() || position.signum() <= 0 || position.bitLength() > 2
@@ -403,7 +417,7 @@ final class IqlModel {
                 coordinate.origin(), coordinate.axes().get(position.intValue() - 1));
     }
 
-    java.util.Map<String, SymbolId> units() {
+    Map<String, SymbolId> units() {
         var result = new java.util.TreeMap<String, SymbolId>();
         var graph = plan.schema().semanticGraph();
         graph.qualifiedNames().forEach((name, ids) -> {
@@ -433,7 +447,7 @@ final class IqlModel {
                 return units.get(context.getFirst() + "." + name);
             }
             var matches = units.entrySet().stream().filter(e -> e.getKey().endsWith("." + name))
-                    .map(java.util.Map.Entry::getValue).distinct().toList();
+                    .map(Map.Entry::getValue).distinct().toList();
             if (matches.size() == 1) return matches.getFirst();
             if (!matches.isEmpty()) throw path.last().error("Ambiguous unit " + name);
         }

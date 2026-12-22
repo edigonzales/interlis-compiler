@@ -6,9 +6,12 @@ import guru.interlis.xtf24.Xtf24Reader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static guru.interlis.explorer.IqlTest.fixture;
 import static guru.interlis.explorer.IqlTest.plan;
@@ -62,7 +65,6 @@ class Iql2Test {
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count FROM Item AS THIS", 10));
     }
 
-
     @Test
     void checksAllTruthValuesAndImplicationPrecedence() throws Exception {
         var plan = plan("Reference24");
@@ -85,7 +87,6 @@ class Iql2Test {
                 Iql.compile(plan, "SELECT #true => #true => #false FROM Item", 1));
     }
 
-
     @Test
     void separatesStructureObjectAndDistinctCounts() throws Exception {
         var plan = plan("Reference24");
@@ -101,7 +102,6 @@ class Iql2Test {
             assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + function + " FROM Item", 10));
         }
     }
-
 
     @Test
     void bindsPriorColumnsOnceAndPreservesOnlyDirectOrigins() throws Exception {
@@ -123,7 +123,6 @@ class Iql2Test {
         }
     }
 
-
     @Test
     void evaluatesOnlyTheFirstTrueCaseBranchAndChecksAllBranchTypes() throws Exception {
         var plan = plan("Reference24");
@@ -140,7 +139,6 @@ class Iql2Test {
                 "SELECT CASE WHEN #true THEN count ELSE required END FROM Item", 10));
     }
 
-
     @Test
     void multipliesAndDividesWithoutFloatingPointOrPrematureOverflow() throws Exception {
         var plan = plan("Reference24");
@@ -149,9 +147,9 @@ class Iql2Test {
                     "99999999999999999999 / 99999999999999999998", "0.000000000000000001 * 0.5",
                     "99999999999999999999.999999999999999999 * 1", "2 / -7", "0 * 0")) {
                 var parts = expression.split(" ");
-                var x = new java.math.BigDecimal(parts[0]);
-                var y = new java.math.BigDecimal(parts[2]);
-                var rounding = java.math.RoundingMode.HALF_UP;
+                var x = new BigDecimal(parts[0]);
+                var y = new BigDecimal(parts[2]);
+                var rounding = RoundingMode.HALF_UP;
                 var expected = parts[1].equals("*") ? x.multiply(y).setScale(18, rounding) : x.divide(y, 18, rounding);
                 try (var row = store.query("SELECT " + expression + " FROM Item",
                         QueryOptions.defaults(), CancellationToken.none())) {
@@ -168,13 +166,12 @@ class Iql2Test {
         }
     }
 
-
     @Test
     void queriesTheEntireCatalogBeforeApplyingHostLimits() throws Exception {
         var plan = plan("Reference24");
         try (var store = open(plan, "structures-and-link.xtf")) {
             try (var row = store.query("SELECT COUNT(*) FROM (SHOW CLASSES)",
-                    new QueryOptions(1, 60, java.util.Map.of()), CancellationToken.none())) {
+                    new QueryOptions(1, 60, Map.of()), CancellationToken.none())) {
                 assertTrue(row.next());
                 assertEquals(2, row.getDecimal(0).intValueExact());
                 assertTrue(row.occurrence().isEmpty());
@@ -193,7 +190,6 @@ class Iql2Test {
         }
         assertTrue(IqlTest.completionTexts(plan, "SELECT c->| FROM (SHOW CLASSES) AS c").contains("attribute_count"));
     }
-
 
     @Test
     void distinguishesDirectAndInheritedClassPopulations() throws Exception {

@@ -2,6 +2,8 @@ package guru.interlis.explorer;
 
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
+import guru.interlis.model.CoordinateType;
+import guru.interlis.model.PathIndex;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.xtf24.Xtf24Reader;
 import org.junit.jupiter.api.Test;
@@ -197,6 +199,79 @@ class IqlCatalogTest {
     }
 
     @Test
+    void profilesInheritedAttributesInModelOrderAndDistinguishesMissingContainers() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("CLASS Item =", "CLASS Base = note : TEXT; END Base; CLASS Item EXTENDS Base ="));
+        try (var store = openStore(plan, Files.readString(fixture("simple.xtf")))) {
+            var profile = preview(store, "PROFILE Item");
+            assertEquals(List.of("note", "required", "details", "count", "points", "trace", "traces", "shape", "shapes"),
+                    profile.stream().map(List::getFirst).toList());
+            for (var row : profile) {
+                assertEquals(1, row.subList(4, 12).stream().mapToInt(Integer::parseInt).sum());
+            }
+            assertEquals("1", profile.get(2).get(5));
+            assertEquals(List.of("1", "3", "3"), profile.get(3).subList(12, 15));
+            assertEquals(List.of(List.of("1", "0", "0")), preview(store,
+                    "SELECT object_count, value_count, distinct_count FROM (PROFILE Base)"));
+        }
+    }
+
+    @Test
+    void bindsOneDimensionalAxesAtTheModelBoundary() throws Exception {
+        // The transfer planner admits only two or three ordinates. Check the
+        // one-dimensional model case without inventing an unsupported transfer.
+        var plan = plan("Reference24");
+        var coordinate = plan.schema().semanticGraph().types().stream()
+                .filter(CoordinateType.class::isInstance).map(CoordinateType.class::cast).findFirst().orElseThrow();
+        var axis = coordinate.axes().getFirst();
+        var single = new CoordinateType(coordinate.id(), coordinate.origin(), 1, List.of(axis),
+                false, coordinate.referenceSystem(), java.util.Optional.empty());
+        var index = new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(java.math.BigInteger.ONE));
+        var token = new IqlSyntax.Token(IqlSyntax.Kind.WORD, "height", 0, 6);
+        assertEquals(axis, IqlModel.axis(single, index, token).range());
+        assertThrows(Iql.QueryException.class, () -> IqlModel.axis(single,
+                new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(java.math.BigInteger.TWO)), token));
+    }
+
+    @Test
+    void extractsAnExactSignedOrdinateThroughAStructureMember() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    label :", "    height : COORD -100.00..100.00, -100.00..100.00; label :"));
+        var xml = Files.readString(fixture("structures-and-link.xtf")).replace("<label>second</label>", """
+                <height xmlns:g="http://www.interlis.ch/geometry/1.0">
+                  <g:coord><g:c1>-1.25E-7</g:c1><g:c2>2.00</g:c2></g:coord>
+                </height><label>second</label>""");
+        try (var store = openStore(plan, xml);
+             var cursor = store.query("SELECT details[1]->height[1] FROM Item WHERE details[1]->height[1] == -0.000000125",
+                     QueryOptions.defaults(), RUN)) {
+            assertTrue(cursor.next());
+            assertEquals("-0.000000125", cursor.getDecimal(0).toPlainString());
+            assertTrue(cursor.sourceValue(0).isPresent());
+        }
+    }
+
+    @Test
+    void profilesOrderedExtensionsAndDistinguishesUnknownValues() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = COORD", """
+                        Rank = (low,high) ORDERED;
+                        ExtendedRank EXTENDS Rank = (urgent);
+                        P = COORD""")
+                .replace("      required :", "      severity : Rank; priority : ExtendedRank; required :"));
+        var xml = Files.readString(fixture("simple.xtf")).replace("<required>",
+                "<severity>high</severity><priority>urgent</priority><required>")
+                .replace("</Data>", "<Item i:tid=\"foreign\"><priority>foreign</priority></Item></Data>");
+        try (var store = openStore(plan, xml)) {
+            assertEquals(List.of(List.of("1", "1")), preview(store, """
+                    SELECT COUNT_IF(priority > severity), COUNT_IF((priority > #low) IS UNKNOWN) FROM Item
+                    """));
+            assertEquals(List.of(List.of("urgent")), preview(store,
+                    "SELECT path FROM (PROFILE Item->priority) WHERE direct_count > 0"));
+        }
+        assertTrue(completionTexts(plan, "SELECT * FROM Item WHERE priority >= #ur|").contains("urgent"));
+    }
+
+    @Test
     void listsEffectiveEnumerationNodesAndNumbersOnlySelectableValues() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("    P = COORD", """
@@ -210,6 +285,17 @@ class IqlCatalogTest {
                 "<cover>road.bridge</cover><node>road.side</node><required>");
         try (var store = openStore(plan, xml)) {
             var expected = List.of("road", "road.main", "road.side", "road.side.north", "road.side.south", "road.bridge", "water");
+            assertEquals(List.of(List.of("road", "1"), List.of("road.bridge", "1")), preview(store, """
+                    SELECT path, total_count FROM (PROFILE Item->cover) WHERE total_count > 0
+                    """));
+            assertEquals(List.of(List.of("road.side", "1")), preview(store, """
+                    SELECT path, direct_count FROM (PROFILE Item->node) WHERE direct_count > 0
+                    """));
+            try (var cursor = store.query("PROFILE Item->cover", new QueryOptions(1, 60, Map.of()), RUN)) {
+                assertTrue(cursor.next());
+                assertNull(cursor.getDecimal(10));
+                assertEquals(1, cursor.getDecimal(11).intValueExact());
+            }
             var listing = preview(store, "SHOW ENUM ExtendedCover");
             assertEquals(expected, listing.stream().map(List::getFirst).toList());
             assertEquals(listing, preview(store, "SHOW ENUM Item->cover"));
@@ -238,6 +324,11 @@ class IqlCatalogTest {
         }
         assertEquals(List.of("SHOW ENUM Reference24.ExtendedCover"), corrected(plan, "SHOW ENUM ExtenedCover"));
         assertTrue(completionTexts(plan, "SHOW ENUM Ext|").contains("ExtendedCover"));
+        assertTrue(completionTexts(plan, "PROFILE Item->|").containsAll(List.of("cover", "node")));
+        assertFalse(completionTexts(plan, "PROFILE Item->|").contains("count"));
+        for (String path : List.of("Item->details->art", "Item->count", "Detail", "Parent->items")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "PROFILE " + path, 100));
+        }
         assertTrue(completionTexts(plan, "SHOW ENUM Item->|").containsAll(List.of("cover", "node", "details")));
         assertFalse(completionTexts(plan, "SHOW ENUM Item->|").contains("count"));
         assertEquals(List.of("art"), completionTexts(plan, "SHOW ENUM Item->details->|"));

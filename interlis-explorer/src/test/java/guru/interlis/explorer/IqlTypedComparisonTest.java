@@ -75,6 +75,7 @@ class IqlTypedComparisonTest {
         }
         assertComparisonError(plan, "length == duration", "matching units");
         Iql.compile(plan, SELECT + "area > 2 [TypedComparison.m2] AND length + 1 [INTERLIS.m] > 2 [m]", 10);
+        Iql.compile(plan, SELECT + "area > :minimum [TypedComparison.m2]", 10, java.util.Map.of("minimum", 5));
         for (var unit : List.of("km", "INTERLIS.s", "unknown")) {
             String input = SELECT + "length > 2 [" + unit + "]";
             var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, input, 10));

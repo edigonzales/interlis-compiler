@@ -224,3 +224,38 @@ try (var rows = store.query("SHOW ENUM Bodenbedeckungsart", QueryOptions.default
     }
 }
 ```
+
+## IQL 2 in Java verwenden
+
+Für vorhandene Abfragetexte gilt die [Migration auf IQL 2](iql.md#migration-auf-iql-2).
+Parameter bleiben Java-Werte. Übergib Texte ohne IQL-Anführungszeichen,
+Wahrheitswerte als Boolean, Aufzählungen als `Iql.EnumValue` und Zahlen
+beispielsweise als BigDecimal. Die Einheit steht am Parameter im Ausdruck,
+etwa `Flaechenmass > :minimum [Units.m2]`.
+
+Ein direkt weitergereichter Attributalias behält sein Vorkommen. Bei
+`Geometrie[1]` liefert `getDecimal(0)` die erste Achse, `sourceValue(0)`
+die vollständige Originalkoordinate. Bei CASE, Division und weiteren
+Berechnungen prüfst du den Ergebniswert auf NULL. Dazu gehören etwa
+die Division durch null und eine unvollständig bekannte Menge bei
+`INTERLIS.objectCount`.
+
+Katalog- und Profilabfragen benutzen denselben Cursor. Das Hostlimit
+begrenzt Ergebniszeilen nach der Auswertung. Katalogzeilen haben keine
+inspizierbare Objektidentität. Das folgende Beispiel verwendet Reference24.
+
+```java
+try (var result = store.query("""
+        SELECT name, missing_count, minimum, maximum
+        FROM (PROFILE Item)
+        WHERE missing_count > 0
+        """, QueryOptions.defaults(), cancellation)) {
+    while (result.next()) {
+        String attribute = result.getString(0);
+        long missing = result.getDecimal(1).longValueExact();
+        BigDecimal minimum = result.getDecimal(2); // nullable
+        BigDecimal maximum = result.getDecimal(3);
+        System.out.println(attribute + " " + missing + " " + minimum + " " + maximum);
+    }
+}
+```

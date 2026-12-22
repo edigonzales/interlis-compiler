@@ -306,3 +306,31 @@ Kataloge als SELECT-Quellen liefern ihre vollständige, typisierte Relation
 mit stabiler Reihenfolge an denselben Binder und SQL-Generator wie
 Objektabfragen. Die Ausgabebegrenzung greift nach der Aggregation.
 Katalogzeilen und berechnete Zellen haben keine künstliche Transferherkunft.
+
+### Ausdrücke, Berechnung und Herkunft
+
+Die inkompatible Änderung betrifft ausschliesslich die IQL-Sprache.
+Es gibt keine neue veröffentlichte Java-, Compiler-, Transfer- oder
+Validatorvertragsversion. IQL 2 verwendet die Modellsemantik des
+übergebenen Plans für INTERLIS 2.3 und 2.4.
+
+Der Binder verweist bei Aliasen auf den bereits typisierten Ausdruck.
+Direkte Wertpfade behalten ihre Vorkommensidentität. Berechnete Ergebnisse
+wie CASE und arithmetische Ausdrücke sind eigenständige Skalare.
+Koordinatenachsen beziehen die exakte Zahl aus der gespeicherten Koordinate
+und behalten deren Herkunft. Vergleiche geordneter Aufzählungen verwenden
+die gemeinsame effektive Ordnung. Die Produkt- und Quotientenberechnung
+arbeitet innerhalb von DuckDB mit skalierten Ganzzahlen und einer
+Ergebnisskala von 18. Division durch null liefert NULL.
+
+### Bestandsstatistiken
+
+SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan
+bekannten Unterklassen. PROFILE verbindet effektive Slots mit der
+Grundgesamtheit und den Skalar-, Geometrie-, Referenz- und Zustandsprojektionen.
+Explizite Fehler haben Vorrang vor abgeleiteten Projektionsfehlern.
+Bei Containern werden zusätzlich die vorhandenen Schlüssel in object.fields
+ausgewertet. Die Anzahl fehlender Werte ergibt sich als Differenz zur
+Grundgesamtheit. Die Aufzählungsstatistik zählt zuerst vollständige
+Wertpfade und verteilt die Häufigkeiten auf die gültigen Modellknoten.
+Diese Berechnungen benötigen weder weitere Tabellen noch einen Store-Umbau.

@@ -134,7 +134,7 @@ final class IqlSyntax {
     record Order(Expression expression, boolean descending) {}
     sealed interface Body permits Query, Catalog {}
     record Statement(Path context, Body body) {}
-    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE }
+    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE, PROFILE }
     record Catalog(Listing listing, Path path, boolean counts) implements Body {
         Catalog(Listing listing, Path path) { this(listing, path, false); }
     }
@@ -173,6 +173,7 @@ final class IqlSyntax {
         }
         Body body;
         if (parser.take("SHOW")) body = parser.listing();
+        else if (parser.take("PROFILE")) body = new Catalog(Listing.PROFILE, parser.catalogPath());
         else if (parser.take("DESCRIBE")) body = new Catalog(Listing.DESCRIBE, parser.catalogPath());
         else body = parser.query();
         parser.finish();
@@ -181,7 +182,7 @@ final class IqlSyntax {
 
     private Catalog listing() {
         for (var kind : Listing.values()) {
-            if (kind != Listing.DESCRIBE && take(kind.name())) {
+            if (kind != Listing.DESCRIBE && kind != Listing.PROFILE && take(kind.name())) {
                 if (kind == Listing.CLASSES && take("WITH")) {
                     require("COUNTS");
                     return new Catalog(kind, null, true);
@@ -213,8 +214,8 @@ final class IqlSyntax {
             }
             if (strict && input.startsWith("--", i)) throw replace(i, i + 2, "!!");
             if (input.startsWith("!!", i)) {
-                int newline = input.indexOf('\n', i + 2);
-                i = newline < 0 ? input.length() : newline + 1;
+                i += 2;
+                while (i < input.length() && input.charAt(i) != '\n' && input.charAt(i) != '\r') i++;
                 continue;
             }
             if (input.startsWith("/*", i)) {
@@ -306,6 +307,7 @@ final class IqlSyntax {
         if (take("(")) {
             source = new Path(List.of(peek()));
             if (take("SHOW")) catalog = listing();
+            else if (take("PROFILE")) catalog = new Catalog(Listing.PROFILE, catalogPath());
             else if (take("DESCRIBE")) catalog = new Catalog(Listing.DESCRIBE, catalogPath());
             else throw peek().error("Expected a catalog command");
             require(")");
@@ -397,7 +399,7 @@ final class IqlSyntax {
         if (index < 0 || index + 1 >= tokens.size() || !tokens.get(index).is("EXPAND")) return false;
         Token path = tokens.get(index + 1);
         return path.kind() == Kind.WORD && (!clause(path)
-                || index + 2 < tokens.size() && (tokens.get(index + 2).is(".") || tokens.get(index + 2).is("AS")));
+                || index + 2 < tokens.size() && (tokens.get(index + 2).is("->") || tokens.get(index + 2).is("AS")));
     }
 
     static boolean clause(Token token) {
@@ -473,6 +475,7 @@ final class IqlSyntax {
     }
 
     private Expression stateTest(Expression left) {
+        int pathEnd = tokens.get(index - 2).end();
         if (!(left instanceof Path path)) throw peek().error("IS requires an attribute or role path");
         boolean negate = take("NOT");
         if (take("OF")) {
@@ -485,7 +488,7 @@ final class IqlSyntax {
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
         if (take("DEFINED")) {
             var start = path.first().start();
-            var end = path.last().end();
+            var end = pathEnd;
             throw replace(start, tokens.get(index - 1).end(), (negate ? "NOT(" : "")
                     + "DEFINED(" + input.substring(start, end) + ")" + (negate ? ")" : ""));
         }
@@ -816,7 +819,7 @@ final class IqlSyntax {
         if (take("#")) {
             Path path = qualifiedName();
             if (path.name().equals("true") || path.name().equals("false")) {
-                return new Literal(new Token(Kind.SYMBOL, "#"+path.name(), token.start(), path.last().end()),
+                return new Literal(new Token(Kind.SYMBOL, "#" + path.name(), token.start(), path.last().end()),
                         LiteralKind.BOOLEAN, Boolean.valueOf(path.name()));
             }
             return new Literal(new Token(token.kind(), token.text(), token.start(), path.last().end()),

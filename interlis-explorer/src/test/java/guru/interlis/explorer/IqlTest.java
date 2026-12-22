@@ -1069,6 +1069,11 @@ class IqlTest {
                     execute(new ExplorerQueries(store), """
                     SELECT STATE(day) AS status, COUNT(*) FROM Item GROUP BY STATE(day) ORDER BY status
                     """).rows());
+            assertEquals(List.of(List.of("count", "1", "1", "1", "1"), List.of("day", "1", "1", "1", "1")),
+                    execute(new ExplorerQueries(store), """
+                            SELECT name, value_count, missing_count, invalid_count, distinct_count
+                            FROM (PROFILE Item) WHERE name IN ("day", "count") ORDER BY name
+                            """).rows());
             try (var result = store.query("SELECT day, count FROM Item WHERE day IS INVALID AND count IS INVALID",
                     QueryOptions.defaults(), RUN)) {
                 assertTrue(result.next());
@@ -1948,6 +1953,13 @@ class IqlTest {
         try (var store = DuckDbStore.open(file, plan);
              var reader = new Xtf24Reader(plan, new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)))) {
             store.importTransfer(reader, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var profile = store.query("SELECT invalid_count, projection_error_count FROM (PROFILE Item) WHERE name == \"points\"",
+                     QueryOptions.defaults(), RUN)) {
+            assertTrue(profile.next());
+            assertEquals(1, profile.getDecimal(0).intValueExact());
+            assertEquals(0, profile.getDecimal(1).intValueExact());
         }
         try (var store = DuckDbStore.openReadOnly(file, plan);
              var cursor = store.query("SELECT points, STATE(points) FROM Item WHERE points IS INVALID", QueryOptions.defaults(), RUN)) {
