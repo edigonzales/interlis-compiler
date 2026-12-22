@@ -26,6 +26,14 @@ record EvaluationFrame(ValidationPlan plan, TransferValue current, boolean parti
                 .flatMap(plan::domainType).orElse(rules.type());
     }
 
+    static EvaluationFrame forView(DatasetRuleContext dataset, ViewRow row) {
+        var origin = row.origins().getFirst();
+        var current = new TransferValue.Structured(dataset.plan.ref(row.view()), java.util.Map.of());
+        return new EvaluationFrame(dataset.plan, current, origin.partial(), dataset::visit,
+                OptionalLong.empty(), dataset.cancellation(), Set.of(), Optional.of(new DatasetPathContext(dataset, origin)),
+                row.parents(), null, Optional.of(row), Optional.empty());
+    }
+
     EvaluationFrame withCurrent(TransferValue value) {
         return new EvaluationFrame(plan, value, partial, visit, objectCount, cancellation, activeDerivations, dataset, parents, populations, row, localGeometry);
     }
@@ -77,11 +85,6 @@ record EvaluationFrame(ValidationPlan plan, TransferValue current, boolean parti
     EvaluationFrame withParents(List<TransferValue.Structured> ancestry) {
         return new EvaluationFrame(plan, current, partial, visit, objectCount, cancellation, activeDerivations,
                 dataset, ancestry, populations, row, localGeometry);
-    }
-
-    EvaluationFrame withRow(ViewRow currentRow) {
-        return new EvaluationFrame(plan, current, partial, visit, objectCount, cancellation, activeDerivations,
-                dataset, parents, populations, Optional.of(currentRow), localGeometry);
     }
 
     EvaluationFrame withLocalGeometry(DataLocation location, java.util.Map<SymbolId, SymbolId> domains) {

@@ -256,12 +256,17 @@ public final class ValidationSession implements AutoCloseable {
 
     void constraintViolation(ConstraintSymbol declaration, ValidationCode code, DataLocation data,
                              List<String> arguments, Optional<GeometryEvidence> geometryEvidence) {
+        constraintViolation(declaration, code, () -> data, arguments, geometryEvidence);
+    }
+
+    private void constraintViolation(ConstraintSymbol declaration, ValidationCode code, Supplier<DataLocation> location,
+                                     List<String> arguments, Optional<GeometryEvidence> geometryEvidence) {
         var category = declaration.header().metaAttributes().values().get("category");
         var severity = (code == ValidationCode.SET_CONSTRAINT_FALSE || code == ValidationCode.MANDATORY_CONSTRAINT_FALSE)
                 && category != null && category.text().equals("warning")
                 ? Severity.WARNING : Severity.ERROR;
         if (needsDiagnostic(severity)) {
-            emit(new ValidationDiagnostic(code, severity, data, ruleLocation(plan.ref(declaration.id()), declaration.origin()),
+            emit(new ValidationDiagnostic(code, severity, location.get(), ruleLocation(plan.ref(declaration.id()), declaration.origin()),
                     arguments, Optional.empty(), geometryEvidence));
         }
     }
@@ -341,7 +346,8 @@ public final class ValidationSession implements AutoCloseable {
             return;
         }
         var origin = row.origins().getFirst();
-        var location = origin.location(List.of(new DataLocation.Slot(plan.ref(attribute.id()))));
+        var location = origin.location(ValuePath.steps(new ValuePath(row.inspectionPath(),
+                new DataLocation.Slot(plan.ref(attribute.id())))));
         var context = BasketContext.of(origin.basket(), plan);
         var contexts = row.origins().stream().map(other -> BasketContext.of(other.basket(), plan)).toList();
         checkTopology(type, value, location, attribute, owner, attribute.id(),
@@ -832,27 +838,27 @@ public final class ValidationSession implements AutoCloseable {
 
     void recordViewConstraint(ViewRow row, ConstraintSymbol declaration, EvaluationResult result) {
         var origin = row.origins().getFirst();
-        recordConstraint(origin.object(), plan.ref(row.view()), Optional.empty(), declaration, null, result,
-                origin.location(List.of()));
+        recordConstraint(origin.object(), plan.ref(row.view()), Optional.empty(), declaration, row.inspectionPath(), result, origin);
     }
 
     void recordDatasetConstraint(DatasetRuleContext.Occurrence occurrence, SymbolRef owner,
                                  Optional<SymbolRef> slot, ConstraintSymbol declaration,
                                  ValuePath path, EvaluationResult result) {
-        recordConstraint(occurrence.object(), owner, slot, declaration, null, result,
-                occurrence.location(ValuePath.steps(path)));
+        recordConstraint(occurrence.object(), owner, slot, declaration, path, result, occurrence);
     }
 
     private void recordConstraint(TransferObject root, SymbolRef owner, Optional<SymbolRef> slot,
                                   ConstraintSymbol declaration, ValuePath path, EvaluationResult result,
-                                  DataLocation datasetLocation) {
+                                  DatasetRuleContext.Occurrence occurrence) {
         var status = switch (result) {
             case EvaluationResult.Known known when known.value() instanceof TransferValue.BooleanValue value -> {
                 if (!value.value()) {
                     var code = declaration.definition() instanceof DomainConstraint
                             ? DOMAIN_CONSTRAINT_FALSE : MANDATORY_CONSTRAINT_FALSE;
-                    var data = datasetLocation == null ? location(root, ValuePath.steps(path)) : datasetLocation;
-                    constraintViolation(declaration, code, data, List.of(), known.geometryEvidence());
+                    constraintViolation(declaration, code, () -> {
+                        var steps = ValuePath.steps(path);
+                        return occurrence == null ? location(root, steps) : occurrence.location(steps);
+                    }, List.of(), known.geometryEvidence());
                 }
                 yield ConstraintStatus.CHECKED;
             }
@@ -1409,6 +1415,7 @@ public final class ValidationSession implements AutoCloseable {
 
     record ValuePath(ValuePath parent, DataLocation.Step step) {
         static List<DataLocation.Step> steps(ValuePath at) {
+            if (at == null) return List.of();
             var steps = new ArrayList<DataLocation.Step>();
             for (var path = at; path != null; path = path.parent()) {
                 steps.add(path.step());

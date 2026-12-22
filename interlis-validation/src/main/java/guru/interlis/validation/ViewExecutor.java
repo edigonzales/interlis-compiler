@@ -7,6 +7,7 @@ import guru.interlis.model.SymbolId;
 import guru.interlis.model.ViewSymbol;
 import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferValue;
+import guru.interlis.validation.ValidationSession.ValuePath;
 
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
@@ -189,7 +190,9 @@ final class ViewExecutor {
         if (depth > 128) {
             throw new ValidationLimitException("View dependency depth exceeds the validation budget");
         }
-        Consumer<ViewRow> selected = row -> {
+        // Selection-free views need no additional frame for each candidate.
+        boolean unfiltered = view.inheritance().stream().allMatch(v -> v.selections().isEmpty());
+        Consumer<ViewRow> selected = unfiltered ? consumer : row -> {
             var result = selection(view, row);
             if (isTrue(result)) {
                 consumer.accept(row);
@@ -224,7 +227,8 @@ final class ViewExecutor {
                 var data = new TransferValue.Structured(dataset.plan.ref(parent.view()), Map.of());
                 values.put(baseId, new ViewRow.Base(data, parent.origins().getFirst(), parent.parents(),
                         java.util.Optional.of(parent)));
-                consumer.accept(new ViewRow(view.view().id(), values, parent.origins()));
+                consumer.accept(new ViewRow(view.view().id(), values, parent.origins(), List.of(),
+                        OptionalLong.empty(), java.util.Set.of(), parent.inspectionPath()));
             }, undecided, depth + 1);
             return;
         }
@@ -411,8 +415,10 @@ final class ViewExecutor {
             values.putAll(next.bases());
             var origins = new java.util.ArrayList<>(prefix.origins());
             origins.addAll(next.origins());
-            var evaluated = join(view, join, position + 1, new ViewRow(view.view().id(), values, origins, List.of(), OptionalLong.empty(),
-                            prefix.nullBases()), consumer, undecided, depth, nullPartner);
+            var first = prefix.origins().isEmpty() ? next : prefix;
+            var joined = new ViewRow(view.view().id(), values, origins, List.of(), OptionalLong.empty(),
+                    prefix.nullBases(), first.inspectionPath());
+            var evaluated = join(view, join, position + 1, joined, consumer, undecided, depth, nullPartner);
             outcome[0] = outcome[0].merge(evaluated);
         }, (row, result) -> {
             outcome[0] = outcome[0].merge(JoinOutcome.UNKNOWN);
@@ -423,7 +429,7 @@ final class ViewExecutor {
                 var nullBases = new java.util.HashSet<>(prefix.nullBases());
                 nullBases.add(base);
                 var nullable = new ViewRow(prefix.view(), prefix.bases(), prefix.origins(),
-                        prefix.parents(), prefix.groupSize(), nullBases);
+                        prefix.parents(), prefix.groupSize(), nullBases, prefix.inspectionPath());
                 return join(view, join, position + 1, nullable, consumer, undecided, depth, true);
             }
             undecided.accept(prefix, EvaluationResult.MissingContext.POPULATION);
@@ -473,7 +479,7 @@ final class ViewExecutor {
                 long count = data.getLong();
                 if (data.getLong() == position) {
                     consumer.accept(new ViewRow(view.view().id(), row.bases(), row.origins(),
-                            row.parents(), OptionalLong.of(count), row.nullBases()));
+                            row.parents(), OptionalLong.of(count), row.nullBases(), row.inspectionPath()));
                 }
             }, (ignored, result) -> { }, depth);
             return;
@@ -524,12 +530,12 @@ final class ViewExecutor {
         base(view, inspection.base(), row -> {
             var bound = row.bases().get(inspection.base());
             inspectPath(row, inspection.base(), bound.value(), path.path().steps(),
-                    0, List.of(), frame(row).forBase(bound), consumer, undecided);
+                    0, List.of(), row.inspectionPath(), frame(row).forBase(bound), consumer, undecided);
         }, undecided, depth);
     }
 
     private void inspectPath(ViewRow row, SymbolId base, TransferValue current, List<guru.interlis.model.PathStep> steps,
-                             int position, List<TransferValue.Structured> parents, EvaluationFrame frame,
+                             int position, List<TransferValue.Structured> parents, ValuePath path, EvaluationFrame frame,
                              Consumer<ViewRow> consumer,
                              java.util.function.BiConsumer<ViewRow, EvaluationResult> undecided) {
         dataset.visit();
@@ -537,25 +543,37 @@ final class ViewExecutor {
             throw new ValidationLimitException("Inspection path exceeds the validation depth budget");
         }
         if (current instanceof TransferValue.Repeated repeated) {
+            int index = 0;
             for (var member : repeated.values()) {
-                inspectPath(row, base, member, steps, position, parents, frame, consumer, undecided);
+                var element = new ValuePath(path, new DataLocation.Index(++index));
+                inspectPath(row, base, member, steps, position, parents, element, frame, consumer, undecided);
             }
         } else if (current instanceof TransferValue.Structured structure) {
             if (position == steps.size()) {
                 consumer.accept(new ViewRow(row.view(), Map.of(base, new ViewRow.Base(structure, row.bases().get(base).origin(),
-                        List.copyOf(parents), java.util.Optional.empty())), row.origins(), parents, OptionalLong.empty()));
+                        parents, Optional.empty())), row.origins(), parents, OptionalLong.empty(), java.util.Set.of(), path));
             } else if (steps.get(position) instanceof guru.interlis.model.PathStep.AttributeStep attribute) {
                 var result = ExpressionEvaluator.attribute(frame.withCurrent(structure), structure, attribute.target());
                 if (result instanceof EvaluationResult.Known known) {
-                    var next = new java.util.ArrayList<>(parents);
-                    next.add(structure);
-                    inspectPath(row, base, known.value(), steps, position + 1, next, frame, consumer, undecided);
+                    List<TransferValue.Structured> next;
+                    if (parents.isEmpty()) {
+                        next = List.of(structure);
+                    } else {
+                        var chain = new java.util.ArrayList<TransferValue.Structured>(parents.size() + 1);
+                        chain.addAll(parents);
+                        chain.add(structure);
+                        next = List.copyOf(chain);
+                    }
+                    var field = new ValuePath(path, new DataLocation.Slot(dataset.plan.ref(attribute.target())));
+                    // Share the parent chain and field path across all siblings.
+                    inspectPath(row, base, known.value(), steps, position + 1, next, field,
+                            frame, consumer, undecided);
                 } else if (!(result instanceof EvaluationResult.UndefinedByData)) {
                     undecided.accept(row, result);
                 }
             } else if (steps.get(position) instanceof guru.interlis.model.PathStep.ThisStep
                     || steps.get(position) instanceof guru.interlis.model.PathStep.ViewBaseStep) {
-                inspectPath(row, base, current, steps, position + 1, parents, frame, consumer, undecided);
+                inspectPath(row, base, current, steps, position + 1, parents, path, frame, consumer, undecided);
             } else {
                 undecided.accept(row, EvaluationResult.Unsupported.INSTANCE);
             }
@@ -563,10 +581,6 @@ final class ViewExecutor {
     }
 
     private EvaluationFrame frame(ViewRow row) {
-        var origin = row.origins().getFirst();
-        var data = new TransferValue.Structured(dataset.plan.ref(row.view()), Map.of());
-        return new EvaluationFrame(dataset.plan, data, origin.partial(), dataset::visit, OptionalLong.empty(),
-                dataset.cancellation()).withDataset(new DatasetPathContext(dataset, origin)).withRow(row)
-                .withParents(row.parents());
+        return EvaluationFrame.forView(dataset, row);
     }
 }

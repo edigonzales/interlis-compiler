@@ -156,6 +156,17 @@ verpackt jede projizierte Koordinate als `ProjectedCoord2`. Damit behält
 undefinierten Referenzattributs in `pointInPoints` betrifft ausschliesslich
 den Provider. Die Originaldeklarationen bleiben im Profil `original`.
 
+## Höhen in ungeordneten Struktursammlungen
+
+[INTERLIS 2.4 Abschnitt 3.6.4, S. 41][norm24] unterscheidet ungeordnete BAGs
+und geordnete LISTs. [Abschnitt 3.13, S. 83][ref-norm24-p83] beschreibt die
+Indexierung geordneter Unterstrukturen. [Abschnitt 3.15, S. 89][norm24] führt
+`INSPECTION OF` zur Aufschlüsselung ein. Für CH092551 verwenden wir
+eine eigene Inspection-Zeile pro Punktelement. Ein skalarer Vergleich
+über einen BAG-Pfad erhält keine implizite Allquantifizierung.
+Die Position im Diagnosepfad beschreibt das Vorkommen im Transfer.
+Die Sprachregeln für 2.3 und 2.4 bleiben unverändert.
+
 ## Leere Struktursammlungen zählen
 
 [INTERLIS 2.4 `3.14, S. 86][norm24] unterscheidet `elementCount` für

@@ -6,17 +6,18 @@ import guru.interlis.transfer.TransferValue;
 import java.util.List;
 import java.util.Map;
 
-/** Virtual row identity comes from its view and ordered real occurrences. */
+/** Virtual row and its real occurrences. A null inspection path denotes the object itself. */
 record ViewRow(SymbolId view, Map<SymbolId, Base> bases,
                List<DatasetRuleContext.Occurrence> origins, List<TransferValue.Structured> parents,
-               java.util.OptionalLong groupSize, java.util.Set<SymbolId> nullBases) {
+               java.util.OptionalLong groupSize, java.util.Set<SymbolId> nullBases,
+               ValidationSession.ValuePath inspectionPath) {
     ViewRow(SymbolId view, Map<SymbolId, Base> bases, List<DatasetRuleContext.Occurrence> origins) {
         this(view, bases, origins, List.of(), java.util.OptionalLong.empty());
     }
 
     ViewRow(SymbolId view, Map<SymbolId, Base> bases, List<DatasetRuleContext.Occurrence> origins,
             List<TransferValue.Structured> parents, java.util.OptionalLong groupSize) {
-        this(view, bases, origins, parents, groupSize, java.util.Set.of());
+        this(view, bases, origins, parents, groupSize, java.util.Set.of(), null);
     }
 
     record Base(TransferValue.Structured value, DatasetRuleContext.Occurrence origin,

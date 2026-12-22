@@ -688,6 +688,21 @@ Gruppierung und nichtgeometrische Strukturinspektion. Gruppengrössen
 sind über `elementCount(AGGREGATES)` verfügbar. Materialisierte Sichten
 haben keinen XTF-Ausgabepfad in diesem Profil.
 
+Bei einer Strukturinspektion (`INSPECTION OF`) zählt jede gelieferte
+Struktur einzeln, auch bei identischen Werten. Leere Sammlungen liefern
+keine Zeilen. Eine verletzte `MANDATORY CONSTRAINT` der Sicht verweist
+auf das Besitzerobjekt mit BID und TID. `DataLocation.path()` enthält die
+Attributschritte und die einsbasierten Positionen aller durchlaufenen
+Sammlungen. Der Pfad `/Abschnitt[2]/Punktelement[4]` bezeichnet das vierte
+Punktelement im zweiten Abschnitt. Bei einem BAG gilt die Position nur
+innerhalb des gelesenen Transfers. Sie erlaubt keine Indizierung im Modell.
+
+Geschwister teilen sich den unveränderlichen Elternpfad. Erst wenn eine
+Meldung ausgegeben oder als Beispiel gespeichert wird, entsteht die
+vollständige Liste der Pfadschritte für die Regelverletzung. Die Prüfung
+kann während der Iteration abbrechen. Die vorhandenen Schritte `Slot` und
+`Index` reichen aus, die SDK-Version 0.23 bleibt unverändert.
+
 Standardmässig prüft die Session den vollständig eingelesenen Lieferbestand
 (`SUPPLIED_DATASET`). Ein benötigtes externes Ziel muss im gelieferten Primär-
 oder Referenzbestand vorhanden sein. Bei `PARTIAL_DATASET` bleiben Aussagen
