@@ -55,6 +55,13 @@ javaModuleTesting.whitebox(testing.suites.test) {
     requires.add('org.junit.jupiter.params')
 }
 
+// JPMS may hold plugin JARs open until the test worker exits on Windows.
+def pluginFixtures = layout.buildDirectory.dir('tmp/plugin-fixtures')
+def cleanPluginFixtures = tasks.register('cleanPluginFixtures', Delete) {
+    delete pluginFixtures
+}
 tasks.named('test') {
+    systemProperty 'plugin.fixtures', pluginFixtures.get().asFile.absolutePath
+    finalizedBy cleanPluginFixtures
     inputs.dir(rootProject.file('examples/sdk/validation/functions')).withPathSensitivity(PathSensitivity.RELATIVE)
 }

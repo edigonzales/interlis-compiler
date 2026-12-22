@@ -147,8 +147,14 @@ class ValidationModelTest {
         assertEquals("b", error.getAsJsonObject("location").get("tid").getAsString());
     }
 
+    private static Path pluginDirectory() throws java.io.IOException {
+        var root = Files.createDirectories(Path.of(System.getProperty("plugin.fixtures")));
+        return Files.createTempDirectory(root, "layer-");
+    }
+
     @Test
-    void runsTheExampleModuleWithNoProcessWideRegistration(@TempDir Path temp) throws Exception {
+    void runsTheExampleModuleWithNoProcessWideRegistration() throws Exception {
+        var temp = pluginDirectory();
         var classes = Files.createDirectory(temp.resolve("classes"));
         var jar = temp.resolve("heights.jar").toString();
         var javac = ToolProvider.findFirst("javac").orElseThrow();
@@ -178,7 +184,8 @@ class ValidationModelTest {
     }
 
     @Test
-    void resolvesPluginDependenciesOnlyFromItsLocalLibraryDirectory(@TempDir Path temp) throws Exception {
+    void resolvesPluginDependenciesOnlyFromItsLocalLibraryDirectory() throws Exception {
+        var temp = pluginDirectory();
         var module = temp.resolve("module-info.java");
         var math = Files.writeString(temp.resolve("Heights.java"), """
                 package example.math;
