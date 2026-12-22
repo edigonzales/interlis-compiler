@@ -1,5 +1,6 @@
 package guru.interlis.explorer;
 
+import guru.interlis.model.Cardinality;
 import guru.interlis.model.CardinalityUpper;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.ComparisonOperator;
@@ -39,15 +40,19 @@ import java.util.Map;
 import java.util.Optional;
 
 final class IqlModel {
-    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target) implements Member {
+    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target, Cardinality cardinality) implements Member {
+        static Role endpoint(ObjectDescriptor association, RoleSlot slot) {
+            return new Role(association, null, slot, Cardinality.of(0, 1));
+        }
+
         boolean multiple() {
-            if (source == null) return false;
-            return many();
+            return !(cardinality.upper() instanceof CardinalityUpper.Finite finite)
+                    || finite.value().compareTo(BigInteger.ONE) > 0;
         }
 
         boolean many() {
-            return !(target.role().cardinality().upper() instanceof CardinalityUpper.Finite finite)
-                    || finite.value().compareTo(BigInteger.ONE) > 0;
+            return multiple() || source == null && (!(target.role().cardinality().upper() instanceof CardinalityUpper.Finite finite)
+                    || finite.value().compareTo(BigInteger.ONE) > 0);
         }
     }
 
@@ -66,7 +71,7 @@ final class IqlModel {
             if (slot instanceof AttributeSlot a && !a.attribute().transientAttribute()) {
                 result.add(new Attribute(a, type(a)));
             } else if (slot instanceof RoleSlot r) {
-                result.add(new Role(owner, null, r));
+                result.add(Role.endpoint(owner, r));
             }
         }
         if (owner.kind() == SymbolKind.CLASS) result.addAll(roles(owner));
@@ -104,7 +109,7 @@ final class IqlModel {
 
     private final TransferPlan plan;
     private final TypeRelations types;
-    private final List<ObjectDescriptor> associations;
+    final IqlRelationships relationships;
     private final Map<SymbolRef, Optional<IqlView>> views = new HashMap<>();
     private final List<QualifiedName> unsupported = new ArrayList<>();
 
@@ -126,7 +131,7 @@ final class IqlModel {
         this.plan = plan;
         context = using == null ? List.of() : using.segments().stream().map(IqlSyntax.Token::text).toList();
         types = new TypeRelations(plan.schema().semanticGraph());
-        associations = plan.objects().stream().filter(type -> type.kind() == SymbolKind.ASSOCIATION).toList();
+        relationships = new IqlRelationships(this);
     }
 
     List<String> modelNames() {
@@ -325,33 +330,8 @@ final class IqlModel {
                 .filter(slot -> !slot.attribute().transientAttribute() && shortName(slot).equals(name)).findFirst();
     }
 
-    private final Map<SymbolRef, List<Role>> byOwner = new HashMap<>();
-
     List<Role> roles(ObjectDescriptor owner) {
-        return byOwner.computeIfAbsent(owner.symbol(), ignored -> computeRoles(owner));
-    }
-
-    private List<Role> computeRoles(ObjectDescriptor owner) {
-        if (owner.kind() == SymbolKind.ASSOCIATION) {
-            return roleSlots(owner).stream().map(slot -> new Role(owner, null, slot)).toList();
-        }
-        if (owner.kind() != SymbolKind.CLASS) return List.of();
-        var result = new ArrayList<Role>();
-        for (var association : associations) {
-            var roles = roleSlots(association);
-            for (var source : roles) {
-                if (source.role().targetRoots().stream().noneMatch(root -> derives(owner, ref(root)))) continue;
-                for (var target : roles) {
-                    if (source.equals(target) || target.role().hiding()) continue;
-                    result.add(new Role(association, source, target));
-                }
-            }
-        }
-        return result.stream().filter(candidate -> result.stream().noneMatch(base -> base != candidate
-                && !base.association().equals(candidate.association())
-                && derives(candidate.association(), base.association().symbol())
-                && shortName(base.source()).equals(shortName(candidate.source()))
-                && shortName(base.target()).equals(shortName(candidate.target())))).toList();
+        return relationships.roles(owner);
     }
 
     List<RoleSlot> roleSlots(ObjectDescriptor association) {

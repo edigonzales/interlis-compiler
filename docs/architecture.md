@@ -40,7 +40,7 @@ Der produktive Renderer liegt im Repository der VS-Code-Extension.
 
 Artefaktkoordinate, Dateiname und Modulname sind getrennte Identitäten.
 Die JVM-Deskriptoren bestimmen die tatsächlichen Packageexports.
-`guru.interlis.model.internal` ist qualifiziert für Compiler und Validator exportiert. `guru.interlis.model.calculation` stellt Compiler, Validator und Explorer über einen qualifizierten Export die Einheitenfaktoren und kanonischen Unicode-Gewichte bereit. Die Gson-Reflection ist für LSP-Datentypen qualifiziert geöffnet. ANTLR und interne
+`guru.interlis.model.internal` ist qualifiziert für Compiler und Validator exportiert. `guru.interlis.model.calculation` stellt Compiler, Validator und Explorer über einen qualifizierten Export die Pfadkardinalitäten von Assoziationen, Einheitenfaktoren und kanonischen Unicode-Gewichte bereit. Die Gson-Reflection ist für LSP-Datentypen qualifiziert geöffnet. ANTLR und interne
 Compilerklassen bleiben in der Implementierung.
 
 Der Transferkern prüft die Integrität seiner neutralen Ereignisfolge.

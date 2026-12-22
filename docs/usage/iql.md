@@ -220,6 +220,12 @@ Basen und komplexere Ausdrücke führen zu einem Bindungsfehler.
 | Eine Zeile pro Element erzeugen | `EXPAND Gebaeudeeingang AS e` |
 | Auch Besitzer ohne Treffer zeigen | `LEFT EXPAND Gebaeudeeingang AS e` |
 
+Bei einer Assoziation mit mehr als zwei Rollen ist die Navigation von
+einem Teilnehmer zu den anderen mehrwertig. Selbst eine Zielrolle mit
+Obergrenze 1 kann für verschiedene Kombinationen der übrigen Teilnehmer
+verschiedene Objekte erreichen. Verwende dafür EXPAND oder ein
+Elementaggregat. Auf dem konkreten Link bleibt jedes Rollenende einzeln.
+
 ### Beispiele aus RelationsDemo und Reference24
 
 ```sql

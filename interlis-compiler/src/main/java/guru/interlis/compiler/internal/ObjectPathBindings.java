@@ -1,6 +1,7 @@
 package guru.interlis.compiler.internal;
 
 import guru.interlis.compiler.SourceSet;
+import guru.interlis.model.calculation.AssociationCardinalities;
 import guru.interlis.compiler.internal.ExpressionBindings.ExpressionResult;
 import guru.interlis.diagnostics.DiagnosticArgument;
 import guru.interlis.diagnostics.DiagnosticCode;
@@ -487,29 +488,18 @@ final class ObjectPathBindings {
 
     private Cardinality accessCardinality(RoleAccess access, boolean associationObject) {
         var roles = inheritance.associationRoles(access.association());
-        // A role bound only for one participant does not constrain the remaining
-        // combinations in an n-ary relation. Never infer a singleton from it.
-        if (roles.size() != 2) return Cardinality.unboundedFrom(0);
-        RoleSymbol target = access.target().orElseGet(() -> roles.stream()
+        var opposite = access.target().orElseGet(() -> roles.stream()
                 .filter(r -> !r.id().equals(access.source().id())).findFirst().orElseThrow());
-        Cardinality cardinality = target.cardinality();
-        if (associationObject) {
-            Cardinality links = Cardinality.exactly(1);
-            for (SymbolId base : inheritance.baseChain(access.association())) {
-                var syntax = (AssociationDeclarationSyntax) index.byId(base).orElseThrow().syntax();
-                if (syntax.cardinality().isPresent()) { links = syntax.cardinality().orElseThrow(); break; }
+        if (!associationObject) return AssociationCardinalities.participants(roles.size(), opposite.cardinality());
+        Cardinality links = Cardinality.exactly(1);
+        for (SymbolId base : inheritance.baseChain(access.association())) {
+            var syntax = (AssociationDeclarationSyntax) index.byId(base).orElseThrow().syntax();
+            if (syntax.cardinality().isPresent()) {
+                links = syntax.cardinality().orElseThrow();
+                break;
             }
-            cardinality = multiplyCardinality(cardinality, links);
         }
-        return cardinality;
-    }
-
-    private Cardinality multiplyCardinality(Cardinality left, Cardinality right) {
-        var upper = left.upper() instanceof guru.interlis.model.CardinalityUpper.Finite l
-                && right.upper() instanceof guru.interlis.model.CardinalityUpper.Finite r
-                ? new guru.interlis.model.CardinalityUpper.Finite(l.value().multiply(r.value()))
-                : guru.interlis.model.CardinalityUpper.unbounded();
-        return new Cardinality(left.lower().multiply(right.lower()), upper);
+        return AssociationCardinalities.links(roles.size(), opposite.cardinality(), links);
     }
 
     private List<RoleAccess> associationAccesses(List<SymbolId> fromTargets, SymbolId contextTopic,
