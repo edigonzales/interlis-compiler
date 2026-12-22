@@ -187,19 +187,19 @@ final class IqlBinder {
             scope = scope.with(name, element, false);
             if (expansion.via() != null) {
                 var via = expansion.via();
-                if (field.role() == null || !model.matchingSources(via.name()).equals(List.of(field.role().association()))) {
+                if (field.role() == null || field.role().link() || !model.matchingSources(via.name()).equals(List.of(field.role().association()))) {
                     throw via.last().error("VIA requires the association of the expanded role");
                 }
                 var link = expansion.link();
                 if (scope.aliases().containsKey(link.text())) throw link.error("Duplicate VIA alias");
                 scope = scope.with(link, Type.object(field.role().association()), false);
             }
-            if (field.role() != null) navigable = element.row().kind() == SymbolKind.CLASS;
+            if (field.role() != null) navigable = field.role().link() || element.row().kind() == SymbolKind.CLASS;
             if (expansion.position() != null) {
                 var pos = expansion.position();
                 boolean ordered = field.role() == null
                         ? ((CollectionType) field.value()).collectionKind() == CollectionKind.LIST
-                        : field.role().target().role().ordered();
+                        : field.role().ordered();
                 if (!ordered) throw pos.error("AT requires a LIST or ORDERED role");
                 if (scope.aliases().containsKey(pos.text())) throw pos.error("Duplicate AT alias");
                 scope = scope.with(pos, Type.computed(Kind.NUMBER), false);
@@ -562,6 +562,10 @@ final class IqlBinder {
             }
             var member = model.member(owner, token.text()).orElse(null);
             if (member == null) {
+                if (token.text().startsWith("\\")) {
+                    var links = model.relationships.links(owner, token.text().substring(1));
+                    throw token.error((links.isEmpty() ? "Unknown" : "Ambiguous") + " association access " + token.text());
+                }
                 boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(token.text()));
                 if (ambiguous) throw token.error("Ambiguous member " + token.text() + " on " + owner.name().declared());
                 throw diagnostics.member(owner, token, i == 0 ? scope.aliases().keySet() : List.of());
@@ -580,7 +584,7 @@ final class IqlBinder {
                 }
                 boolean ordered = type.role() == null ? type.value() instanceof CollectionType collection
                         && collection.collectionKind() == CollectionKind.LIST
-                        : type.role().multiple() && type.role().target().role().ordered();
+                        : type.role().multiple() && type.role().ordered();
                 if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role. Use EXPAND or a collection filter instead");
                 indices.put(steps.size() - 1, position.index());
                 type = element(type, token, false);
@@ -858,7 +862,7 @@ final class IqlBinder {
 
     private Type element(Type field, Token token, boolean exists) {
         if (field.role() != null && (field.role().multiple() || exists && field.role().many())) {
-            return Type.object(model.commonTarget(field.role().target().role().targetRoots())
+            return Type.object(model.roleTarget(field.role())
                     .orElseThrow(() -> token.error("No common role target")));
         }
         if (!(field.value() instanceof CollectionType collection)) {
@@ -962,7 +966,7 @@ final class IqlBinder {
                     throw t.path().last().error("Expected an attribute, role or position");
                 }
                 if ((t.state() == State.UNRESOLVED || t.state() == State.INCOMPATIBLE)
-                        && !(field.value() instanceof ReferenceType) && (field.role() == null || field.role().multiple())) {
+                        && !(field.value() instanceof ReferenceType) && (field.role() == null || field.role().link() || field.role().multiple())) {
                     throw t.path().last().error("Expected a single reference or role endpoint");
                 }
             }

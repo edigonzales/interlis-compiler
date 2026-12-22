@@ -411,11 +411,23 @@ Links stellen ihre Attribute bereit. Der Assoziationsname muss zur Rolle
 passen. Bei geordneten Rollen folgt `AT pos` nach dem Linkalias.
 Ohne Treffer erhält LEFT EXPAND den Besitzer und lässt beide Aliase leer.
 
-Die INTERLIS-Modellpfade `\subject` und `reviewer[Review]->subject` sind
-in IQL noch nicht freigegeben. Für die Inspektion aller Links verwende
-`FROM Review`. Mit `EXPAND … VIA` erhältst du die Links zu erreichbaren
-Zielen. Der [Vergleich der Pfade](../contracts/explorer.md#assoziationspfade)
-zeigt, wann sich die Ergebnisse unterscheiden.
+### Assoziationsobjekte auswählen
+
+```sql
+SELECT p->title, r->remark, r->subject, STATE(r->subject)
+FROM Parent p EXPAND p->\subject AS r
+```
+
+`p->subject` erreicht die Teilnehmer. `p->\subject` wählt die zugehörigen
+Review-Links des Besitzers aus. Jeder Link zählt einmal, auch bei fehlendem,
+unauflösbarem oder typfremdem Zielende. Der Besitzer muss über die
+Ausgangsrolle eindeutig zuordenbar sein. `LEFT EXPAND` erhält den Besitzer
+auch ohne Link. `VIA` bleibt bei der Expansion von Teilnehmern verfügbar.
+
+Bei einwertigem Zugriff ist `i->\parent->note` direkt möglich.
+Mehrere Vorkommen bei einwertiger Navigation ergeben INVALID.
+Eingebettete Links haben den Basket des Trägers und keine eigene TID
+oder OID. Im Java-Quelltext ist der Backslash doppelt zu schreiben.
 
 ## Aufzählungen
 

@@ -400,7 +400,7 @@ final class IqlSyntax {
     static boolean startsExpansion(List<Token> tokens, int index) {
         if (index < 0 || index + 1 >= tokens.size() || !tokens.get(index).is("EXPAND")) return false;
         Token path = tokens.get(index + 1);
-        return path.kind() == Kind.WORD && (!clause(path)
+        return path.is("\\") || path.kind() == Kind.WORD && (!clause(path)
                 || index + 2 < tokens.size() && (tokens.get(index + 2).is("->") || tokens.get(index + 2).is("AS")));
     }
 
@@ -941,7 +941,11 @@ final class IqlSyntax {
         var selectors = new java.util.HashMap<Integer, Selector>();
         do {
             if (segments.size() == MAX_DEPTH) throw peek().limit("Path is too long");
-            segments.add(word());
+            if (take("\\")) {
+                var slash = tokens.get(index - 1);
+                var role = word();
+                segments.add(new Token(Kind.WORD, "\\" + role.text(), slash.start(), role.end()));
+            } else segments.add(word());
             if (take("[")) {
                 selectors.put(segments.size() - 1, selector());
                 require("]");

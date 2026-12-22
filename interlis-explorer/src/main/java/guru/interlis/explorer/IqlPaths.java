@@ -25,6 +25,7 @@ final class IqlPaths {
 
     Identity identity(Scope scope, IqlSyntax.Path path) {
         var binding = resolve(scope, path);
+        if (binding instanceof Value link && link.role() != null && link.role().link()) binding = traverse(scope, link);
         if (binding instanceof Value field) {
             var roots = field.role() == null ? ((ReferenceType) field.type()).targetRoots()
                     : field.role().target().role().targetRoots();
@@ -193,7 +194,39 @@ final class IqlPaths {
                 sql.model.allowedTargets(type.targetRoots()), reference + ".target_position"));
     }
 
+    // Bind the owner first. A link exists independently of its other ends.
+    // EXISTS prevents duplicate source slots in damaged data from multiplying the link.
+    String links(Value value, boolean fields) {
+        var role = value.role();
+        String link = sql.alias();
+        String source = sql.alias();
+        return "SELECT " + link + (fields ? ".*" : ".id") + " FROM association " + link
+                + " WHERE " + link + ".type_name IN " + typeNames(sql.model.descendants(role.association()))
+                + " AND EXISTS (SELECT 1 FROM association_role " + source
+                + " WHERE " + source + ".association_id = " + link + ".id"
+                + " AND " + source + ".target_position = " + value.owner().position()
+                + " AND " + source + ".slot = " + roleSlot(role.association(), link + ".type_name", role.source()) + ")";
+    }
+
+    String linkSummary(Scope scope, Value value) {
+        var key = new RoleKey(value.owner().position(), value.role());
+        return scope.linkSummaries.computeIfAbsent(key, ignored -> {
+            String summary = sql.alias();
+            scope.pathJoin(" LEFT JOIN LATERAL (SELECT count(*) AS n, CASE WHEN count(*) = 1 THEN min(id) END AS id"
+                    + " FROM (" + links(value, false) + ")) " + summary + " ON TRUE");
+            return summary;
+        });
+    }
+
     Row roleTarget(Scope scope, Value value) {
+        if (value.role().link()) {
+            String summary = linkSummary(scope, value);
+            return scope.navigations.computeIfAbsent(summary, ignored -> {
+                String link = sql.alias();
+                scope.pathJoin(" LEFT JOIN association " + link + " ON " + link + ".id = " + summary + ".id");
+                return associationRow(value.role().association(), link);
+            });
+        }
         String end = endpoint(scope, value);
         var roots = value.role().target().role().targetRoots();
         return scope.navigations.computeIfAbsent(end, ignored -> joinTarget(scope,
@@ -262,6 +295,7 @@ final class IqlPaths {
     }
 
     String roleCount(Scope scope, Value value) {
+        if (value.role().link()) return linkSummary(scope, value) + ".n";
         var key = new RoleKey(value.owner().position(), value.role());
         return scope.roleCounts.computeIfAbsent(key, ignored -> {
             var rows = roleRows(value);
@@ -278,6 +312,7 @@ final class IqlPaths {
         var filter = sql.bound.paths().get(expansion.path()).filter();
         var positionName = expansion.position();
         if (field.role() != null && field.role().multiple()) {
+            if (field.role().link()) return expandLinks(parent, field, expansion, filter);
             var rows = roleRows(field);
             if (expansion.optional() || filter != null) {
                 // Resolve and type-check inside the lateral relation. An unmatched link
@@ -338,6 +373,23 @@ final class IqlPaths {
         return new ExpandedScope(scope, rows.position().sql(), occurrence);
     }
 
+    private ExpandedScope expandLinks(Scope parent, Value field, IqlSyntax.Expansion expansion,
+                                      IqlBinder.BoundFilter filter) {
+        var rows = roleRows(field);
+        String from = rows.from();
+        Row row = rows.target();
+        if (filter != null) {
+            var elements = elements(parent, from, rows.restriction(), row, filter);
+            String table = sql.alias();
+            from = "LATERAL (SELECT " + rows.endpoint() + ".* FROM " + elements.source() + ") " + table;
+            row = associationRow(row.type(), table);
+        }
+        var scope = new Scope(parent, from + (expansion.optional() ? " ON TRUE" : ""), "TRUE",
+                expansion.alias().text(), row);
+        scope.optional = expansion.optional();
+        return new ExpandedScope(scope, row.associationId(), new Occurrence(row.position(), row.valuePath()));
+    }
+
     static boolean inspectable(Value value) {
         return value.owner() != null && value.owner().inspectable();
     }
@@ -385,6 +437,11 @@ final class IqlPaths {
     }
 
     RoleRows roleRows(Value value) {
+        if (value.role().link()) {
+            String table = sql.alias();
+            return new RoleRows("LATERAL (" + links(value, true) + ") " + table,
+                    "TRUE", associationRow(value.role().association(), table), table);
+        }
         var roots = value.role().target().role().targetRoots();
         var type = sql.model.commonTarget(roots).orElseThrow(() -> value.token().error("No common target class for this role"));
         String role = sql.alias();

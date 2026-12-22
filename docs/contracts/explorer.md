@@ -408,8 +408,11 @@ EXPAND g->Liegenschaft AS l VIA GrundstueckLiegenschaft AS link
 
 Eine Gegenprobe mit zwei Review-Links desselben Besitzers, davon einem
 unauflösbaren Ziel, ergibt zwei Assoziationsvorkommen und ein erreichbares
-Ziel. Deshalb bleiben beide Modellpfade vorerst ausserhalb der IQL.
-Eine Freigabe setzt eine eigene Bindung für Linkvorkommen voraus, die auch
-fehlende Ziele, vererbte Rollen und mehrdeutige Teilnehmer abbildet.
-Eckige Klammern müssen dabei eindeutig von Elementfiltern und Positionen
+Ziel. Der Explorer wählt deshalb für `\Rolle` zuerst die Assoziationszeilen
+über die Ausgangsrolle aus. Die ID der Assoziation bezeichnet das konkrete
+Vorkommen. Die Zuordnung zum Träger und der ursprüngliche Wertpfad
+bleiben im Cursor erhalten. Ein leerer Pfad bezeichnet eine selbständige
+Assoziation. Einbettungen behalten den gelieferten Wert am Einbettungspfad.
+Das Zählen der Links benötigt keinen Join auf die Zielobjekte.
+Die Qualifikation der Ausgangsrolle muss von Elementfiltern und Positionen
 abgegrenzt sein. Die bisherigen Regeln für `EXPAND … VIA` bleiben erhalten.

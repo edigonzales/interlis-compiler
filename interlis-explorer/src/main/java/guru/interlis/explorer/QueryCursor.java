@@ -42,7 +42,8 @@ public final class QueryCursor implements AutoCloseable {
     private final StoreCodec codec;
     private final DuckDbStore store;
     private final QueryOptions options;
-    private final Map<Long, JsonObject> originals = new HashMap<>();
+    private record Original(String type, JsonObject fields) {}
+    private final Map<Long, Original> originals = new HashMap<>();
     private Connection lookup;
     private PreparedStatement fields;
     private final Connection connection;
@@ -209,7 +210,7 @@ public final class QueryCursor implements AutoCloseable {
     }
 
     /**
-     * Original attribute or explicit role end, including lexemes, for a concrete projection.
+     * Original attribute, association occurrence or explicit role end, including lexemes, for a concrete projection.
      * Loads each requested source object once per current row on a separate read-only connection.
      */
     public Optional<TransferValue> sourceValue(int column) throws SQLException {
@@ -219,14 +220,15 @@ public final class QueryCursor implements AutoCloseable {
         var object = originals.get(at.sourcePosition());
         if (object == null) {
             if (lookup == null) lookup = store.duplicateForQuery();
-            if (fields == null) fields = lookup.prepareStatement("SELECT fields FROM object WHERE position = ?");
+            if (fields == null) fields = lookup.prepareStatement("SELECT type_name, fields FROM object WHERE position = ?");
             try (var result = execute(fields, List.of(at.sourcePosition()), options, cancellation)) {
                 if (!result.next()) throw new SQLException("Missing source object " + at.sourcePosition());
-                object = JsonParser.parseString(result.getString(1)).getAsJsonObject();
+                object = new Original(result.getString(1), JsonParser.parseString(result.getString(2)).getAsJsonObject());
                 originals.put(at.sourcePosition(), object);
             }
         }
-        return Optional.of(codec.valueAt(object, at.valuePath()));
+        return Optional.of(at.valuePath().isEmpty() ? codec.structure(object.type(), object.fields())
+                : codec.valueAt(object.fields(), at.valuePath()));
     }
 
     /** Actual object and nested path of a projected field, including navigated targets. */

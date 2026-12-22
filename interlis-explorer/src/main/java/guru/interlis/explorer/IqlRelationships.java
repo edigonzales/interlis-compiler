@@ -30,6 +30,19 @@ final class IqlRelationships {
         return byOwner.computeIfAbsent(owner.symbol(), ignored -> computeRoles(owner));
     }
 
+    List<Role> links(ObjectDescriptor owner, String name) {
+        return roles(owner).stream().filter(r -> r.source() != null && !r.source().role().external()
+                        && shortName(r.target()).equals(name))
+                .map(r -> link(r.association(), r.source(), r.target())).toList();
+    }
+
+    private Role link(ObjectDescriptor association, RoleSlot source, RoleSlot opposite) {
+        var slots = model.roleSlots(association);
+        var cardinality = AssociationCardinalities.links(slots.size(), opposite.role().cardinality(),
+                association.associationCardinality().orElseThrow());
+        return new Role(association, source, opposite, cardinality, true);
+    }
+
     private boolean accepts(ObjectDescriptor owner, RoleSlot source) {
         return source.role().targetRoots().stream().anyMatch(root ->
                 model.derives(owner, new SymbolRef(model.plan().snapshotId(), root)));
@@ -48,7 +61,7 @@ final class IqlRelationships {
                 for (var target : roles) {
                     if (source.equals(target) || target.role().hiding()) continue;
                     result.add(new Role(association, source, target,
-                            AssociationCardinalities.participants(roles.size(), target.role().cardinality())));
+                            AssociationCardinalities.participants(roles.size(), target.role().cardinality()), false));
                 }
             }
         }

@@ -40,10 +40,12 @@ import java.util.Map;
 import java.util.Optional;
 
 final class IqlModel {
-    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target, Cardinality cardinality) implements Member {
+    record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target, Cardinality cardinality, boolean link) implements Member {
         static Role endpoint(ObjectDescriptor association, RoleSlot slot) {
-            return new Role(association, null, slot, Cardinality.of(0, 1));
+            return new Role(association, null, slot, Cardinality.of(0, 1), false);
         }
+
+        boolean ordered() { return !link && target != null && target.role().ordered(); }
 
         boolean multiple() {
             return !(cardinality.upper() instanceof CardinalityUpper.Finite finite)
@@ -87,6 +89,10 @@ final class IqlModel {
     }
 
     Optional<Member> member(ObjectDescriptor owner, String name) {
+        if (name.startsWith("\\")) {
+            var links = relationships.links(owner, name.substring(1));
+            return links.size() == 1 ? Optional.of(links.getFirst()) : Optional.empty();
+        }
         var attribute = attribute(owner, name);
         var roles = roles(owner).stream().filter(role -> shortName(role.target()).equals(name)).toList();
         if (attribute.isPresent() && roles.isEmpty()) {
@@ -97,13 +103,17 @@ final class IqlModel {
     }
 
     Optional<ObjectDescriptor> collectionTarget(Role role) {
-        return role.multiple() ? commonTarget(role.target().role().targetRoots()) : Optional.empty();
+        return role.multiple() ? roleTarget(role) : Optional.empty();
+    }
+
+    Optional<ObjectDescriptor> roleTarget(Role role) {
+        return role.link() ? Optional.of(role.association()) : commonTarget(role.target().role().targetRoots());
     }
 
     Optional<ObjectDescriptor> target(Member member) {
         return switch (member) {
             case Attribute a -> target(a.type());
-            case Role r -> r.multiple() ? Optional.empty() : commonTarget(r.target().role().targetRoots());
+            case Role r -> r.multiple() ? Optional.empty() : roleTarget(r);
         };
     }
 

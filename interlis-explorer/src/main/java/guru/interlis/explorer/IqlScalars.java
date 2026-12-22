@@ -119,7 +119,7 @@ final class IqlScalars {
 
     private Computed countValue(Scope scope, Value field, String count, IqlSyntax.Function function) {
         String known = sql.knownCollection(scope, field);
-        if (function.name().is("INTERLIS.objectCount")) {
+        if (function.name().is("INTERLIS.objectCount") && !field.role().link()) {
             // Check the unfiltered population. A filter cannot make a missing target known.
             String end = sql.paths.endpoint(scope, field);
             known += " AND NOT coalesce(" + end + ".invalid, false) AND " + end + ".n = " + sql.paths.roleCount(scope, field);

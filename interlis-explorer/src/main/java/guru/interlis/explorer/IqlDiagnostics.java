@@ -100,7 +100,7 @@ record IqlDiagnostics(IqlModel model, String text) {
     QueryException collection(Query query, Path path, int index, IqlBinder.Type type) {
         var token = path.segments().get(index);
         var collection = type.value() instanceof CollectionType c ? c : null;
-        var cardinality = collection == null ? type.role().target().role().cardinality() : collection.cardinality();
+        var cardinality = collection == null ? type.role().cardinality() : collection.cardinality();
         String kind = collection == null ? "multi-valued role" : collection.collectionKind().name();
         String upper = cardinality.upper() instanceof CardinalityUpper.Finite f ? f.value().toString() : "*";
         String message = token.text() + " is a " + kind + " with cardinality " + cardinality.lower() + ".." + upper;

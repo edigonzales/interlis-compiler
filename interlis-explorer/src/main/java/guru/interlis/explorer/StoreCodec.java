@@ -165,7 +165,7 @@ final class StoreCodec {
         return structure(type, JsonParser.parseString(json).getAsJsonObject());
     }
 
-    private Structured structure(String type, JsonObject fields) {
+    Structured structure(String type, JsonObject fields) {
         var ref = resolve(type, candidate -> plan.object(candidate).isPresent(), "object type");
         var values = new LinkedHashMap<SymbolRef, TransferValue>();
         for (var entry : fields.entrySet()) {

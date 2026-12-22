@@ -110,6 +110,7 @@ final class IqlSql {
         final Map<IqlBinder.Key, Computed> elementAggregates = new HashMap<>();
         final Map<IqlBinder.Key, String> filteredCounts = new HashMap<>();
         final Map<RoleKey, String> roleCounts = new HashMap<>();
+        final Map<RoleKey, String> linkSummaries = new HashMap<>();
         final Map<String, String> endpoints = new HashMap<>();
         final Map<String, Row> navigations = new HashMap<>();
         final Map<Occurrence, String> references = new HashMap<>();
@@ -501,6 +502,13 @@ final class IqlSql {
         if (!(binding instanceof Value value)) return "NULL";
         String owner = value.owner() == null ? " WHEN " + value.position() + " IS NULL THEN 'UNKNOWN'" : " WHEN " + ownerKey(value.owner()) + " IS NULL THEN 'UNKNOWN'";
         if (value.role() != null) {
+            if (value.role().link()) {
+                if (value.role().multiple()) return "CASE" + owner + " WHEN NOT EXISTS ("
+                        + paths.links(value, false) + ") THEN 'MISSING' END";
+                String summary = paths.linkSummary(scope, value);
+                return "CASE" + owner + " WHEN " + summary + ".n = 0 THEN 'MISSING' WHEN "
+                        + summary + ".n > 1 THEN 'INVALID' END";
+            }
             if (value.role().multiple()) {
                 return "CASE" + owner + " WHEN NOT EXISTS (" + paths.roles(value) + ") THEN 'MISSING' END";
             }

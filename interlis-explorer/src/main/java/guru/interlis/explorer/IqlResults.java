@@ -45,6 +45,10 @@ final class IqlResults {
         if (!(binding instanceof Value field)) return null;
         if (field.role() == null) return cursor.source(field.position(), field.path());
         if (field.role().multiple()) return null;
+        if (field.role().link()) {
+            var row = sql.paths.traverse(scope, field);
+            return cursor.source(row.position(), row.valuePath());
+        }
         String end = sql.paths.endpoint(scope, field);
         return cursor.source(end + ".source_position", SqlText.dynamic(end + ".reference_path"));
     }
@@ -56,6 +60,7 @@ final class IqlResults {
         var value = (Value) binding;
         if (value.role() != null) {
             if (value.role().multiple()) return sql.paths.roleCount(scope, value);
+            if (value.role().link()) return sql.paths.traverse(scope, value).typeName();
             return sql.paths.endpoint(scope, value) + ".identity_key";
         }
         return switch (value.type()) {
