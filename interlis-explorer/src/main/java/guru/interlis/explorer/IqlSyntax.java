@@ -768,7 +768,7 @@ final class IqlSyntax {
                 return new AggregateCall(name, operation, argument, distinct);
             }
         }
-        return pathOrFunction();
+        return pathOrFunction(aggregates);
     }
 
     private Literal requireLiteral() {
@@ -834,18 +834,27 @@ final class IqlSyntax {
         return null;
     }
 
-    private Expression pathOrFunction() {
+    private Expression pathOrFunction(boolean aggregates) {
         Token name = peek();
         if (name.is("INTERLIS") && tokens.get(index + 1).is(".")) {
             index += 2;
             Token function = word();
-            if (!function.is("elementCount") && !function.is("objectCount")) {
-                throw function.error("Expected INTERLIS.elementCount or INTERLIS.objectCount");
-            }
+            var builtin = IqlBuiltin.find(function.text());
+            if (builtin == null) throw function.error("Unknown INTERLIS function " + function.text());
+            var token = new Token(Kind.WORD, "INTERLIS." + builtin.spelling, name.start(), function.end());
             require("(");
-            Path path = filteredPath(path());
+            if (builtin == IqlBuiltin.ELEMENT_COUNT || builtin == IqlBuiltin.OBJECT_COUNT) {
+                Path path = filteredPath(path());
+                require(")");
+                return new Function(token, path);
+            }
+            var arguments = new ArrayList<Expression>();
+            for (int i = 0; i < builtin.arguments.size(); i++) {
+                if (i > 0) require(",");
+                arguments.add(condition(aggregates));
+            }
             require(")");
-            return new Function(new Token(Kind.WORD, "INTERLIS." + function.text(), name.start(), function.end()), path);
+            return new Call(token, arguments);
         }
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {

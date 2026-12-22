@@ -21,6 +21,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class Iql2Test {
     @TempDir Path directory;
 
+    @Test
+    void measuresCanonicalStartersAndTrimsOnlySpaces() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "simple.xtf")) {
+            assertEquals(List.of(List.of("3", "1", "3", "2", "false", "false", " yes ")), rows(store, """
+                    SELECT INTERLIS.len(required), INTERLIS.len(INTERLIS.trim(" é ")),
+                           INTERLIS.lenM("한"), INTERLIS.len("🇨🇭"),
+                           DEFINED(INTERLIS.trimM("   ")), DEFINED(INTERLIS.len("́")),
+                           INTERLIS.trim("  yes  ") FROM Item WHERE INTERLIS.len(required) == 3
+                    """));
+        }
+        for (var argument : List.of("count", "INTERLIS.trimM(required)")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                    "SELECT INTERLIS.len(" + argument + ") FROM Item", 5));
+        }
+        assertTrue(completionTexts(plan, "SELECT INTERLIS.len(|) FROM Item").contains("required"));
+        assertFalse(completionTexts(plan, "SELECT INTERLIS.len(|) FROM Item").contains("count"));
+    }
+
     private DuckDbStore open(TransferPlan plan, String file) throws Exception {
         var path = directory.resolve("example.duckdb");
         try (var store = DuckDbStore.open(path, plan);

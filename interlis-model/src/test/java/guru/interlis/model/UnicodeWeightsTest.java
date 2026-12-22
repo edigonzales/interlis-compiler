@@ -22,7 +22,7 @@ class UnicodeWeightsTest {
         assertEquals(sha,sha(bytes));return new String(bytes,StandardCharsets.UTF_8);
     }
     @Test void frozenTableAndBothOriginalUnicodeSourcesRemainPinned() throws Exception {
-        var field = TextLengths.class.getDeclaredField("WEIGHTS");
+        var field = guru.interlis.model.calculation.CanonicalWeights.class.getDeclaredField("WEIGHTS");
         field.setAccessible(true);
         int[] weights = (int[]) field.get(null);
         var bytes = java.nio.ByteBuffer.allocate(Integer.BYTES * weights.length);

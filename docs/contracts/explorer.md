@@ -17,6 +17,11 @@ eingebettete Assoziationen mit ihren effektiven Rollen. Der Host erfasst
 den ursprünglichen Basket und die Objektkonsistenz vor einer Einzelprüfung.
 Die unabhängige Prüfung kann nach Schliessen des Stores laufen.
 
+Die Signaturen der qualifizierten IQL-Standardfunktionen werden gemeinsam
+für Parser, Bindung und Vorschläge beschrieben. Die Textlänge verwendet
+die Unicode-Gewichte des Modells. Die SQL-Auswertung benötigt weder eine
+registrierte Java-Funktion noch zusätzliche Tabellen im Store.
+
 ## Profile
 
 | Eingang | Import und Abfrage | Export |

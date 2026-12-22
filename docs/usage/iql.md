@@ -678,6 +678,18 @@ Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 
 ## Text und Zeitwerte
 
+`INTERLIS.len(text)` und `INTERLIS.lenM(mtext)` zählen die Zeichen mit
+Kombinationsklasse 0 nach kanonischer Zerlegung (Unicode 17). So zählen
+„é“ und „é“ jeweils als ein Zeichen. `INTERLIS.trim` und `INTERLIS.trimM`
+entfernen ausschliesslich äussere Leerzeichen U+0020. Texte ohne zählbares
+Zeichen und leere Ergebnisse sind undefiniert (NULL). Die Varianten mit M
+akzeptieren auch TEXT, die übrigen verlangen einzeiligen Text.
+
+```sql
+SELECT INTERLIS.trim(required) AS Titel, INTERLIS.len(Titel) AS Zeichen
+FROM Item
+```
+
 Textsuche ist literal und berücksichtigt die Schreibweise. Für INTERLIS-Daten
 des Typs XMLDate gilt das ISO-Kalenderformat wie `"2026-02-28"`.
 TIMEOFDAY bzw. XMLTime und DATETIME bzw. XMLDateTime sind lokale Werte

@@ -40,7 +40,7 @@ final class IqlBinder {
     /** Shared checks for bound arguments and unfinished argument lists in completion. */
     enum Argument {
         ANY, COLLECTION, STRUCTURES, ROLE_TARGETS, ELEMENT, NUMBER, EXTREMUM, CALENDAR,
-        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, ENUMERATION, ORIGINAL;
+        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, SINGLE_TEXT, ENUMERATION, ORIGINAL;
 
         boolean accepts(IqlModel model, Type type) {
             return switch (this) {
@@ -59,6 +59,8 @@ final class IqlBinder {
                 case OBJECT_ALIAS -> type.row() != null && type.row().kind() != SymbolKind.STRUCTURE
                         || type.role() != null && !type.role().multiple() || type.value() instanceof ReferenceType;
                 case TEXT -> type.kind() == Kind.TEXT;
+                case SINGLE_TEXT -> type.kind() == Kind.TEXT
+                        && (!(type.value() instanceof TextType t) || t.textKind() != TextKind.MTEXT);
                 case ENUMERATION -> type.value() instanceof EnumerationType;
             };
         }
@@ -605,6 +607,22 @@ final class IqlBinder {
         return type;
     }
 
+    private Type builtin(Scope scope, Call call, IqlBuiltin builtin) {
+        var argument = call.arguments().getFirst();
+        var type = argument instanceof Literal literal ? Type.computed(bindLiteral(literal, null)) : checkScalar(scope, argument);
+        if (!builtin.arguments.getFirst().accepts(model, type)) {
+            throw anchor(argument).error(call.name().text() + " requires "
+                    + (builtin.arguments.getFirst() == Argument.SINGLE_TEXT ? "TEXT" : "MTEXT or TEXT"));
+        }
+        if (builtin.result == Kind.TEXT) {
+            var kind = builtin == IqlBuiltin.TRIM_M ? TextKind.MTEXT : TextKind.TEXT;
+            return Type.attribute(new TextType(new TypeId("IQL." + kind),
+                    new Origin.SyntheticOrigin(SyntheticReason.IMPLICIT_ELEMENT, java.util.Optional.empty()),
+                    kind, java.util.OptionalInt.empty()));
+        }
+        return Type.computed(builtin.result);
+    }
+
     private Type expression(Scope scope, Expression expression) {
         var prior = selected.get(expression);
         if (prior != null) return prior.type();
@@ -613,6 +631,8 @@ final class IqlBinder {
             return Type.computed(Kind.BOOLEAN);
         }
         if (expression instanceof Call c) {
+            var builtin = IqlBuiltin.qualified(c.name());
+            if (builtin != null) return builtin(scope, c, builtin);
             if (c.enumeration()) {
                 var argument = c.arguments().getFirst();
                 var type = checkScalar(scope, argument);

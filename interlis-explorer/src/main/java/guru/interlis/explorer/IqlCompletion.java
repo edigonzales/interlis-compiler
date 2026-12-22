@@ -164,8 +164,7 @@ final class IqlCompletion {
         }
         if (catalogSource()) return List.copyOf(matches.values());
         if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
-            suggest("elementCount", "Count structures in a LIST or BAG");
-            suggest("objectCount", "Count role targets. Incomplete resolution returns NULL.");
+            for (var builtin : IqlBuiltin.values()) suggest(builtin.spelling, builtin.description);
             return List.copyOf(matches.values());
         }
         if (at(cursor - 2, "ELEMENT_COUNT") && at(cursor - 1, "(")) suggest("DISTINCT", "Distinct scalar values");
@@ -426,8 +425,10 @@ final class IqlCompletion {
             }
             if (at(function, "ELEMENT_SUM") || at(function, "ELEMENT_AVG")
                     || at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX")) return Argument.ELEMENT;
-            if (at(function, "elementCount")) return Argument.STRUCTURES;
-            if (at(function, "objectCount")) return Argument.ROLE_TARGETS;
+            if (at(function - 2, "INTERLIS") && at(function - 1, ".")) {
+                var builtin = IqlBuiltin.find(tokens.get(function).text());
+                if (builtin != null) return builtin.arguments.getFirst();
+            }
             if (at(function, "STATE")) return Argument.ORIGINAL;
             if (at(function, "ALL") || at(function, "EXISTS") || at(function, "ELEMENT_COUNT")) return Argument.COLLECTION;
             if (at(function, "CONTAINS") || at(function, "STARTS_WITH")) return Argument.TEXT;

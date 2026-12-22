@@ -229,6 +229,13 @@ final class IqlScalars {
     }
 
     Computed call(Scope scope, IqlSyntax.Call call) {
+        var builtin = IqlBuiltin.qualified(call.name());
+        if (builtin != null) {
+            var argument = call.arguments().getFirst();
+            String input = argument instanceof IqlSyntax.Literal literal ? constant(sql.bound.literals().get(literal))
+                    : sql.scalar(scope, sql.resolve(scope, argument), anchor(argument)).sql();
+            return new Computed(builtin.result, builtin.result == Kind.NUMBER ? IqlText.length(input) : IqlText.trim(input));
+        }
         if (call.enumeration()) {
             var argument = call.arguments().getFirst();
             var input = sql.scalar(scope, sql.resolve(scope, argument), anchor(argument));
