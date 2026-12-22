@@ -7,22 +7,30 @@ const {once} = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const platforms = ['linux-x64', 'win32-x64', 'darwin-arm64'];
+const platforms = ['linux-x64', 'win32-x64'];
 const curl = ['--fail', '--silent', '--show-error', '--location', '--max-time', '60'];
 
 function publishedVersion(metadata, version, classifiers) {
     const remaining = new Set(classifiers);
     let published;
+    let previousMac;
     for (const [, entry] of metadata.matchAll(/<snapshotVersion>([\s\S]*?)<\/snapshotVersion>/g)) {
         if (!/<extension>\s*zip\s*<\/extension>/.test(entry)) continue;
         const classifier = entry.match(/<classifier>([^<]*)<\/classifier>/)?.[1].trim() ?? '';
-        assert(remaining.delete(classifier), 'Unexpected or duplicate ZIP classifier: ' + classifier);
         const value = entry.match(/<value>\s*(\d+\.\d+\.\d+-\d{8}\.\d{6}-\d+)\s*<\/value>/)?.[1];
         assert(value?.startsWith(version.replace(/SNAPSHOT$/, '')), 'Wrong snapshot version for ' + classifier);
+        // Maven can retain older classifiers after a platform leaves the build.
+        if (classifier === 'darwin-arm64' && classifiers.includes('linux-x64') && !previousMac) {
+            previousMac = value;
+            continue;
+        }
+        assert(remaining.delete(classifier), 'Unexpected or duplicate ZIP classifier: ' + classifier);
         published ??= value;
         assert.equal(value, published, 'ZIPs belong to different snapshots');
     }
     assert.equal(remaining.size, 0, 'Missing published ZIP: ' + [...remaining].join(', '));
+    if (previousMac) assert(Number(previousMac.split('-').at(-1)) < Number(published.split('-').at(-1)),
+        'Unexpected macOS ZIP in the current snapshot');
     return published;
 }
 

@@ -334,7 +334,7 @@ tasks.register('packageTest', Test) {
 }
 
 def checkedZip = layout.projectDirectory.file("publication/compiler/interlis-compiler-bindist-${version}.zip")
-def cliZips = ['linux-x64', 'win32-x64', 'darwin-arm64'].collectEntries { target ->
+def cliZips = ['linux-x64', 'win32-x64'].collectEntries { target ->
     [(target): file("publication/compiler-cli/${target}/interlis-compiler-${version}-${target}.zip")]
 }
 def verifyCompilerCliZips = tasks.register('verifyCompilerCliZips') {

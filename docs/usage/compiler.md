@@ -17,7 +17,7 @@ findest du die ZIPs unter `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`.
 |---|---|---|
 | Linux x64 | `-linux-x64.zip` | `./interlis-compiler/bin/interlis-compiler` |
 | Windows x64 | `-win32-x64.zip` | `.\interlis-compiler\bin\interlis-compiler.bat` |
-| macOS ARM64 (Apple Silicon) | `-darwin-arm64.zip` | `./interlis-compiler/bin/interlis-compiler` |
+| macOS ARM64 (Apple Silicon) | `-darwin-arm64.zip` (zurzeit nur lokal gebaut) | `./interlis-compiler/bin/interlis-compiler` |
 
 Entpacke das ganze ZIP und rufe den Launcher mit `version --json` auf,
 um Version und Git-Commit zu sehen. Mit `check Modell.ili` prüfst du ein Modell.

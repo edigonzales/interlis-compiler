@@ -23,12 +23,15 @@ bewertet die Kompatibilität anhand der Verträge und ihrer Verbraucher.
 ## Plattformen und Ablauf
 
 Der [Workflow](../../.github/workflows/jvm-snapshots.yml) verwendet Temurin
-25.0.3. Linux x64, Windows x64 und macOS ARM64 führen jeweils `packageTest`
+25.0.3. Linux x64 und Windows x64 führen jeweils `packageTest`
 und `compilerAppZipChecksum` aus. Sie laden die geprüften Compiler- und
 Validator-Anwendungen inklusive Laufzeit sowie die SHA-256-Prüfsumme des
 Compiler-ZIPs als Workflow-Artefakte hoch.
 
-Alle drei Jobs prüfen zusätzlich die Compiler-GUI mit `guiImageTest` und
+Die macOS-CI pausiert. Lokale Builds für Apple Silicon bleiben möglich.
+Ein älterer macOS-Classifier in den Maven-Metadaten zählt nicht zur aktuellen Veröffentlichung.
+
+Beide Jobs prüfen zusätzlich die Compiler-GUI mit `guiImageTest` und
 `guiAppTest` und erzeugen mit `compilerGuiAppZipChecksum` die Prüfsumme
 des getesteten ZIPs. Linux führt auch `guiBindistTest` und
 `compilerGuiZipChecksum` aus. Die Fensterprüfungen laufen dort unter Xvfb.
@@ -52,14 +55,14 @@ Compiler- und LSP-Artefakte werden ausschliesslich als Maven-Snapshots über die
 CI auf `main` veröffentlicht. Dafür werden keine GitHub-Releases oder
 Versionstags erstellt.
 
-Nur ein Push auf `main` mit erfolgreichen Jobs für Linux, Windows, macOS
+Nur ein Push auf `main` mit erfolgreichen Jobs für Linux, Windows
 und die portablen Backends löst die Veröffentlichung aus. Fehlt ein Runner,
 wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
 ohne Veröffentlichung.
 
 Der Publish-Job übernimmt die Compiler- und LSP-ZIPs desselben Workflow-Laufs ohne Neubau.
 Vor dem ersten Upload prüfen `verifyCompilerCliZips` und `verifyCompilerGuiZips`
-die Dateinamen und SHA-256-Prüfsummen der drei CLI-ZIPs, der drei GUI-ZIPs
+die Dateinamen und SHA-256-Prüfsummen der beiden CLI-ZIPs, der beiden GUI-ZIPs
 und der GUI-Bindist. Der Job veröffentlicht
 zuerst die plattformunabhängige Bindist unter
 `guru.interlis:interlis-compiler-bindist` im
@@ -75,16 +78,14 @@ Danach veröffentlicht Gradle mit
 `publishCompilerCliSnapshotPublicationToJvmSnapshotsRepository` die
 [Compiler-CLI mit Laufzeit](../usage/compiler.md#starten) unter
 `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`. Eine Maven-Publikation
-enthält ein gemeinsames POM und je ein ZIP für `linux-x64`, `win32-x64`
-und `darwin-arm64`. Die Validator-ZIPs mit Laufzeit bleiben Workflow-Artefakte.
+enthält ein gemeinsames POM und je ein ZIP für `linux-x64` und `win32-x64`. Die Validator-ZIPs mit Laufzeit bleiben Workflow-Artefakte.
 
 Die [Compiler-GUI](../usage/desktop.md) folgt mit zwei Maven-Publikationen.
 
 - `guru.interlis:interlis-compiler-gui-bindist:0.2.0-SNAPSHOT` enthält ein
   ZIP ohne Classifier mit den Modulen und Startskripten für Java 25.
 - `guru.interlis:interlis-compiler-gui:0.2.0-SNAPSHOT` enthält ein gemeinsames
-  POM und je ein ZIP mit Laufzeit für `linux-x64`, `win32-x64` und
-  `darwin-arm64`.
+  POM und je ein ZIP mit Laufzeit für `linux-x64` und `win32-x64`.
 
 `tools/release/verify-snapshot.cjs` liest die Maven-Metadaten und verlangt
 für jeden Classifier genau ein ZIP mit demselben Zeitstempel und derselben

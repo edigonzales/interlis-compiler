@@ -17,7 +17,7 @@ die Anwendung immer mit dem gesamten entpackten Ordner.
 | Plattform | Dateiende | Doppelklick nach dem Entpacken |
 |---|---|---|
 | Windows x64 | `-win32-x64.zip` | `INTERLIS Compiler\INTERLIS Compiler.exe` |
-| macOS mit Apple Silicon | `-darwin-arm64.zip` | `INTERLIS Compiler.app` |
+| macOS mit Apple Silicon | `-darwin-arm64.zip` (zurzeit nur lokal gebaut) | `INTERLIS Compiler.app` |
 | Linux x64 | `-linux-x64.zip` | `INTERLIS Compiler/bin/INTERLIS Compiler` |
 
 Auf dem Mac kannst du `INTERLIS Compiler.app` in den Ordner **Programme**

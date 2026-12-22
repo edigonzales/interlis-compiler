@@ -12,7 +12,7 @@ const {publishedVersion} = require('./verify-snapshot.cjs');
 
 const version = '0.2.0-SNAPSHOT';
 const published = '0.2.0-20261216.072803-33';
-const platforms = ['linux-x64', 'win32-x64', 'darwin-arm64'];
+const platforms = ['linux-x64', 'win32-x64'];
 
 function zip(classifier, value = published) {
     return '<snapshotVersion>' + (classifier ? '<classifier>' + classifier + '</classifier>' : '')
@@ -24,6 +24,13 @@ const metadata = platforms.map(target => zip(target)).join('');
 test('CLI ZIPs share one timestamp and build number regardless of metadata order', () => {
     const pom = '<snapshotVersion><extension>pom</extension><value>' + published + '</value></snapshotVersion>';
     assert.equal(publishedVersion(pom + metadata, version, [...platforms].reverse()), published);
+});
+
+test('only a previous macOS build may remain in platform metadata', () => {
+    const old = zip('darwin-arm64', '0.2.0-20261215.072803-32');
+    assert.equal(publishedVersion(old + metadata, version, platforms), published);
+    assert.throws(() => publishedVersion(metadata + zip('darwin-arm64'), version, platforms), /Unexpected macOS/);
+    assert.throws(() => publishedVersion(old + zip('linux-x64'), version, platforms), /Missing published ZIP/);
 });
 
 test('missing or duplicate platforms fail verification', () => {
