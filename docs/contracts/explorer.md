@@ -323,6 +323,12 @@ die gemeinsame effektive Ordnung. Die Produkt- und Quotientenberechnung
 arbeitet innerhalb von DuckDB mit skalierten Ganzzahlen und einer
 Ergebnisskala von 18. Division durch null liefert NULL.
 
+Die Aliasauflösung erhält den gebundenen Pfad für Operationen mit
+Transferherkunft. Wertfunktionen prüfen den effektiven Ergebnistyp.
+Elementfilter und unabhängige Quellen behalten ihren eigenen Namensraum.
+Die Erweiterung betrifft IQL 2 und lässt die veröffentlichten Java-Verträge
+und die Projektionsversion 4 unverändert.
+
 ### Bestandsstatistiken
 
 SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan

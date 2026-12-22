@@ -114,6 +114,16 @@ class IqlSpatialTest {
                         () -> store.query(query, options, RUN)).code());
                 return;
             }
+            try (var result = store.query("""
+                    SELECT shape AS geom, AREA(geom) AS measured FROM Item
+                    WHERE measured == 100 AND INTERSECTS(geom, traces)
+                    """, QueryOptions.defaults(), RUN)) {
+                assertTrue(result.next());
+                assertTrue(result.occurrence(0).isPresent());
+                assertTrue(result.sourceValue(0).isPresent());
+                assertEquals(new BigDecimal("100"), result.getDecimal(1));
+                assertFalse(result.next());
+            }
             try (var result = store.query(query, options, RUN)) {
                 assertTrue(result.next());
                 assertEquals(new BigDecimal("100"), result.getDecimal(0));

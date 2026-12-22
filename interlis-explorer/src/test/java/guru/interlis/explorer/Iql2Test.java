@@ -36,6 +36,35 @@ class Iql2Test {
     }
 
     @Test
+    void preservesOriginalSlotsThroughAliasesAndRejectsInventedProvenance() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "simple.xtf")) {
+            try (var cursor = store.query("""
+                    SELECT count AS original, original AS copied, STATE(copied),
+                           DEFINED(copied), copied + 2 AS total, total * 2 AS twice
+                    FROM Item WHERE copied IS NOT MISSING AND twice == 10
+                    """, QueryOptions.defaults(), CancellationToken.none())) {
+                assertTrue(cursor.next());
+                assertTrue(cursor.occurrence(0).isPresent());
+                assertEquals(cursor.occurrence(0), cursor.occurrence(1));
+                assertEquals(cursor.sourceValue(0), cursor.sourceValue(1));
+                assertEquals("VALUE", cursor.getString(2));
+                assertEquals(true, cursor.getObject(3));
+                assertTrue(cursor.occurrence(4).isEmpty());
+                assertEquals(BigDecimal.TEN, cursor.getDecimal(5));
+                assertFalse(cursor.next());
+            }
+            assertEquals(List.of(List.of("yes")), rows(store, """
+                    SELECT COALESCE(required, "fallback") AS label FROM Item WHERE STARTS_WITH(label, "y")
+                    """));
+        }
+        String query = "SELECT count + 1 AS n, STATE(n) FROM Item";
+        var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+        assertTrue(error.getMessage().contains("original attribute"));
+        assertEquals(query.indexOf("(n)") + 1, error.start());
+    }
+
+    @Test
     void enforcesInterlisSpellingAndDecodesTextBeforeBinding() throws Exception {
         var plan = plan("Reference24");
         var query = Iql.compile(plan, """

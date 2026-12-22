@@ -657,6 +657,14 @@ class IqlTest {
              }) {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
+        assertEquals(List.of("road.main", "road.side.north", "road.bridge"), values(file, plan, """
+                SELECT cover AS art, ENUM_ROOT(art) AS root, ENUM_DEPTH(art)
+                FROM Item WHERE root == "road" ORDER BY ENUM_ORDER(art)
+                """));
+        assertEquals(List.of("road.main", "road.side.north", "road.bridge"), values(file, plan, """
+                SELECT COALESCE(cover, #roads) AS art, ENUM_ROOT(art) AS root
+                FROM Item WHERE root == "road" ORDER BY ENUM_ORDER(art)
+                """));
         assertEquals(List.of("1", "2", "4", "5"), values(file, plan, """
                 SELECT ENUM_ORDER(cover) AS rank FROM Item WHERE DEFINED(cover) ORDER BY rank
                 """));

@@ -307,9 +307,20 @@ final class IqlBinder {
             case Between b -> new Between(resolve.apply(b.value()), b.lower(), b.upper(), b.negated());
             case Arithmetic a -> new Arithmetic(a.operator(), resolve.apply(a.left()),
                     a.right() == null ? null : resolve.apply(a.right()), a.scale());
-            case Call c -> new Call(c.name(), c.arguments().stream().map(resolve).toList());
-            case Test t when having -> new Test(groupedPath(t.path(), resolve), t.state(), t.negated());
-            case TextSearch t when having -> new TextSearch(groupedPath(t.path(), resolve), t.text(), t.prefix());
+            case Call c -> new Call(c.name(), c.arguments().stream().map(resolve).toList(), c.level());
+            case TextSearch t -> new TextSearch(resolve.apply(t.value()), t.text(), t.prefix());
+            case Test t -> new Test(pathArgument(t.path(), resolve, t.state().name()), t.state(), t.negated());
+            case Function f -> new Function(f.name(), pathArgument(f.path(), resolve, f.name().text()));
+            case Measurement m -> new Measurement(m.name(), pathArgument(m.path(), resolve, m.name().text()), m.point());
+            case ClassTest t -> new ClassTest(pathArgument(t.object(), resolve, "IS OF"), t.type(), t.only(), t.negated());
+            case Duplicate d -> new Duplicate(d.fields().stream().map(p -> pathArgument(p, resolve, "IS_DUPLICATE")).toList());
+            case Intersects i -> new Intersects(pathArgument(i.path(), resolve, i.operation()), i.box(), i.operation());
+            case SpatialRelation r -> new SpatialRelation(pathArgument(r.path(), resolve, r.operation()),
+                    pathArgument(r.other(), resolve, r.operation()), r.operation());
+            case WithinDistance w -> new WithinDistance(pathArgument(w.path(), resolve, "WITHIN_DISTANCE"),
+                    w.anchor(), w.x(), w.y(), w.radius(), w.unit());
+            case Exists x -> new Exists(pathArgument(x.path(), resolve, "EXISTS"));
+            case All a -> new All(pathArgument(a.path(), resolve, "ALL"), a.test());
             case Path p -> {
                 if (!having && (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
                         && (syntax.alias() != null || !scope.implicit().equals(p.name()))
@@ -321,23 +332,22 @@ final class IqlBinder {
                 if ((clause == Clause.WHERE || clause == Clause.GROUP) && column.value().aggregate()) {
                     throw p.last().error("Use aggregate aliases in HAVING");
                 }
-                if (!column.type().scalar()) throw p.last().error("Expected a scalar alias");
                 yield value;
             }
             default -> e;
         };
     }
 
-    private static Path groupedPath(Path path, java.util.function.UnaryOperator<Expression> resolve) {
-        if (resolve.apply(path) instanceof Path grouped) return grouped;
-        throw path.last().error("Expected a grouped attribute");
+    private static Path pathArgument(Path path, java.util.function.UnaryOperator<Expression> resolve, String operation) {
+        if (resolve.apply(path) instanceof Path original) return original;
+        throw path.last().error(operation + " requires an original attribute or role path. "
+                + "Use DEFINED to inspect a calculated value");
     }
 
     // Derive a sort key only from values already constant within the group.
     // Identity and state functions can depend on occurrences beyond the grouped scalar.
     private boolean groupedSort(Expression expression, Map<Key, Expression> groups) {
         if (groups.containsKey(key(expression)) || expression instanceof Literal) return true;
-        if (expression instanceof Function f) return f.enumeration() && groups.containsKey(key(f.path()));
         if (expression instanceof Call || expression instanceof Arithmetic) {
             return operands(expression).stream().allMatch(arg -> groupedSort(arg, groups));
         }
@@ -374,7 +384,7 @@ final class IqlBinder {
 
     static Key key(Expression expression, Map<Path, BoundPath> paths) {
         if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
-        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT), null,
+        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT) + (c.level() == 0 ? "" : ":" + c.level()), null,
                 c.arguments().stream().map(arg -> key(arg, paths)).toList());
         if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value(), l.unit() == null ? "" : l.unit().name()));
         if (expression instanceof Arithmetic a) {
@@ -386,7 +396,7 @@ final class IqlBinder {
                     m.point() == null ? List.of() : List.of(m.point()));
         }
         if (expression instanceof Function f) {
-            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), f.level() == 0 ? List.of() : List.of(f.level()));
+            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), List.of());
         }
         return new Key("", paths.get((Path) expression), List.of());
     }
@@ -404,7 +414,7 @@ final class IqlBinder {
                     key(b.lower(), paths), key(b.upper(), paths)));
             case Test t -> new Key("IS", paths.get(t.path()), List.of(t.state(), t.negated()));
             case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
-            case TextSearch t -> new Key("text", paths.get(t.path()), List.of(t.prefix(), t.text().value()));
+            case TextSearch t -> new Key("text", null, List.of(key(t.value(), paths), t.prefix(), t.text().value()));
             case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).toList());
             case All all -> new Key("ALL", paths.get(all.path()), all.test().signature());
             case Exists e -> new Key("EXISTS", paths.get(e.path()), List.of());
@@ -538,6 +548,15 @@ final class IqlBinder {
             return Type.computed(Kind.BOOLEAN);
         }
         if (expression instanceof Call c) {
+            if (c.enumeration()) {
+                var argument = c.arguments().getFirst();
+                var type = checkScalar(scope, argument);
+                if (!(type.value() instanceof EnumerationType enumeration)) {
+                    throw anchor(argument).error(c.name().text() + " requires an enumeration value");
+                }
+                orderings.put(c, enumeration);
+                return Type.computed(c.name().is("ENUM_DEPTH") || c.name().is("ENUM_ORDER") ? Kind.NUMBER : Kind.TEXT);
+            }
             if (!c.name().is("COALESCE") && !c.name().is("CASE")) {
                 if (c.arguments().size() != 1) throw c.name().error("Expected one temporal argument");
                 var type = checkScalar(scope, c.arguments().getFirst());
@@ -617,10 +636,6 @@ final class IqlBinder {
             return aggregateType(operation, path(scope, fn.path(), PathUse.ELEMENT_AGGREGATE), fn.path().last());
         }
         var type = path(scope, fn.path(), fn.count() ? PathUse.COLLECTION : PathUse.VALUE);
-        if (fn.enumeration()) {
-            if (type.kind() != Kind.ENUMERATION) throw fn.path().last().error(fn.name().text() + " requires an enumeration");
-            return Type.computed(fn.name().is("ENUM_DEPTH") || fn.name().is("ENUM_ORDER") ? Kind.NUMBER : Kind.TEXT);
-        }
         if (fn.name().is("STATE")) {
             if (type.row() != null && !fn.path().indexed()) throw fn.path().last().error("STATE requires an attribute, role or position");
             return Type.computed(Kind.TEXT);
@@ -806,7 +821,7 @@ final class IqlBinder {
                 bindLiteral(between.upper(), type);
             }
             case TextSearch search -> {
-                if (path(scope, search.path()).kind() != Kind.TEXT) throw search.path().last().error("Expected text");
+                if (checkScalar(scope, search.value()).kind() != Kind.TEXT) throw anchor(search.value()).error("Expected text");
             }
             case SpatialExists exists -> correlate(scope, exists);
             case All all -> {
@@ -916,7 +931,7 @@ final class IqlBinder {
             case All all -> all.path().last();
             case Exists e -> e.path().last();
             case SpatialExists e -> e.source().last();
-            case TextSearch t -> t.path().last();
+            case TextSearch t -> anchor(t.value());
             case SpatialRelation r -> r.path().last();
             case Intersects i -> i.path().last();
             case WithinDistance w -> w.anchor();

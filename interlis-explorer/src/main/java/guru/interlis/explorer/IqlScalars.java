@@ -20,11 +20,6 @@ final class IqlScalars {
     // Small domains avoid a join. Larger CASE expressions grow linearly in comparisons per row.
     private static final int INLINE_ORDINALS = 8;
 
-    private Computed enumerationOrder(Scope scope, IqlSyntax.Path path, String input) {
-        var type = (EnumerationType) sql.bound.paths().get(path).type().value();
-        return enumerationOrder(scope, type, input);
-    }
-
     private Computed enumerationOrder(Scope scope, EnumerationType type, String input) {
         var orders = scope.enumerationOrders.computeIfAbsent(input, ignored -> new java.util.LinkedHashMap<>());
         String existing = orders.get(type.id());
@@ -50,7 +45,7 @@ final class IqlScalars {
         return new Computed(Kind.NUMBER, ordinal);
     }
 
-    private static Computed enumeration(IqlSyntax.Function function, String input) {
+    private static Computed enumeration(IqlSyntax.Call function, String input) {
         String parts = "string_split(" + input + ", '.')";
         if (function.name().is("ENUM_DEPTH")) {
             return new Computed(Kind.NUMBER, "array_length(" + parts + ")::VARCHAR");
@@ -72,11 +67,6 @@ final class IqlScalars {
         if (operation != null) {
             return scope.elementAggregates.computeIfAbsent(IqlBinder.key(function, sql.bound.paths()),
                     ignored -> elementAggregate(scope, function.path(), operation));
-        }
-        if (function.enumeration()) {
-            var input = sql.scalar(scope, sql.resolve(scope, function.path()), function.path().last());
-            if (function.name().is("ENUM_ORDER")) return enumerationOrder(scope, function.path(), input.sql());
-            return enumeration(function, input.sql());
         }
         if (function.name().is("STATE")) {
             var field = sql.resolve(scope, function.path());
@@ -237,6 +227,12 @@ final class IqlScalars {
     }
 
     Computed call(Scope scope, IqlSyntax.Call call) {
+        if (call.enumeration()) {
+            var argument = call.arguments().getFirst();
+            var input = sql.scalar(scope, sql.resolve(scope, argument), anchor(argument));
+            if (call.name().is("ENUM_ORDER")) return enumerationOrder(scope, sql.bound.orderings().get(call), input.sql());
+            return enumeration(call, input.sql());
+        }
         if (!scope.filtering && !scope.caseKeys.isEmpty() && call.name().is("CASE") && !IqlSyntax.containsAggregate(call)) {
             var key = scope.caseKeys.get(IqlBinder.key(call, sql.bound.paths()));
             if (key != null) return key;
@@ -342,7 +338,7 @@ final class IqlScalars {
     }
 
     String textSearch(Scope scope, IqlSyntax.TextSearch search) {
-        var field = sql.scalar(scope, sql.resolve(scope, search.path()), search.path().last());
+        var field = sql.scalar(scope, sql.resolve(scope, search.value()), anchor(search.value()));
         String fn = search.prefix() ? "starts_with" : "contains";
         return fn + "(" + field.sql() + ", " + sql.parameter(search.text().value()) + ")";
     }

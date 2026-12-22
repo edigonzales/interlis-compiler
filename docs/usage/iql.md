@@ -293,8 +293,8 @@ term        = path | aggregate | literal | "(" value ")"
               | COALESCE "(" value "," value {"," value} ")"
               | (DATE | YEAR | MONTH | DAY) "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
-              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" path ")"
-              | ENUM_LEVEL "(" path "," (integer | ":" name) ")"
+              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" value ")"
+              | ENUM_LEVEL "(" value "," (integer | ":" name) ")"
               | ELEMENT_COUNT "(" (DISTINCT path | path [elementFilter]) ")"
               | ("INTERLIS.elementCount" | "INTERLIS.objectCount") "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
@@ -317,7 +317,7 @@ condition   = NOT "(" predicate ")" | operand
               | operand [NOT] IN "(" literal {"," literal} ")"
               | operand [NOT] IN ("#" qualifiedName | ":" name)
               | operand [NOT] BETWEEN literal AND literal
-              | (CONTAINS | STARTS_WITH) "(" path "," text ")"
+              | (CONTAINS | STARTS_WITH) "(" value "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
               | ALL "(" path [AS name] WHERE predicate ")"
               | EXISTS "(" path [elementFilter] ")"
@@ -682,6 +682,19 @@ Gruppenaggregate können in HAVING geprüft werden. Sie dürfen weder
 verschachtelt noch in WHERE oder GROUP BY verwendet werden. In HAVING
 und ORDER BY haben Ergebnisaliase Vorrang. Elementfilter behalten ihren
 lokalen Kontext. Ein Alias erzeugt kein neues Modellattribut.
+
+Ein Pfadalias behält Typ, Einheit und ursprüngliches Vorkommen. Damit sind
+etwa `AREA(geom)`, `STATE(fl)` und `fl IS MISSING` auf passenden Pfadaliasen
+zulässig. Textsuche und Aufzählungsfunktionen akzeptieren auch berechnete
+Werte des jeweiligen Typs. `STATE` und Transferzustände erfordern einen
+ursprünglichen Pfad. Verwende für weitere Navigation mit `->` einen
+Objektalias aus FROM oder EXPAND.
+
+```sql
+SELECT Bodenbedeckungsart AS art, ENUM_ROOT(art) AS Kategorie
+FROM Bodenbedeckung
+WHERE Kategorie == "befestigt"
+```
 
 `CASE WHEN count > 5 THEN "gross" ELSE "klein" END` verwendet das Ergebnis
 der ersten wahren Bedingung. Falsch und unbekannt führen zum nächsten

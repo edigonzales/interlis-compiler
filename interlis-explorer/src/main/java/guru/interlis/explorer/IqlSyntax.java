@@ -48,7 +48,9 @@ final class IqlSyntax {
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
     }
 
-    record Call(Token name, List<Expression> arguments) implements Expression {
+    record Call(Token name, List<Expression> arguments, int level) implements Expression {
+        Call(Token name, List<Expression> arguments) { this(name, arguments, 0); }
+        boolean enumeration() { return ENUM_FUNCTIONS.stream().anyMatch(name::is); }
         Call { arguments = List.copyOf(arguments); }
 
         // Searched CASE alternates condition/result, followed by an optional fallback.
@@ -57,13 +59,10 @@ final class IqlSyntax {
         }
     }
 
-    record Function(Token name, Path path, int level) implements Expression {
+    record Function(Token name, Path path) implements Expression {
         boolean count() {
             return name.is("ELEMENT_COUNT") || name.is("INTERLIS.elementCount") || name.is("INTERLIS.objectCount");
         }
-
-        boolean enumeration() { return ENUM_FUNCTIONS.stream().anyMatch(name::is); }
-
 
         Aggregate elementAggregate() {
             if (name.is("ELEMENT_COUNT DISTINCT")) return Aggregate.COUNT;
@@ -86,7 +85,7 @@ final class IqlSyntax {
     record In(Expression value, List<Literal> options, boolean negated) implements Predicate {}
     record Branch(Expression value, Literal node, boolean negated) implements Predicate {}
     record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Predicate {}
-    record TextSearch(Path path, Literal text, boolean prefix) implements Predicate {}
+    record TextSearch(Expression value, Literal text, boolean prefix) implements Predicate {}
     record Junction(Expression left, String operator, Expression right) implements Predicate {}
     record Exists(Path path) implements Predicate {}
     record All(Path path, ElementFilter test) implements Predicate {}
@@ -110,7 +109,7 @@ final class IqlSyntax {
             case Not n -> List.of(n.operand());
             case Truth t -> List.of(t.operand());
             case Test t -> List.of(t.path());
-            case TextSearch t -> List.of(t.path());
+            case TextSearch t -> List.of(t.value());
             case Between b -> List.of(b.value());
             case In i -> List.of(i.value());
             case Branch b -> List.of(b.value());
@@ -509,12 +508,12 @@ final class IqlSyntax {
     }
 
     private TextSearch textSearch(boolean prefix) {
-        Path path = path();
+        Expression value = condition(false);
         require(",");
         var text = requireLiteral();
         if (text.kind() != LiteralKind.TEXT) throw text.token().error("Expected a text literal");
         require(")");
-        return new TextSearch(path, text, prefix);
+        return new TextSearch(value, text, prefix);
     }
 
     private Expression exists() {
@@ -839,12 +838,28 @@ final class IqlSyntax {
             require("(");
             Path path = filteredPath(path());
             require(")");
-            return new Function(new Token(Kind.WORD, "INTERLIS." + function.text(), name.start(), function.end()), path, 0);
+            return new Function(new Token(Kind.WORD, "INTERLIS." + function.text(), name.start(), function.end()), path);
         }
         for (String function : VALUE_FUNCTIONS) {
             if (takeCall(function)) {
                 if (name.is("ELEMENT_COUNT") && take("DISTINCT")) {
                     name = new Token(Kind.WORD, "ELEMENT_COUNT DISTINCT", name.start(), tokens.get(index - 1).end());
+                }
+                if (ENUM_FUNCTIONS.contains(function)) {
+                    Expression argument = condition(false);
+                    int level = 0;
+                    if (name.is("ENUM_LEVEL")) {
+                        require(",");
+                        var number = numericLiteral();
+                        try {
+                            level = ((BigDecimal) number.value()).intValueExact();
+                        } catch (ArithmeticException ex) {
+                            throw number.token().error("Expected a positive integer level up to 2147483647");
+                        }
+                        if (level < 1) throw number.token().error("Expected a positive enumeration level");
+                    }
+                    require(")");
+                    return new Call(name, List.of(argument), level);
                 }
                 Path path = path();
                 if (name.is("AREA") || name.is("LENGTH") || name.is("DISTANCE")) {
@@ -857,19 +872,8 @@ final class IqlSyntax {
                     return new Measurement(name, path, point);
                 }
                 if (name.is("ELEMENT_COUNT")) path = filteredPath(path);
-                int level = 0;
-                if (name.is("ENUM_LEVEL")) {
-                    require(",");
-                    var argument = numericLiteral();
-                    try {
-                        level = ((BigDecimal) argument.value()).intValueExact();
-                    } catch (ArithmeticException ex) {
-                        throw argument.token().error("Expected a positive integer level up to 2147483647");
-                    }
-                    if (level < 1) throw argument.token().error("Expected a positive enumeration level");
-                }
                 require(")");
-                return new Function(name, path, level);
+                return new Function(name, path);
             }
         }
         return path();
