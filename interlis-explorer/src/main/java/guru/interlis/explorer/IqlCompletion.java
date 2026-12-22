@@ -114,7 +114,9 @@ final class IqlCompletion {
                 String command = text.substring(tokens.get(i + 2).start(), tokens.get(end).start());
                 if (IqlSyntax.parse(command, Map.of()).body() instanceof IqlSyntax.Catalog catalog) {
                     var schema = new IqlCatalog(model, command, 0, guru.interlis.execution.CancellationToken.none());
-                    for (var column : schema.describe(catalog).columns()) suggest(column.name(), column.kind().name());
+                    var fields = schema.describe(catalog).columns();
+                    if (catalog.counts()) fields = IqlCatalogSql.countColumns(fields);
+                    for (var column : fields) suggest(column.name(), column.kind().name());
                     if (!at(cursor - 1, "->")) {
                         for (var keyword : List.of("WHERE", "GROUP BY", "ORDER BY", "LIMIT", "CASE", "COUNT")) {
                             suggest(keyword, "Catalog query");
@@ -178,6 +180,9 @@ final class IqlCompletion {
                 for (var listing : IqlSyntax.Listing.values()) {
                     if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
                 }
+            } else if (at(statement + 1, "CLASSES")) {
+                if (cursor == statement + 2) suggest("WITH COUNTS", "Include class populations");
+                if (cursor == statement + 3 && at(statement + 2, "WITH")) suggest("COUNTS", "Include class populations");
             } else if (at(statement + 1, "RELATIONSHIPS")) {
                 catalogSuggestions(prefix, statement + 2, IqlSyntax.Listing.RELATIONSHIPS);
             } else if (at(statement + 1, "ENUM")) {

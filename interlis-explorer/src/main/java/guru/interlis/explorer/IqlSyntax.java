@@ -135,7 +135,9 @@ final class IqlSyntax {
     sealed interface Body permits Query, Catalog {}
     record Statement(Path context, Body body) {}
     enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE }
-    record Catalog(Listing listing, Path path) implements Body {}
+    record Catalog(Listing listing, Path path, boolean counts) implements Body {
+        Catalog(Listing listing, Path path) { this(listing, path, false); }
+    }
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only, Catalog catalog) implements Body {}
 
@@ -180,6 +182,10 @@ final class IqlSyntax {
     private Catalog listing() {
         for (var kind : Listing.values()) {
             if (kind != Listing.DESCRIBE && take(kind.name())) {
+                if (kind == Listing.CLASSES && take("WITH")) {
+                    require("COUNTS");
+                    return new Catalog(kind, null, true);
+                }
                 boolean named = kind == Listing.RELATIONSHIPS || kind == Listing.ENUM;
                 return new Catalog(kind, named ? catalogPath() : null);
             }

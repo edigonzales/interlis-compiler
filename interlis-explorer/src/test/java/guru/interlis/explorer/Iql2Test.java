@@ -194,4 +194,18 @@ class Iql2Test {
         assertTrue(IqlTest.completionTexts(plan, "SELECT c->| FROM (SHOW CLASSES) AS c").contains("attribute_count"));
     }
 
+
+    @Test
+    void distinguishesDirectAndInheritedClassPopulations() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("CLASS Parent =", "CLASS Base = END Base; CLASS Parent EXTENDS Base =")
+                .replace("END Parent;", "END Parent; CLASS Child EXTENDS Parent = END Child;"));
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("Base", "0", "1"), List.of("Child", "0", "0"),
+                    List.of("Item", "1", "1"), List.of("Parent", "1", "1")), rows(store, """
+                    SELECT name, direct_count, total_count FROM (SHOW CLASSES WITH COUNTS) ORDER BY name
+                    """));
+        }
+    }
+
 }

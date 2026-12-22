@@ -8,6 +8,13 @@ Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
 Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
 
+## Klassenstatistik
+
+`SHOW CLASSES WITH COUNTS` ergänzt `direct_count` für den exakten Typ
+und `total_count` für alle Objekte einschliesslich Unterklassen. Beide
+Zähler sind bei leeren Klassen 0. USING begrenzt die sichtbaren Klassen.
+Die Zählung berücksichtigt weiterhin alle Unterklassen der Lieferung.
+
 ## Katalog als Quelle
 
 `SELECT c->name FROM (SHOW CLASSES) AS c WHERE c->transferable`
@@ -191,7 +198,7 @@ Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
 statement   = [USING name ["." name]] (query | listing | description) [";"]
-listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
+listing     = SHOW (MODELS | TOPICS | CLASSES [WITH COUNTS] | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
 description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
 query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM ([ONLY] qualifiedName | "(" (listing | description) ")") [[AS] name]

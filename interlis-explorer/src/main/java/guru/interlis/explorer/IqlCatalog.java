@@ -53,7 +53,9 @@ final class IqlCatalog {
     }
 
     IqlCatalogSql.Relation relation(IqlSyntax.Catalog command) {
-        return IqlCatalogSql.relation(describe(command), cancellation);
+        var table = describe(command);
+        var base = IqlCatalogSql.relation(table, cancellation);
+        return command.counts() ? IqlCatalogSql.classCounts(base, model) : base;
     }
 
     Table describe(IqlSyntax.Catalog command) {
