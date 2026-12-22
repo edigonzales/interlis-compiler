@@ -110,14 +110,17 @@ final class IqlPaths {
         String position = end + ".order_position";
         String match = index.position().map(n -> " AND " + position + " = " + quote(n.toString())).orElse("");
         String order = index.kind() == PathIndex.Kind.LAST ? " DESC" : " ASC";
-        // Only navigable links with supplied positions participate. Never choose between ties.
-        scope.pathJoin(" LEFT JOIN LATERAL (SELECT min(" + rows.target().position() + ") AS target, count(*) AS n"
+        // Only supplied positions participate. Never choose between ties.
+        boolean link = field.role().link();
+        var identity = link ? rows.target().associationId() : rows.target().position();
+        scope.pathJoin(" LEFT JOIN LATERAL (SELECT min(" + identity + ") AS target, count(*) AS n"
                 + " FROM " + rows.from() + " WHERE " + rows.restriction() + " AND NOT " + end + ".invalid AND "
                 + position + " IS NOT NULL" + match + " GROUP BY " + position
                 + " ORDER BY " + IqlNumbers.key(position) + order + " LIMIT 1) " + result + " ON TRUE");
         var table = sql.alias();
-        scope.pathJoin(" LEFT JOIN object " + table + " ON " + result + ".n = 1 AND " + table + ".position = " + result + ".target");
-        var target = targetRow(scope, rows.target().type(), table);
+        scope.pathJoin(" LEFT JOIN " + (link ? "association " : "object ") + table + " ON " + result + ".n = 1 AND "
+                + table + (link ? ".id" : ".position") + " = " + result + ".target");
+        var target = link ? associationRow(rows.target().type(), table) : targetRow(scope, rows.target().type(), table);
         scope.indexedStates.put(target, "CASE WHEN " + field.position() + " IS NULL THEN 'UNKNOWN' WHEN "
                 + result + ".n IS NULL THEN 'MISSING' WHEN " + result + ".n > 1 THEN 'INVALID' END");
         return target;
@@ -199,7 +202,20 @@ final class IqlPaths {
         var role = value.role();
         String link = sql.alias();
         String source = sql.alias();
-        return "SELECT " + link + (fields ? ".*" : ".id") + " FROM association " + link
+        String columns = link + (fields ? ".*" : ".id");
+        String ordering = "";
+        if (fields && role.ordered()) {
+            String end = sql.alias();
+            String pos = sql.alias();
+            columns += ", " + pos + ".order_position, " + pos + ".invalid";
+            // A missing or damaged end must neither suppress nor multiply its link.
+            ordering = " LEFT JOIN LATERAL (SELECT CASE WHEN count(*) = 1 THEN min(" + end
+                    + ".order_position) END AS order_position, count(*) > 1 OR coalesce(bool_or(" + end
+                    + ".invalid), false) AS invalid FROM association_role " + end + " WHERE "
+                    + end + ".association_id = " + link + ".id AND " + end + ".slot = "
+                    + roleSlot(role.association(), link + ".type_name", role.target()) + ") " + pos + " ON TRUE";
+        }
+        return "SELECT " + columns + " FROM association " + link + ordering
                 + " WHERE " + link + ".type_name IN " + typeNames(sql.model.descendants(role.association()))
                 + " AND EXISTS (SELECT 1 FROM association_role " + source
                 + " WHERE " + source + ".association_id = " + link + ".id"
@@ -333,12 +349,7 @@ final class IqlPaths {
                 scope.bindings.put(expansion.link().text(), associationRow(field.role().association(), link));
             }
             var occurrence = target.inspectable() ? new Occurrence(target.position(), target.valuePath()) : null;
-            String position = rows.endpoint() + ".order_position";
-            if (positionName != null) {
-                scope.bindings.put(positionName.text(), new Position(position, "CASE WHEN " + target.position()
-                        + " IS NULL THEN 'UNKNOWN' WHEN " + rows.endpoint() + ".invalid THEN 'INVALID' WHEN " + position + " IS NULL THEN 'MISSING' END"));
-            }
-            String order = (field.role().target().role().ordered() ? IqlNumbers.key(position) + " NULLS LAST, " : "")
+            String order = roleOrder(scope, positionName, field.role(), rows.endpoint(), target)
                     + target.position() + ", " + rows.endpoint() + ".association_id";
             return new ExpandedScope(scope, order, occurrence);
         }
@@ -372,21 +383,34 @@ final class IqlPaths {
         return new ExpandedScope(scope, rows.position().sql(), occurrence);
     }
 
+    private String roleOrder(Scope scope, IqlSyntax.Token alias, IqlModel.Role role, String end, Row row) {
+        if (!role.ordered()) return "";
+        String position = end + ".order_position";
+        if (alias != null) {
+            scope.bindings.put(alias.text(), new Position(position, "CASE WHEN " + row.position()
+                    + " IS NULL THEN 'UNKNOWN' WHEN " + end + ".invalid THEN 'INVALID' WHEN "
+                    + position + " IS NULL THEN 'MISSING' END"));
+        }
+        return IqlNumbers.key(position) + " NULLS LAST, ";
+    }
+
     private ExpandedScope expandLinks(Scope parent, Value field, IqlSyntax.Expansion expansion,
                                       IqlBinder.BoundFilter filter) {
         var rows = roleRows(field);
         String from = rows.from();
         Row row = rows.target();
+        String table = rows.endpoint();
         if (filter != null) {
             var elements = elements(parent, from, rows.restriction(), row, filter);
-            String table = sql.alias();
+            table = sql.alias();
             from = "LATERAL (SELECT " + rows.endpoint() + ".* FROM " + elements.source() + ") " + table;
             row = associationRow(row.type(), table);
         }
         var scope = new Scope(parent, from + (expansion.optional() ? " ON TRUE" : ""), "TRUE",
                 expansion.alias().text(), row);
         scope.optional = expansion.optional();
-        return new ExpandedScope(scope, row.associationId(), new Occurrence(row.position(), row.valuePath()));
+        String order = roleOrder(scope, expansion.position(), field.role(), table, row) + row.associationId();
+        return new ExpandedScope(scope, order, new Occurrence(row.position(), row.valuePath()));
     }
 
     static boolean inspectable(Value value) {

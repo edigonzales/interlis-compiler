@@ -42,6 +42,9 @@ final class IqlResults {
     }
 
     Source cursorSource(CursorMetadata cursor, Scope scope, Binding binding) {
+        if (binding instanceof Row row && row.associationId() != null) {
+            return cursor.source(row.position(), row.valuePath());
+        }
         if (!(binding instanceof Value field)) return null;
         if (field.role() == null) return cursor.source(field.position(), field.path());
         if (field.role().multiple()) return null;

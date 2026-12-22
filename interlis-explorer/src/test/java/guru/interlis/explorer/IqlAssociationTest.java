@@ -177,4 +177,64 @@ class IqlAssociationTest {
                     SELECT ELEMENT_COUNT(subject[Review]), ELEMENT_COUNT(subject[RelationsDemo.Data.Review]) FROM Parent"""));
         }
     }
+
+    @Test
+    void ordersLinksBySuppliedPositionIncludingUnresolvedEndsAndRetainsOrigins() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject --", "subject (ORDERED) --"));
+        var xml = data().replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"2\"/>")
+                .replace("</Data>", """
+                        <Review i:tid="r2"><subject i:ref="i2" i:order_pos="1"/><reviewer i:ref="p1"/></Review>
+                        <Review i:tid="r3"><subject i:ref="lost" i:order_pos="3"/><reviewer i:ref="p1"/></Review>
+                        <Review i:tid="r4"><reviewer i:ref="p1"/></Review>
+                        </Data>""");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("r2", "1"), List.of("r1", "2"), List.of("r3", "3"), List.of("r4", "NULL")),
+                    rows(store, "SELECT TID(a), pos FROM Parent EXPAND \\subject AS a AT pos"));
+            assertEquals(List.of(List.of("r3", "3")), rows(store, """
+                    SELECT TID(a), pos FROM Parent LEFT EXPAND reviewer[Review][subject IS UNRESOLVED] AS a AT pos"""));
+            assertEquals(List.of(List.of("r2", "r1", "r3", "MISSING")), rows(store, """
+                    SELECT TID(\\subject[FIRST]), TID(reviewer[Review][2]), TID(\\subject[LAST]),
+                           STATE(\\subject[4]) FROM Parent"""));
+            try (var cursor = store.query("SELECT \\subject[2], \\subject[2]->remark FROM Parent", QueryOptions.defaults(), RUN)) {
+                assertTrue(cursor.next());
+                assertInstanceOf(TransferValue.Structured.class, cursor.sourceValue(0).orElseThrow());
+                assertEquals(new TransferValue.Text("reviewed"), cursor.sourceValue(1).orElseThrow());
+            }
+        }
+    }
+
+    @Test
+    void filtersAndAggregatesOnTheLinkAndCountsRepeatedParticipants() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("remark : TEXT;", "amount : 0..100; remark : TEXT;"));
+        var xml = data().replace("<remark>", "<amount>4</amount><remark>").replace("</Data>", """
+                <Review i:tid="r2"><subject i:ref="i1"/><reviewer i:ref="p1"/><amount>5</amount></Review>
+                <Review i:tid="r3"><subject i:ref="lost"/><reviewer i:ref="p1"/><amount>6</amount></Review>
+                <Parent i:tid="p2"/>
+                </Data>""");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("15", "11", "2", "3"), List.of("NULL", "NULL", "0", "0")), rows(store, """
+                    SELECT ELEMENT_SUM(\\subject->amount), ELEMENT_SUM(reviewer[Review][amount > 4]->amount),
+                           ELEMENT_COUNT(reviewer[Review]->subject), ELEMENT_COUNT(\\subject) FROM Parent"""));
+            assertEquals(List.of(List.of("p1")), rows(store, """
+                    SELECT TID(p) FROM Parent p WHERE EXISTS(\\subject[subject IS UNRESOLVED])
+                    AND ALL(reviewer[Review] WHERE amount >= 4)"""));
+            assertEquals(List.of(List.of("r1", "i1"), List.of("r2", "i1")), rows(store, """
+                    SELECT TID(a), TID(i) FROM Parent EXPAND reviewer[Review]->subject AS i VIA Review AS a"""));
+            assertEquals(List.of(List.of("p1", "r3"), List.of("p2", "NULL")), rows(store, """
+                    SELECT TID(p), TID(r) FROM Parent p LEFT EXPAND p->\\subject[amount > 5] AS r"""));
+        }
+    }
+
+    @Test
+    void reportsConflictingOrderPositionsWithoutChoosingAnArbitraryLink() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject --", "subject (ORDERED) --"));
+        var xml = data().replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"2\"/>")
+                .replace("</Data>", """
+                        <Review i:tid="r2"><subject i:ref="i2" i:order_pos="2"/><reviewer i:ref="p1"/></Review>
+                        </Data>""");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("INVALID", "NULL", "2")), rows(store, """
+                    SELECT STATE(\\subject[2]), TID(\\subject[FIRST]), ELEMENT_COUNT(\\subject) FROM Parent"""));
+        }
+    }
 }

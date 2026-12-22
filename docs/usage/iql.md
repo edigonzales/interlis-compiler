@@ -445,6 +445,23 @@ einfachen Namen Vorrang. Mit `reviewer[RelationsDemo.Data.Review]` wird
 die Assoziation eindeutig bezeichnet. Eine verdeckte oder externe
 Ausgangsrolle kann durch Qualifikation nicht sichtbar gemacht werden.
 
+```sql
+SELECT TID(p), TID(r), pos FROM Parent p
+LEFT EXPAND p->reviewer[Review][subject IS UNRESOLVED] AS r AT pos
+```
+
+Bei einer geordneten Gegenrolle liefert `AT` die übertragene Position
+auch für Links mit unauflösbarem Ziel. `\subject[FIRST]`, `\subject[2]`
+und `reviewer[Review][LAST]` wählen über diese Position. Ein Link ohne
+Position erscheint in der Expansion am Schluss. Bei gleicher Position
+mehrerer Links liefert der Einzelzugriff INVALID. Bei einer n-ären
+Assoziation gibt die Ausgangsrolle allein keine Reihenfolge vor.
+
+`ELEMENT_SUM(\subject->amount)` summiert Linkattribute pro Besitzer.
+`ELEMENT_COUNT(\subject)` zählt jeden Link, `ELEMENT_COUNT(subject)`
+jedes erreichbare Zielvorkommen. `VIA` ist bei der Teilnehmerexpansion
+möglich. Bei direkter Linkexpansion bezeichnet der Alias bereits den Link.
+
 ## Aufzählungen
 
 Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.

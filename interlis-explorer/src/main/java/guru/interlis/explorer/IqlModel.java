@@ -45,7 +45,7 @@ final class IqlModel {
             return new Role(association, null, slot, Cardinality.of(0, 1), false);
         }
 
-        boolean ordered() { return !link && target != null && target.role().ordered(); }
+        boolean ordered() { return target != null && target.role().ordered(); }
 
         boolean multiple() {
             return !(cardinality.upper() instanceof CardinalityUpper.Finite finite)

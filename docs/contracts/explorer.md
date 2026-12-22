@@ -423,3 +423,8 @@ Rollenende die Teilnehmernavigation desselben Assoziationswegs. Ein
 Filter auf dem Link selbst erhält hingegen den Link als Element.
 Ein einfacher boolescher Elementfilter behält Vorrang vor der gleichnamigen
 Assoziation. Vollqualifizierte Namen bleiben eindeutig.
+
+Die Reihenfolge eines Links stammt aus dem konkreten Gegenende.
+Positionsauswahl, Filter, Aggregate und Expansion verwenden dieselbe
+Vorkommensidentität. Ein mehrdeutiger Positionszugriff hat keine
+Objektherkunft. Die Expansion erhält alle Vorkommen.
