@@ -133,24 +133,24 @@ class IqlCatalogTest {
             assertTrue(description.stream().anyMatch(r -> r.getFirst().equals("parent") && r.get(8).equals("true")));
             assertEquals("0..2", description.get(1).get(3));
             assertEquals("true", description.get(1).get(9));
-            var area = preview(store, "DESCRIBE Reference24.Data.Special.area").getFirst();
+            var area = preview(store, "DESCRIBE Reference24.Data.Special->area").getFirst();
             assertEquals("INTERLIS.m", area.get(5));
             assertEquals("NUMERIC 0.00..100.00 [INTERLIS.m]", area.get(2));
             assertEquals("false", area.get(8));
-            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Special.labels"));
-            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Parent.items.details"));
+            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Special->labels"));
+            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Parent->items->details"));
             assertEquals("amount", preview(store, "DESCRIBE Selected").getFirst().getFirst());
-            assertEquals(preview(store, "DESCRIBE Parent.title"), preview(store, "DESCRIBE Item.parent.title"));
+            assertEquals(preview(store, "DESCRIBE Parent->title"), preview(store, "DESCRIBE Item->parent->title"));
         }
-        assertEquals(List.of("DESCRIBE Special.labels"), corrected(plan, "DESCRIBE Special.labes"));
+        assertEquals(List.of("DESCRIBE Special->labels"), corrected(plan, "DESCRIBE Special->labes"));
         assertEquals(List.of("DESCRIBE Parent"), corrected(plan, "DESCRIBE Parnt"));
         assertEquals(List.of("DESCRIBE Reference24.Data.Parent"),
                 corrected(plan, "DESCRIBE Reference24.Data.Parnt"));
-        assertEquals(List.of("label"), completionTexts(plan, "DESCRIBE Parent.items.details.|"));
-        assertTrue(completionTexts(plan, "DESCRIBE Parent.|").containsAll(List.of("title", "items")));
+        assertEquals(List.of("label"), completionTexts(plan, "DESCRIBE Parent->items->details->|"));
+        assertTrue(completionTexts(plan, "DESCRIBE Parent->|").containsAll(List.of("title", "items")));
         assertTrue(completionTexts(plan, "SHOW RELATIONSHIPS |").contains("Detail"));
-        for (var bad : List.of("DESCRIBE Item.details[1]", "DESCRIBE Item.details[label = 'x']",
-                "DESCRIBE Item.count.name", "SHOW RELATIONSHIPS Item.count", "SHOW DESCRIBE Item")) {
+        for (var bad : List.of("DESCRIBE Item->details[1]", "DESCRIBE Item->details[label == \"x\"]",
+                "DESCRIBE Item->count->name", "SHOW RELATIONSHIPS Item->count", "SHOW DESCRIBE Item")) {
             assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, bad, 10));
         }
     }
@@ -167,15 +167,15 @@ class IqlCatalogTest {
             var items = roles.stream().filter(r -> r.getFirst().equals("items")).findFirst().orElseThrow();
             assertEquals("true", items.get(8));
             for (var role : roles) {
-                Iql.compile(plan, "SELECT ELEMENT_COUNT(p." + role.getFirst() + ") FROM Parent p", 5);
+                Iql.compile(plan, "SELECT ELEMENT_COUNT(p->" + role.getFirst() + ") FROM Parent p", 5);
             }
-            assertEquals(preview(store, "DESCRIBE Item"), preview(store, "DESCRIBE Parent.subject"));
+            assertEquals(preview(store, "DESCRIBE Item"), preview(store, "DESCRIBE Parent->subject"));
             var ends = preview(store, "SHOW RELATIONSHIPS Review");
             assertEquals(2, ends.size());
             assertTrue(ends.stream().allMatch(r -> r.get(5).equals("0..*") && r.get(6).equals("false")));
             assertEquals(List.of("subject", "reviewer", "remark"), preview(store, "DESCRIBE Review")
                     .stream().map(List::getFirst).toList());
-            var ref = preview(store, "SHOW RELATIONSHIPS Item.details").getFirst();
+            var ref = preview(store, "SHOW RELATIONSHIPS Item->details").getFirst();
             assertEquals(List.of("owner", "REFERENCE", "RelationsDemo.Data.Parent"), ref.subList(0, 3));
             assertEquals("true", ref.get(10));
         }
@@ -192,7 +192,7 @@ class IqlCatalogTest {
             assertNull(ref.getBoolean(8));
             assertTrue(ref.getBoolean(9));
             assertFalse(ref.getBoolean(10));
-            assertEquals("REFERENCE TO ANYCLASS", preview(store, "DESCRIBE Detail.owner").getFirst().get(2));
+            assertEquals("REFERENCE TO ANYCLASS", preview(store, "DESCRIBE Detail->owner").getFirst().get(2));
         }
     }
 
@@ -212,12 +212,12 @@ class IqlCatalogTest {
             var expected = List.of("road", "road.main", "road.side", "road.side.north", "road.side.south", "road.bridge", "water");
             var listing = preview(store, "SHOW ENUM ExtendedCover");
             assertEquals(expected, listing.stream().map(List::getFirst).toList());
-            assertEquals(listing, preview(store, "SHOW ENUM Item.cover"));
+            assertEquals(listing, preview(store, "SHOW ENUM Item->cover"));
             assertEquals(listing, preview(store, "SHOW ENUM Reference24.ExtendedCover"));
-            assertEquals(listing, preview(store, "USING Reference24.Data SHOW ENUM Item.details.art"));
+            assertEquals(listing, preview(store, "USING Reference24.Data SHOW ENUM Item->details->art"));
             assertEquals(List.of("road.side.north", "3", "road.side", "true", "true", "2", "north", "road"),
                     listing.get(3).subList(0, 8));
-            var tree = preview(store, "SHOW ENUM Item.node");
+            var tree = preview(store, "SHOW ENUM Item->node");
             assertEquals(expected, tree.stream().map(List::getFirst).toList());
             assertEquals(List.of("false", "true", "3"), tree.get(2).subList(3, 6));
             try (var rows = store.query("SHOW ENUM ExtendedCover", QueryOptions.defaults(), RUN)) {
@@ -231,17 +231,17 @@ class IqlCatalogTest {
             assertEquals(List.of(List.of(listing.get(5).get(5), tree.get(2).get(5))),
                     preview(store, "SELECT ENUM_ORDER(cover), ENUM_ORDER(node) FROM Item"));
             for (var row : listing) {
-                String query = "SELECT * FROM Item WHERE cover = #" + row.getFirst();
+                String query = "SELECT * FROM Item WHERE cover == #" + row.getFirst();
                 if (Boolean.parseBoolean(row.get(4))) Iql.compile(plan, query, 10);
                 else assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 10));
             }
         }
         assertEquals(List.of("SHOW ENUM Reference24.ExtendedCover"), corrected(plan, "SHOW ENUM ExtenedCover"));
         assertTrue(completionTexts(plan, "SHOW ENUM Ext|").contains("ExtendedCover"));
-        assertTrue(completionTexts(plan, "SHOW ENUM Item.|").containsAll(List.of("cover", "node", "details")));
-        assertFalse(completionTexts(plan, "SHOW ENUM Item.|").contains("count"));
-        assertEquals(List.of("art"), completionTexts(plan, "SHOW ENUM Item.details.|"));
-        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SHOW ENUM Item.count", 10));
+        assertTrue(completionTexts(plan, "SHOW ENUM Item->|").containsAll(List.of("cover", "node", "details")));
+        assertFalse(completionTexts(plan, "SHOW ENUM Item->|").contains("count"));
+        assertEquals(List.of("art"), completionTexts(plan, "SHOW ENUM Item->details->|"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SHOW ENUM Item->count", 10));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SHOW ENUM P", 10));
     }
 
@@ -272,7 +272,7 @@ class IqlCatalogTest {
             var seasons = preview(store, "USING Reference23.Records SHOW ENUM Season");
             assertEquals("winter", seasons.getFirst().getFirst());
             assertEquals("true", seasons.getFirst().get(9));
-            var priority = preview(store, "SHOW ENUM Item.priority");
+            var priority = preview(store, "SHOW ENUM Item->priority");
             assertEquals("true", priority.getFirst().get(8));
             assertEquals("false", priority.getFirst().get(9));
             assertEquals(List.of("high", "medium", "low"), priority.stream().map(List::getFirst).toList());
@@ -316,7 +316,7 @@ class IqlCatalogTest {
         var expected = Iql.compile(plan, "SELECT count FROM ONLY Reference24.Data.Item", 5);
         assertEquals(expected, Iql.compile(plan, "USING Reference24.Data SELECT count FROM ONLY Item", 5));
         assertEquals(expected, Iql.compile(plan, "USING Reference24.More SELECT count FROM ONLY Reference24.Data.Item", 5));
-        var relation = "SELECT l.note FROM Parent p EXPAND p.items AS i VIA Link AS l WHERE i IS OF Item";
+        var relation = "SELECT l->note FROM Parent p EXPAND p->items AS i VIA Link AS l WHERE i IS OF Item";
         assertEquals(Iql.compile(plan, relation.replace("OF Item", "OF Reference24.Data.Item"), 5),
                 Iql.compile(plan, "USING Reference24.Data " + relation, 5));
         for (var prefix : List.of("", "USING Reference24 ")) {
@@ -327,7 +327,7 @@ class IqlCatalogTest {
         assertEquals(List.of("USING Reference24.More SELECT * FROM Reference24.Data.Parent"),
                 corrected(plan, "USING Reference24.More SELECT * FROM Parent"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
-                "USING Reference24.More SELECT l.note FROM Reference24.Data.Parent p EXPAND p.items AS i VIA Link AS l", 5));
+                "USING Reference24.More SELECT l->note FROM Reference24.Data.Parent p EXPAND p->items AS i VIA Link AS l", 5));
     }
 
     @Test
@@ -335,7 +335,7 @@ class IqlCatalogTest {
         var plan = topics();
         assertEquals(List.of("Reference24"), completionTexts(plan, "USING Ref|"));
         assertTrue(completionTexts(plan, "USING Reference24.|").containsAll(List.of("Data", "More")));
-        assertTrue(completionTexts(plan, "USING Reference24.More SELECT i.| FROM Item i").contains("tag"));
+        assertTrue(completionTexts(plan, "USING Reference24.More SELECT i->| FROM Item i").contains("tag"));
         assertFalse(completionTexts(plan, "USING Reference24.More SELECT * FROM |").contains("Parent"));
         assertTrue(completionTexts(plan, "USING Reference24.More SELECT * FROM Reference24.Data.|").contains("Parent"));
         assertEquals(List.of("USING /* 🌍 */ Reference24.Data SELECT * FROM Item"),

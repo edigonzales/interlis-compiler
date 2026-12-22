@@ -140,9 +140,9 @@ class ExplorerQueryTest {
         try (var dataset = relations()) {
             var queries = new ExplorerQueries(dataset.store());
             var result = queries.execute(Mode.IQL, """
-                    SELECT i.details.owner.title
+                    SELECT i->details->owner->title
                     FROM RelationsDemo.Data.Item AS i
-                    WHERE i.title = 'Item with relationships'
+                    WHERE i->title == "Item with relationships"
                     """, new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("Parent")), result.rows());
             long itemPosition = dataset.store().objects(QualifiedName.of("RelationsDemo", "Data", "Item"), 1)
@@ -158,11 +158,11 @@ class ExplorerQueryTest {
             assertEquals(List.of(List.of("reviewed")), association.rows());
             assertTrue(association.occurrence(0).isEmpty());
 
-            var text = "SELECT i.details. FROM RelationsDemo.Data.Item AS i";
+            var text = "SELECT i->details-> FROM RelationsDemo.Data.Item AS i";
             assertTrue(queries.completeIql(text, text.indexOf(" FROM")).stream()
                     .anyMatch(proposal -> proposal.text().equals("owner")));
 
-            var invalid = "SELECT i.missingField FROM RelationsDemo.Data.Item AS i";
+            var invalid = "SELECT i->missingField FROM RelationsDemo.Data.Item AS i";
             var error = assertThrows(Iql.QueryException.class, () -> queries.execute(Mode.IQL, invalid,
                     new ExplorerQueries.Cancellation()));
             assertEquals("missingField", invalid.substring(error.start(), error.end()));

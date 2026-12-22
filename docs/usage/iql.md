@@ -15,10 +15,10 @@ ein Topic ein. Ohne Kontext gelten alle Modelle des Transferplans.
 
 ```sql
 USING Hazard_Mapping_LV95_V1_3.hazard_mapping
-SELECT h.hazard_level, COUNT(*) AS Anzahl
+SELECT h->hazard_level, COUNT(*) AS Anzahl
 FROM hazard_area h
 GROUP BY ALL
-ORDER BY ENUM_ORDER(h.hazard_level)
+ORDER BY ENUM_ORDER(h->hazard_level)
 ```
 
 Ein unbekannter Kurzname im Kontext führt zur Diagnose, auch wenn er
@@ -79,12 +79,12 @@ Projektionen. `mandatory` bezeichnet eine positive Untergrenze.
 `navigable` setzt einen eindeutigen Namen und einen bekannten Zieltyp voraus.
 
 ```sql
-DESCRIBE Grundstueck.Liegenschaft
+DESCRIBE Grundstueck->Liegenschaft
 ```
 
 Ein Pfad beschreibt den Zieltyp einer Rolle, einer Referenz oder einer
 Struktur, bei LIST und BAG den Elementtyp. Die Beschreibung von
-`Gebaeude.Gebaeudeeingang` funktioniert auch ohne gespeicherte Eingänge.
+`Gebaeude->Gebaeudeeingang` funktioniert auch ohne gespeicherte Eingänge.
 Ein skalares Endattribut liefert eine einzelne Beschreibungszeile.
 Indizes, Aliase und Elementfilter gehören zur Objektabfrage und sind
 bei der Modellbeschreibung ausgeschlossen.
@@ -108,12 +108,12 @@ SHOW ENUM Bodenbedeckungsart
 ```
 
 ```sql
-SHOW ENUM Bodenbedeckung.Bodenbedeckungsart
+SHOW ENUM Bodenbedeckung->Bodenbedeckungsart
 ```
 
 ```sql
 USING Hazard_Mapping_LV95_V1_3
-SHOW ENUM hazard_area.hazard_level
+SHOW ENUM hazard_area->hazard_level
 ```
 
 Gib eine Aufzählungsdomäne oder einen Attributpfad an. Der Pfad eignet
@@ -142,18 +142,18 @@ Bei `ALL OF` erhalten auch innere Knoten eine Position. Mit
 ## Einstieg
 
 ```sql
-SELECT TID(i), i.title, i.details.owner
+SELECT TID(i), i->title, i->details->owner
 FROM Item i
-WHERE i.details.owner IS UNRESOLVED
+WHERE i->details->owner IS UNRESOLVED
 ```
 
 Die letzte Spalte enthält den gelieferten Schlüssel. Ein weiterer Schritt
-wie `i.details.owner.title` braucht ein eindeutiges, typkompatibles Ziel.
+wie `i->details->owner->title` braucht ein eindeutiges, typkompatibles Ziel.
 
 ```sql
-SELECT TID(i), d.label, pos
-FROM Item i EXPAND i.details AS d AT pos
-WHERE d.label = 'first'
+SELECT TID(i), d->label, pos
+FROM Item i EXPAND i->details AS d AT pos
+WHERE d->label == "first"
 ```
 
 `EXPAND` erzeugt eine Zeile je Element. `EXISTS` prüft alle Bedingungen
@@ -161,10 +161,18 @@ innerhalb der Klammern am selben Element und erhält die Zeilenzahl der
 äusseren Abfrage.
 
 ```sql
-SELECT p.title
+SELECT p->title
 FROM Parent p
-WHERE EXISTS(p.items AS i WHERE i.title = 'Item with relationships')
+WHERE EXISTS(p->items AS i WHERE i->title == "Item with relationships")
 ```
+
+## Migration auf IQL 2
+
+Die SQL-Klauseln bleiben erhalten. Im Ausdruck wird aus `i.title = 'Haus'`
+neu `i->title == "Haus"`. Dasselbe gilt für `i->*` und Katalogpfade.
+Punkte qualifizieren Namen und Aufzählungswerte. Verwende `NOT(...)`,
+`#true`, `#false` und `!!` für Zeilenkommentare. Für natives SQL
+gelten weiterhin die Regeln von DuckDB.
 
 ## Grammatik
 
@@ -175,14 +183,14 @@ Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 ```text
 statement   = [USING name ["." name]] (query | listing | description) [";"]
 listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
-description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName
+description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
 query       = SELECT [DISTINCT] ("*" | column {"," column})
               FROM [ONLY] qualifiedName [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
               [GROUP BY (ALL | value {"," value})] [HAVING predicate]
               [ORDER BY sort {"," sort}] [LIMIT integer]
-column      = name "." "*" | (value | GEOMETRY "(" path ")") [AS name]
+column      = name "->" "*" | (value | GEOMETRY "(" path ")") [AS name]
 aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
               | COUNT_IF "(" predicate ")"
               | (MIN | MAX | SUM | AVG) "(" value ")"
@@ -202,17 +210,17 @@ term        = path | aggregate | literal | "(" value ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
 qualifiedName = name {"." name}
-path        = name [selector] {"." name [selector]}
+path        = name [selector] {"->" name [selector]}
 selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
 predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
-condition   = NOT condition | operand
-              | operand ("=" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+condition   = NOT "(" predicate ")" | operand
+              | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
               | path IS [NOT] EMPTY
               | path IS [NOT] OF [ONLY] qualifiedName
               | path IS [NOT] (DEFINED | MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
               | operand [NOT] IN "(" literal {"," literal} ")"
-              | operand [NOT] IN ("#" path | ":" name)
+              | operand [NOT] IN ("#" qualifiedName | ":" name)
               | operand [NOT] BETWEEN literal AND literal
               | (CONTAINS | STARTS_WITH) "(" path "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
@@ -224,18 +232,17 @@ condition   = NOT condition | operand
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-literal     = text | number | TRUE | FALSE | "#" path | ":" name
+literal     = text | number | "#true" | "#false" | "#" qualifiedName | ":" name
 ```
 
 Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
 arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
 enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
-zulässig. Als einzelne Literale lassen sich TRUE und FALSE projizieren.
+zulässig. Als einzelne Literale lassen sich `#true` und `#false` projizieren.
 
-In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Einfache Hochkommas
-begrenzen Text, zwei Hochkommas ergeben eines. Zahlen verwenden den
+In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Doppelte Anführungszeichen begrenzen Text. Zulässige Escape-Sequenzen sind `\"`, `\\` und `\uXXXX`. Zahlen verwenden den
 Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
-`--` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
+`!!` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
 von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
 LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
@@ -284,7 +291,7 @@ Ohne erreichbares Ziel ergibt sich NULL. Der direkt selektierte Schlüssel
 bleibt wie geliefert.
 
 ```sql
-SELECT TID(l), TID(l.Grundstueck), l.* FROM Liegenschaft l
+SELECT TID(l), TID(l->Grundstueck), l->* FROM Liegenschaft l
 ```
 
 `LEFT EXPAND` erhält Besitzer ohne erreichbare Elemente mit einer Zeile.
@@ -292,16 +299,16 @@ Elementspalten und Position sind dann NULL, der Besitzer bleibt inspizierbar.
 Filter in WHERE werden nach der Erweiterung ausgewertet.
 
 ```sql
-SELECT g.EGID, e.* FROM Gebaeude g LEFT EXPAND g.Gebaeudeeingang AS e
+SELECT g->EGID, e->* FROM Gebaeude g LEFT EXPAND g->Gebaeudeeingang AS e
 ```
 
 Die folgende DMAV-Abfrage ergibt eine Zeile je Grundstück mit mehreren
 Liegenschaften. `COUNT(*)` würde dagegen die Ergebniszeilen zählen.
 
 ```sql
-SELECT g.Nummer, ELEMENT_COUNT(g.Liegenschaft) AS Anzahl
+SELECT g->Nummer, ELEMENT_COUNT(g->Liegenschaft) AS Anzahl
 FROM Grundstueck g
-WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
+WHERE ELEMENT_COUNT(g->Liegenschaft) > 1
 ORDER BY Anzahl DESC
 ```
 
@@ -314,10 +321,10 @@ gilt innerhalb der Klammern. Die äussere Zeilenzahl bleibt beim Zählen
 erhalten. Im Beispiel zählen wir nur Liegenschaften über 1’000 m².
 
 ```sql
-SELECT g.Nummer,
-       ELEMENT_COUNT(g.Liegenschaft AS l WHERE l.Flaechenmass > 1000) AS Anzahl
+SELECT g->Nummer,
+       ELEMENT_COUNT(g->Liegenschaft AS l WHERE l->Flaechenmass > 1000) AS Anzahl
 FROM Grundstueck g
-WHERE EXISTS(g.Liegenschaft)
+WHERE EXISTS(g->Liegenschaft)
 ```
 
 ### Sammlungen am Pfad filtern
@@ -326,29 +333,29 @@ Eine Bedingung in eckigen Klammern gilt für genau ein LIST-, BAG- oder
 Rollenvorkommen. Nur TRUE übernimmt das Element. FALSE und UNKNOWN lassen
 es weg. Unqualifizierte Namen beziehen sich auf das Element. Äussere
 Aliase bleiben sichtbar. `THIS` bezeichnet das aktuelle Element, etwa
-in `ELEMENT_SUM(i.scores[THIS >= 5])`. Verschachtelte Filter eröffnen
+in `ELEMENT_SUM(i->scores[THIS >= 5])`. Verschachtelte Filter eröffnen
 jeweils einen neuen Elementkontext.
 
 ```sql
-SELECT g.EGID, ELEMENT_COUNT(g.Gebaeudeeingang[PLZ = :plz]) AS Anzahl
+SELECT g->EGID, ELEMENT_COUNT(g->Gebaeudeeingang[PLZ == :plz]) AS Anzahl
 FROM Gebaeude g
-WHERE EXISTS(g.Gebaeudeeingang[Strassenname = 'Hauptstrasse' AND Hausnummer = '1'])
+WHERE EXISTS(g->Gebaeudeeingang[Strassenname == "Hauptstrasse" AND Hausnummer == "1"])
 ```
 
 Strasse und Hausnummer müssen hier zum selben Eingang gehören. Zwei
 getrennte EXISTS-Prüfungen können auch an verschiedenen Eingängen zutreffen.
 
 ```sql
-SELECT g.Nummer, ELEMENT_SUM(g.Liegenschaft[Flaechenmass > 100].Flaechenmass)
+SELECT g->Nummer, ELEMENT_SUM(g->Liegenschaft[Flaechenmass > 100]->Flaechenmass)
 FROM Grundstueck g
-WHERE EXISTS(g.Liegenschaft[Flaechenmass > g.Gesamtflaechenmass])
+WHERE EXISTS(g->Liegenschaft[Flaechenmass > g->Gesamtflaechenmass])
 ```
 
 Alle Elementaggregate sowie ALL, EXPAND und LEFT EXPAND verwenden dieselbe
 Auswahl. Bei LEFT EXPAND bleibt der Besitzer auch ohne Treffer erhalten.
 AT gibt die ursprüngliche Position zurück. Doppelte Werte und Links bleiben
 einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ = :plz]` gleichwertig
-zu `AS e WHERE e.PLZ = :plz`.
+zu `AS e WHERE e->PLZ == :plz`.
 
 Pro Schritt ist nur ein Selektor zulässig. Position und Filter sowie beide
 Filterschreibweisen lassen sich am selben Schritt nicht kombinieren.
@@ -365,8 +372,8 @@ einem unerreichbaren Besitzer liefern sowohl IS EMPTY als auch IS NOT EMPTY
 UNKNOWN. Einzelwerte und einwertige Rollen sind hier unzulässig.
 
 ```sql
-SELECT g.EGID FROM Gebaeude g
-WHERE g.Gebaeudeeingang[PLZ = 4500] IS EMPTY
+SELECT g->EGID FROM Gebaeude g
+WHERE g->Gebaeudeeingang[PLZ == 4500] IS EMPTY
 ```
 
 ### Alle Elemente prüfen
@@ -378,9 +385,9 @@ WHERE prüft diese Auswahl. Beide Kontexte haben Zugriff auf die äusseren
 Aliase. Für das aktuelle Element kann man einen Alias angeben.
 
 ```sql
-SELECT g.EGID
+SELECT g->EGID
 FROM Gebaeude g
-WHERE ALL(g.Gebaeudeeingang[Status = 'real'] WHERE Hausnummer IS DEFINED)
+WHERE ALL(g->Gebaeudeeingang[Status == "real"] WHERE Hausnummer IS DEFINED)
 ```
 
 | Auswahl und Prüfergebnisse | ALL |
@@ -396,20 +403,20 @@ muss das Gebäude mindestens einen Eingang haben und alle Eingänge müssen
 in derselben Postleitzahl liegen.
 
 ```sql
-SELECT g.EGID
+SELECT g->EGID
 FROM Gebaeude g
-WHERE g.Gebaeudeeingang IS NOT EMPTY
-  AND ALL(g.Gebaeudeeingang AS e WHERE e.PLZ = 4500)
+WHERE g->Gebaeudeeingang IS NOT EMPTY
+  AND ALL(g->Gebaeudeeingang AS e WHERE e->PLZ == 4500)
 ```
 
 Für skalare Elemente steht `THIS` zur Verfügung, zum Beispiel
-`ALL(i.scores WHERE THIS >= 5)`. Die Prüfung kann weitere ALL- und
+`ALL(i->scores WHERE THIS >= 5)`. Die Prüfung kann weitere ALL- und
 EXISTS-Ausdrücke oder Elementaggregate enthalten. Gruppenaggregate sind
 innerhalb der Prüfung unzulässig. ALL liefert einen booleschen Wert je
 Besitzer und kann selbst gruppiert oder in COUNT_IF verwendet werden.
 
 ```sql
-SELECT ALL(g.Gebaeudeeingang WHERE EDID = 0) AS Ergebnis, COUNT(*) AS Anzahl
+SELECT ALL(g->Gebaeudeeingang WHERE EDID == 0) AS Ergebnis, COUNT(*) AS Anzahl
 FROM Gebaeude g
 GROUP BY ALL
 ```
@@ -440,18 +447,18 @@ Typen, Einheiten, Präzision und NULL folgen den entsprechenden Gruppenaggregate
 Ohne auswertbaren Wert ist das Ergebnis NULL.
 
 ```sql
-SELECT g.Nummer, g.Gesamtflaechenmass,
-       ELEMENT_SUM(g.Liegenschaft.Flaechenmass) AS Berechnet
+SELECT g->Nummer, g->Gesamtflaechenmass,
+       ELEMENT_SUM(g->Liegenschaft->Flaechenmass) AS Berechnet
 FROM Grundstueck g
-WHERE ELEMENT_COUNT(g.Liegenschaft) > 1
+WHERE ELEMENT_COUNT(g->Liegenschaft) > 1
 ```
 
 ### Projektionsviews
 
 ```sql
-SELECT TID(g), g.Nummer, g.EGRID
+SELECT TID(g), g->Nummer, g->EGRID
 FROM Grundstueck_Gueltig g
-WHERE IS_DUPLICATE(g.EGRID)
+WHERE IS_DUPLICATE(g->EGRID)
 ```
 
 IQL verwendet die gebundene INTERLIS-View im selben Modell. Unterstützt sind
@@ -472,7 +479,7 @@ Basen und komplexere Ausdrücke führen zu einem Bindungsfehler.
 ### Positionen und Linkattribute
 
 ```sql
-SELECT i.details[FIRST].label, i.details[2].label, i.details[LAST].label
+SELECT i->details[FIRST]->label, i->details[2]->label, i->details[LAST]->label
 FROM Item i
 ```
 
@@ -484,8 +491,8 @@ belegte Rollenposition INVALID. Die Auswahl vervielfacht keine Zeilen.
 Bei BAG und ungeordneten Rollen lehnt der Binder den Index ab.
 
 ```sql
-SELECT TID(p), TID(i), TID(r), r.remark
-FROM Parent p LEFT EXPAND p.subject AS i VIA Review AS r
+SELECT TID(p), TID(i), TID(r), r->remark
+FROM Parent p LEFT EXPAND p->subject AS i VIA Review AS r
 ```
 
 VIA bindet das zum jeweiligen Ziel gehörende Assoziationsvorkommen.
@@ -503,16 +510,16 @@ ergibt UNKNOWN. Die berechnete Spalte enthält dann SQL-NULL. Zum Beispiel
 ergibt FALSE AND UNKNOWN den Wert FALSE und TRUE OR UNKNOWN den Wert TRUE.
 
 ```sql
-SELECT g.EGID,
-       g.Gebaeudeeingang IS EMPTY AS OhneEingang,
-       ELEMENT_COUNT(g.Gebaeudeeingang) > 1 AS Mehrere,
-       EXISTS(g.Gebaeudeeingang[PLZ = 4500]) AS InSolothurn
+SELECT g->EGID,
+       g->Gebaeudeeingang IS EMPTY AS OhneEingang,
+       ELEMENT_COUNT(g->Gebaeudeeingang) > 1 AS Mehrere,
+       EXISTS(g->Gebaeudeeingang[PLZ == 4500]) AS InSolothurn
 FROM Gebaeude g
 WHERE OhneEingang OR Mehrere
 ```
 
 ```sql
-SELECT INTERSECTS(h.impact_zone, BOX(2597500,1197500,2602500,1202500)) AS ImGebiet,
+SELECT INTERSECTS(h->impact_zone, BOX(2597500,1197500,2602500,1202500)) AS ImGebiet,
        COUNT(*) AS Anzahl
 FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
 GROUP BY ALL
@@ -525,7 +532,7 @@ Gruppenaggregat wie `COUNT(*) > 1` ist selbst ein Aggregatausdruck.
 ### Berechnete Spalten im Filter
 
 ```sql
-SELECT TID(l), ABS(AREA(l.Geometrie) - l.Flaechenmass) AS Differenz
+SELECT TID(l), ABS(AREA(l->Geometrie) - l->Flaechenmass) AS Differenz
 FROM Liegenschaft_Gueltig l
 WHERE Differenz > 1
 ORDER BY Differenz DESC
@@ -576,14 +583,14 @@ kein Link vorliegt. Ein Link mit fehlerhaftem Ziel lässt sich am
 einzelnen Assoziationsobjekt prüfen.
 
 ```sql
-SELECT STATE(i.details.owner) AS Zustand, COUNT(*) AS Anzahl
+SELECT STATE(i->details->owner) AS Zustand, COUNT(*) AS Anzahl
 FROM Item i
-GROUP BY STATE(i.details.owner)
+GROUP BY STATE(i->details->owner)
 ORDER BY Anzahl DESC
 ```
 
 Die Textwerte lassen sich auch filtern, etwa mit
-`WHERE STATE(i.details.owner) IN ('INCOMPATIBLE', 'UNRESOLVED')`.
+`WHERE STATE(i->details->owner) IN ("INCOMPATIBLE", "UNRESOLVED")`.
 Der Ausdruck selbst liefert einen Text auch bei unbekanntem Besitzer.
 Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 
@@ -602,7 +609,7 @@ entsprechende Zahl aus einem Datum oder Zeitstempel.
 
 ```sql
 SELECT DATE(stamp) AS Tag, MIN(clock), MAX(clock)
-FROM Item WHERE YEAR(stamp) = 2024 GROUP BY Tag ORDER BY Tag
+FROM Item WHERE YEAR(stamp) == 2024 GROUP BY Tag ORDER BY Tag
 ```
 Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
 Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
@@ -611,7 +618,7 @@ Zwei Aufzählungstypen müssen vergleichbar sein.
 Mit `IN #zweig` wählt man einen ganzen Zweig der effektiven Aufzählung.
 IQL berücksichtigt alle gültigen Werte darunter, auch geerbte und ergänzte
 Einträge. Ein Blatt trifft sich selbst. Bei `ALL OF` zählt auch der
-Knoten selbst. `=` und `IN (...)` vergleichen weiterhin einzelne Werte.
+Knoten selbst. `==` und `IN (...)` vergleichen weiterhin einzelne Werte.
 Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
 undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
 
@@ -625,10 +632,10 @@ deklarierte Darstellungsreihenfolge. Die fachlichen Vergleichsoperatoren
 bleiben unverändert.
 
 ```sql
-SELECT h.hazard_level, COUNT(*) AS Anzahl
+SELECT h->hazard_level, COUNT(*) AS Anzahl
 FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
 GROUP BY ALL
-ORDER BY ENUM_ORDER(h.hazard_level)
+ORDER BY ENUM_ORDER(h->hazard_level)
 ```
 
 Die Reihenfolge ist `not_in_danger`, `residual_hazard`, `slight`, `mean`,
@@ -683,15 +690,15 @@ einschliesslich Achse, dieselbe Richtung und Zirkularität. Es gibt keine
 automatische Einheitenumrechnung. Literale stehen in der Einheit des Feldes.
 
 ```sql
-SELECT CLASSNAME(i) AS className, MIN(i.count), MAX(i.count),
-       SUM(i.count), AVG(i.count), COUNT(*) AS n
+SELECT CLASSNAME(i) AS className, MIN(i->count), MAX(i->count),
+       SUM(i->count), AVG(i->count), COUNT(*) AS n
 FROM Item i
 GROUP BY CLASSNAME(i)
 ORDER BY n DESC
 ```
 
 ```sql
-SELECT g.BFS_Nr, ELEMENT_COUNT(g.Gebaeudeeingang[PLZ = 4500]) AS Anzahl,
+SELECT g->BFS_Nr, ELEMENT_COUNT(g->Gebaeudeeingang[PLZ == 4500]) AS Anzahl,
        COUNT(*) AS Gebaeude
 FROM Gebaeude g
 GROUP BY ALL
@@ -699,9 +706,9 @@ ORDER BY Gebaeude DESC
 ```
 
 ```sql
-SELECT g.BFS_Nr, COUNT(*) AS Total,
-       COUNT_IF(g.Gebaeudeeingang IS EMPTY) AS OhneEingang,
-       COUNT_IF(g.Gebaeudeflaeche_AV > 500) AS Gross
+SELECT g->BFS_Nr, COUNT(*) AS Total,
+       COUNT_IF(g->Gebaeudeeingang IS EMPTY) AS OhneEingang,
+       COUNT_IF(g->Gebaeudeflaeche_AV > 500) AS Gross
 FROM Gebaeude g
 GROUP BY ALL
 HAVING OhneEingang > 10
@@ -719,7 +726,7 @@ ORDER BY OhneEingang DESC
   Reine Aggregatabfragen liefern weiterhin eine globale Zeile. In gemischten
   Ausdrücken müssen die übrigen Operanden gruppiert sein. Sterne und
   zusätzliche explizite Schlüssel sind mit ALL unzulässig. Ein Modellattribut
-  namens `all` lässt sich qualifiziert als `i.all` verwenden.
+  namens `all` lässt sich qualifiziert als `i->all` verwenden.
 - GROUP BY akzeptiert eindeutige SELECT-Aliase für Gruppenschlüssel.
   Ein gleichnamiger Modellpfad hat hier Vorrang. HAVING filtert nach der
   Gruppierung und akzeptiert Gruppenschlüssel, Aggregate und eindeutige
@@ -753,7 +760,7 @@ Das folgende Beispiel liefert pro Gemeinde mit über 1’000 Gebäuden die
 Anzahl Gebäude und die Anzahl unterschiedlicher vorhandener EGID.
 
 ```sql
-SELECT g.BFS_Nr AS Gemeinde, COUNT(*) AS Anzahl, COUNT(DISTINCT g.EGID) AS Kennungen
+SELECT g->BFS_Nr AS Gemeinde, COUNT(*) AS Anzahl, COUNT(DISTINCT g->EGID) AS Kennungen
 FROM Gebaeude g
 GROUP BY Gemeinde
 HAVING Anzahl > 1000
@@ -763,8 +770,8 @@ ORDER BY Anzahl DESC
 ### Doppelte Schlüssel finden
 
 ```sql
-SELECT TID(g), g.* FROM Grundstueck g WHERE IS_DUPLICATE(g.EGRID)
-SELECT g.* FROM Grundstueck g WHERE IS_DUPLICATE(g.NBIdent, g.Nummer)
+SELECT TID(g), g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->EGRID)
+SELECT g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->NBIdent, g->Nummer)
 ```
 
 `IS_DUPLICATE` prüft die Kombination der skalaren Pfade über alle
@@ -802,19 +809,19 @@ kleiner als die Maxima sein. Beide Pfade brauchen dasselbe bekannte CRS.
 Fehlt einer der beiden Werte, ist der Vergleich auch unter NOT unbekannt.
 
 ```sql
-SELECT z.ZIP4, z.Locality.LocalityName
+SELECT z->ZIP4, z->Locality->LocalityName
 FROM ZIP z
-WHERE DISJOINT(z.Geometry, z.Locality.Geometry)
+WHERE DISJOINT(z->Geometry, z->Locality->Geometry)
 ```
 
 ### Räumliche Beziehungen zwischen unabhängigen Objekten
 
 ```sql
-SELECT TID(b), b.Bodenbedeckungsart
+SELECT TID(b), b->Bodenbedeckungsart
 FROM Bodenbedeckung b
 WHERE EXISTS(
-    FROM Grundstueck g EXPAND g.Liegenschaft AS l
-    WHERE g.Nummer = '320' AND INTERSECTS(b.Geometrie, l.Geometrie)
+    FROM Grundstueck g EXPAND g->Liegenschaft AS l
+    WHERE g->Nummer == "320" AND INTERSECTS(b->Geometrie, l->Geometrie)
 )
 ```
 
@@ -835,7 +842,7 @@ die Einschränkungen der beiden Seiten und bildet keine Paartabelle.
 ### Flächen vergleichen
 
 ```sql
-SELECT TID(l), ABS(AREA(l.Geometrie) - l.Flaechenmass) AS Differenz
+SELECT TID(l), ABS(AREA(l->Geometrie) - l->Flaechenmass) AS Differenz
 FROM Liegenschaft l
 WHERE Differenz > 1
 ORDER BY Differenz DESC
@@ -844,7 +851,7 @@ ORDER BY Differenz DESC
 ### Messen in LV95
 
 ```sql
-SELECT l.Flaechenmass, AREA(l.Geometrie) AS Berechnet
+SELECT l->Flaechenmass, AREA(l->Geometrie) AS Berechnet
 FROM Liegenschaft l
 ORDER BY Berechnet DESC
 ```
@@ -869,9 +876,9 @@ Für eine reine Umkreissuche mit eingeschlossener Grenze ist
 DuckDB kann bei der Umkreissuche den räumlichen Index verwenden.
 
 ```sql
-SELECT g.EGID, DISTANCE(g.Geometrie, POINT(2606000, 1227500)) AS Abstand
+SELECT g->EGID, DISTANCE(g->Geometrie, POINT(2606000, 1227500)) AS Abstand
 FROM Gebaeude g
-WHERE WITHIN_DISTANCE(g.Geometrie, POINT(2606000, 1227500), 500)
+WHERE WITHIN_DISTANCE(g->Geometrie, POINT(2606000, 1227500), 500)
 ORDER BY Abstand
 ```
 
@@ -893,10 +900,10 @@ und Rollen sowie sichtbare Aliase. Im Elementfilter gehört ein unqualifizierter
 Name zum Element. Ein mehrdeutiger Klassenname benötigt die Qualifikation
 mit Modell und Thema.
 
-Für `SELECT i.details.label FROM Item i` zeigt die Meldung die Kardinalität
-der LIST an. Mit `SELECT d.label FROM Item i EXPAND i.details AS d` entsteht
+Für `SELECT i->details->label FROM Item i` zeigt die Meldung die Kardinalität
+der LIST an. Mit `SELECT d->label FROM Item i EXPAND i->details AS d` entsteht
 eine Zeile pro Element. Zum Filtern der Besitzer eignet sich
-`WHERE EXISTS(i.details[label = 'first'])`.
+`WHERE EXISTS(i->details[label == "first"])`.
 Bei einer Aufzählung mit Blattwerten prüft `IN #road` den ganzen Teilbaum.
 Bei `ALL OF` kann auch der innere Knoten selbst ein zulässiger Wert für
 `= #road` sein.

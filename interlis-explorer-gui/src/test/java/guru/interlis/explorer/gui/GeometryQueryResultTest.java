@@ -59,8 +59,8 @@ class GeometryQueryResultTest {
         try (var dataset = ExplorerDataset.open(List.of(model), transfer, CancellationToken.none())) {
             var queries = new ExplorerQueries(dataset.store());
             String text = """
-                    SELECT GEOMETRY(i.trace) AS trace, d.label, GEOMETRY(d.marker) AS marker
-                    FROM Reference24.Data.Item i EXPAND i.details AS d
+                    SELECT GEOMETRY(i->trace) AS trace, d->label, GEOMETRY(d->marker) AS marker
+                    FROM Reference24.Data.Item i EXPAND i->details AS d
                     """;
             var result = queries.execute(Mode.IQL, text, new ExplorerQueries.Cancellation());
             assertEquals(List.of("trace", "label", "marker"), result.columns());

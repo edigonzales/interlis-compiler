@@ -33,8 +33,8 @@ class QueryResultPresentationTest {
             assertEquals(List.of(List.of("NULL", "NULL", "", "NULL")), sql.rows());
             assertEquals(List.of(Set.of(0, 3)), sql.nullColumnsByRow());
             var iql = queries.execute(Mode.IQL, """
-                    SELECT i.details.owner.title FROM RelationsDemo.Data.Item i
-                    ORDER BY i.title DESC
+                    SELECT i->details->owner->title FROM RelationsDemo.Data.Item i
+                    ORDER BY i->title DESC
                     """, new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("Parent"), List.of("NULL")), iql.rows());
             assertEquals(List.of(Set.of(), Set.of(0)), iql.nullColumnsByRow());

@@ -711,11 +711,12 @@ final class IqlBinder {
             case TIME -> Kind.TIME;
             case DATETIME -> Kind.DATETIME;
             case NUMBER -> Kind.NUMBER;
-            case BOOLEAN -> Kind.BOOLEAN;
+            case BOOLEAN -> token.text().startsWith("#") && expected != null && expected.kind() == Kind.ENUMERATION
+                    ? Kind.ENUMERATION : Kind.BOOLEAN;
             case ENUMERATION -> Kind.ENUMERATION;
         };
         if (expected != null && kind != expected.kind()) throw token.error("Literal has an incompatible type");
-        Object value = literal.value();
+        Object value = kind == Kind.ENUMERATION ? literal.value().toString() : literal.value();
         try {
             if (kind == Kind.NUMBER) value = IqlNumbers.plain((java.math.BigDecimal) value);
             if (kind == Kind.DATE) java.time.LocalDate.parse(value.toString());

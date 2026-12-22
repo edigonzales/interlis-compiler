@@ -34,7 +34,7 @@ final class IqlCompletion {
     private enum FieldKind { ANY, COLLECTION, ELEMENT, NUMBER, EXTREMUM, CALENDAR, GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, ENUMERATION }
 
     private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
-            "LEFT", "EXPAND", "IN", "BETWEEN", "MISSING", "DEFINED", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "TRUE", "FALSE", "EXISTS", "IS_DUPLICATE", "INTERSECTS",
+            "LEFT", "EXPAND", "IN", "BETWEEN", "MISSING", "DEFINED", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "#true", "#false", "EXISTS", "IS_DUPLICATE", "INTERSECTS",
             "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "HAVING", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 
     private final IqlModel model;
@@ -133,7 +133,7 @@ final class IqlCompletion {
             Root root = source();
             if (root == null) return List.of();
             int object = of - (at(of - 1, "NOT") ? 3 : 2);
-            while (at(object - 1, ".") && wordAt(object - 2)) object -= 2;
+            while (separator(object - 1) && wordAt(object - 2)) object -= 2;
             var names = new ArrayList<String>();
             if (!wordAt(object)) return List.of();
             path(object, names);
@@ -262,7 +262,7 @@ final class IqlCompletion {
         if (prefix.qualifiers().isEmpty()) return;
         var names = new ArrayList<IqlSyntax.Token>();
         for (int i = first; i < cursor; i += 2) {
-            if (!wordAt(i) || !at(i + 1, ".")) return;
+            if (!wordAt(i) || !separator(i + 1)) return;
             names.add(tokens.get(i));
         }
         try {
@@ -493,7 +493,7 @@ final class IqlCompletion {
     }
 
     private Prefix prefix() {
-        return at(cursor - 1, ".") ? before(cursor - 1) : new Prefix(List.of(), cursor);
+        return separator(cursor - 1) ? before(cursor - 1) : new Prefix(List.of(), cursor);
     }
 
     // Read a path ending just before a dot, selector or operator, skipping nested filters.
@@ -512,7 +512,7 @@ final class IqlCompletion {
             if (!wordAt(field)) break;
             qualifiers.addFirst(tokens.get(field).text() + (indexed ? "[]" : ""));
             left = field;
-            if (!at(left - 1, ".")) break;
+            if (!separator(left - 1)) break;
             left--;
         }
         return new Prefix(List.copyOf(qualifiers), left);
@@ -622,6 +622,8 @@ final class IqlCompletion {
         return null;
     }
 
+    private boolean separator(int index) { return at(index, ".") || at(index, "->"); }
+
     private boolean at(int index, String text) {
         return index >= 0 && index < tokens.size() && tokens.get(index).is(text);
     }
@@ -645,7 +647,7 @@ final class IqlCompletion {
                 if (depth == 0 && position(open, next - 1)) name += "[]";
             }
             path.add(name);
-            if (next >= tokens.size() || !tokens.get(next).is(".")) break;
+            if (next >= tokens.size() || !separator(next)) break;
             next++;
         }
         return next;
@@ -742,7 +744,7 @@ final class IqlCompletion {
     private boolean completeSpatialAnchor(Prefix prefix, List<Source> visible) {
         if (!at(prefix.left() - 1, ",")) return false;
         int argument = prefix.left() - 2;
-        while (at(argument - 1, ".") && wordAt(argument - 2)) argument -= 2;
+        while (separator(argument - 1) && wordAt(argument - 2)) argument -= 2;
         if (!wordAt(argument) || !at(argument - 1, "(")) return false;
         if (at(argument - 2, "WITHIN_DISTANCE") || at(argument - 2, "DISTANCE")) {
             if (prefix.qualifiers().isEmpty()) suggest("POINT", "IQL spatial anchor");
@@ -776,7 +778,7 @@ final class IqlCompletion {
         suggest("IS", "Value state");
         var kind = IqlBinder.kindOf(value);
         if (kind == QueryCursor.Kind.VALUE || kind == QueryCursor.Kind.GEOMETRY) return true;
-        for (String op : List.of("=", "<>", "IN")) suggest(op, "Comparison");
+        for (String op : List.of("==", "<>", "IN")) suggest(op, "Comparison");
         if (kind == QueryCursor.Kind.NUMBER || IqlBinder.temporal(kind)) {
             for (String op : List.of("<", "<=", ">", ">=", "BETWEEN")) suggest(op, "Comparison");
         }
@@ -786,14 +788,14 @@ final class IqlCompletion {
     private boolean stateSuggestions(Prefix prefix) {
         int operator = prefix.left() - 1;
         if (at(operator, "(") || at(operator, ",")) operator = listOperator(operator);
-        if (!at(operator, "=") && !at(operator, "!=") && !at(operator, "<>") && !at(operator, "IN")) return false;
+        if (!at(operator, "==") && !at(operator, "!=") && !at(operator, "<>") && !at(operator, "IN")) return false;
         int close = at(operator - 1, "NOT") ? operator - 2 : operator - 1;
         if (!at(close, ")")) return false;
         int open = close - 1;
-        while (wordAt(open) || at(open, ".")) open--;
+        while (wordAt(open) || separator(open)) open--;
         if (!at(open, "(") || !at(open - 1, "STATE")) return false;
         for (var state : QueryCursor.State.values()) {
-            if (state != QueryCursor.State.NULL) suggestMatching(state.name(), "'" + state.name() + "'", "IQL value state");
+            if (state != QueryCursor.State.NULL) suggestMatching(state.name(), "\"" + state.name() + "\"", "IQL value state");
         }
         return true;
     }
@@ -805,14 +807,14 @@ final class IqlCompletion {
         int operator = right - 1;
         if (at(operator, "(") || at(operator, ",")) {
             operator = listOperator(operator);
-        } else if (!at(operator, "IN") && !at(operator, "=") && !at(operator, "!=") && !at(operator, "<>")) {
+        } else if (!at(operator, "IN") && !at(operator, "==") && !at(operator, "!=") && !at(operator, "<>")) {
             return hash;
         }
         if (operator < 1) return hash;
         int pathEnd = at(operator - 1, "NOT") ? operator - 1 : operator;
         int pathStart = pathEnd - 1;
         if (!wordAt(pathStart)) return hash;
-        while (at(pathStart - 1, ".") && wordAt(pathStart - 2)) pathStart -= 2;
+        while (separator(pathStart - 1) && wordAt(pathStart - 2)) pathStart -= 2;
         var names = new ArrayList<String>();
         path(pathStart, names);
         if (!(attributeType(visible, names) instanceof EnumerationType enumeration)) return hash;

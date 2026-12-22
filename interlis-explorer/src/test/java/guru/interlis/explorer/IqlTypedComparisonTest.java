@@ -66,21 +66,21 @@ class IqlTypedComparisonTest {
     @Test
     void rejectsIncompatibleAttributesBeforeSqlExecution() {
         var plan = plan();
-        Iql.compile(plan, SELECT + "AREA(shape) = area AND DISTANCE(shape, POINT(0,0)) = length", 10);
-        assertComparisonError(plan, "AREA(shape) = length", "matching units (m or m²). Left operand [m²], right operand [m]");
-        assertComparisonError(plan, "lengthKm = DISTANCE(shape, POINT(0,0))", "matching units");
-        assertComparisonError(plan, "length = duration", "matching units");
-        assertComparisonError(plan, "length = lengthKm", "requires unit conversion");
-        assertComparisonError(plan, "unitless = length", "matching units");
-        assertComparisonError(plan, "primaryState = unrelatedState", "related enumeration types");
+        Iql.compile(plan, SELECT + "AREA(shape) == area AND DISTANCE(shape, POINT(0,0)) == length", 10);
+        assertComparisonError(plan, "AREA(shape) == length", "matching units (m or m²). Left operand [m²], right operand [m]");
+        assertComparisonError(plan, "lengthKm == DISTANCE(shape, POINT(0,0))", "matching units");
+        assertComparisonError(plan, "length == duration", "matching units");
+        assertComparisonError(plan, "length == lengthKm", "requires unit conversion");
+        assertComparisonError(plan, "unitless == length", "matching units");
+        assertComparisonError(plan, "primaryState == unrelatedState", "related enumeration types");
     }
 
     @Test
     void checksElementUnitsInsideAndAfterFiltering() {
         var plan = plan();
-        Iql.compile(plan, SELECT + "ELEMENT_SUM(distances[THIS + Item.width > Item.length]) = width", 10);
-        assertComparisonError(plan, "EXISTS(distances[THIS = Item.duration])", "matching units");
-        assertComparisonError(plan, "ELEMENT_SUM(distances[THIS >= 1]) = duration", "matching units");
+        Iql.compile(plan, SELECT + "ELEMENT_SUM(distances[THIS + Item->width > Item->length]) == width", 10);
+        assertComparisonError(plan, "EXISTS(distances[THIS == Item->duration])", "matching units");
+        assertComparisonError(plan, "ELEMENT_SUM(distances[THIS >= 1]) == duration", "matching units");
     }
 
     @Test
@@ -115,11 +115,11 @@ class IqlTypedComparisonTest {
         }
         try (var store = DuckDbStore.openReadOnly(database, plan)) {
             var queries = new ExplorerQueries(store);
-            var numeric = queries.execute(ExplorerQueries.Mode.IQL, SELECT + "length = width AND length > 4.5 AND 5 = length",
+            var numeric = queries.execute(ExplorerQueries.Mode.IQL, SELECT + "length == width AND length > 4.5 AND 5 == length",
                     new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("1")), numeric.rows());
             var enumeration = queries.execute(ExplorerQueries.Mode.IQL,
-                    SELECT + "primaryState = secondaryState AND primaryState = extendedState AND #active = primaryState",
+                    SELECT + "primaryState == secondaryState AND primaryState == extendedState AND #active == primaryState",
                     new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("1")), enumeration.rows());
         }
@@ -128,7 +128,7 @@ class IqlTypedComparisonTest {
     private static void assertComparisonError(TransferPlan plan, String comparison, String message) {
         String query = SELECT + comparison;
         var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 100));
-        assertEquals("=", query.substring(error.start(), error.end()));
+        assertEquals("==", query.substring(error.start(), error.end()));
         assertTrue(error.getMessage().contains(message), error::getMessage);
     }
 

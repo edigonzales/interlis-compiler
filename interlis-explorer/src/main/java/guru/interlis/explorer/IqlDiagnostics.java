@@ -129,7 +129,7 @@ record IqlDiagnostics(IqlModel model, String text) {
             // Parentheses around just one operand must not be moved across the filter boundary.
             String gap = text.substring(token.end(), next);
             String operands = text.substring(path.last().end(), literal.token().start());
-            if (gap.strip().equals(".") && operands.strip().equals(comparison.operator().text())) {
+            if (gap.strip().equals("->") && operands.strip().equals(text.substring(comparison.operator().start(), comparison.operator().end()))) {
                 var edits = List.of(new TextEdit(start, start, "EXISTS("), new TextEdit(token.end(), next, "["),
                         new TextEdit(end, end, "])"));
                 return problem(token, message, List.of(new Correction("Test matching elements with EXISTS", edits)));
@@ -228,7 +228,7 @@ record IqlDiagnostics(IqlModel model, String text) {
     }
 
     private static boolean hasComment(String source) {
-        return source.contains("--") || source.contains("/*");
+        return source.contains("!!") || source.contains("/*");
     }
 
     private static QueryException problem(Token token, String message, List<Correction> alternatives) {

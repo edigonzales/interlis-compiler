@@ -37,10 +37,10 @@ class IqlSyntaxCompletionTest {
         var query = parseQuery("""
                 SELECT TID(u) AS id, COUNT(*) AS total
                 FROM Unique u
-                EXPAND u.entries AS e AT position
-                EXPAND e.children AS c
-                WHERE OID(u) IN ('A', 'O''Neil') AND ELEMENT_COUNT(e.children) NOT BETWEEN 1 AND 3
-                   OR NOT CONTAINS(c.label, '%_')
+                EXPAND u->entries AS e AT position
+                EXPAND e->children AS c
+                WHERE OID(u) IN ("A", "O'Neil") AND ELEMENT_COUNT(e->children) NOT BETWEEN 1 AND 3
+                   OR NOT(CONTAINS(c->label, "%_"))
                 GROUP BY TID(u) ORDER BY total DESC LIMIT 9
                 """);
         var identity = assertInstanceOf(IqlSyntax.Function.class, query.selections().getFirst().expression());
@@ -70,7 +70,7 @@ class IqlSyntaxCompletionTest {
         assertEquals(9, query.limit());
 
         var identifiers = parseQuery("""
-                SELECT OID, starts_with, oid.oid FROM Unique AS oid WHERE oid.CONTAINS = TRUE
+                SELECT OID, starts_with, oid->oid FROM Unique AS oid WHERE oid->CONTAINS == #true
                 """);
         assertTrue(identifiers.selections().stream().allMatch(item -> item.expression() instanceof IqlSyntax.Path));
         assertInstanceOf(IqlSyntax.Comparison.class, identifiers.filter());
@@ -79,12 +79,12 @@ class IqlSyntaxCompletionTest {
     @Test
     void rejectsMalformedLiteralPredicatesAndInvalidDistanceWithExactRanges() {
         String select = "SELECT label FROM Unique u WHERE ";
-        String invalid = select + "label IN (u.label)";
+        String invalid = select + "label IN (u->label)";
         var nonliteral = assertThrows(Iql.QueryException.class, () -> parseQuery(invalid));
         assertEquals("u", invalid.substring(nonliteral.start(), nonliteral.end()));
         assertThrows(Iql.QueryException.class, () -> parseQuery(select + "label IN ()"));
         assertThrows(Iql.QueryException.class, () -> parseQuery(select + "EXISTS(entries AS e)"));
-        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "ELEMENT_COUNT(entries WHERE TRUE) > 0"));
+        assertThrows(Iql.QueryException.class, () -> parseQuery(select + "ELEMENT_COUNT(entries WHERE #true) > 0"));
         assertThrows(Iql.QueryException.class, () -> parseQuery(select + "count BETWEEN 2 OR 3"));
         assertThrows(Iql.QueryException.class, () -> parseQuery(select + "STARTS_WITH(label, 2)"));
         assertThrows(Iql.QueryException.class, () -> parseQuery("SELECT COUNT(DISTINCT *) FROM Unique"));
@@ -92,13 +92,13 @@ class IqlSyntaxCompletionTest {
         assertTrue(counts.selections().stream().allMatch(s -> s.aggregate() == IqlSyntax.Aggregate.COUNT));
         assertTrue(assertInstanceOf(IqlSyntax.AggregateCall.class, counts.selections().getLast().expression()).distinct());
         var distance = assertInstanceOf(IqlSyntax.WithinDistance.class,
-                parseQuery(select + "WITHIN_DISTANCE(u.point, POINT(1, 2.5), 3)").filter());
+                parseQuery(select + "WITHIN_DISTANCE(u->point, POINT(1, 2.5), 3)").filter());
         assertEquals("POINT", distance.anchor().text());
         assertEquals(1.0, distance.x());
         assertEquals(2.5, distance.y());
         assertEquals(3.0, distance.radius());
         for (String radius : List.of("-1e-400", "1e400")) {
-            String input = select + "WITHIN_DISTANCE(u.point, POINT(1, 2), " + radius + ")";
+            String input = select + "WITHIN_DISTANCE(u->point, POINT(1, 2), " + radius + ")";
             var failure = assertThrows(Iql.QueryException.class, () -> parseQuery(input));
             assertEquals(radius, input.substring(failure.start(), failure.end()));
         }
@@ -112,46 +112,46 @@ class IqlSyntaxCompletionTest {
                 matches(plan, "SELECT * FROM Sha|red").stream().map(Iql.Completion::text).collect(Collectors.toSet()));
         assertEquals(List.of("Shared"), texts(plan, "SELECT * FROM QueryCompletion.First.Sha|red"));
 
-        String query = "SELECT * FROM Unique u EXPAND u.entries AS e EXPAND e.children AS c";
-        String filter = query + " WHERE c.state NOT IN (#planned, #active.to|morrow)";
+        String query = "SELECT * FROM Unique u EXPAND u->entries AS e EXPAND e->children AS c";
+        String filter = query + " WHERE c->state NOT IN (#planned, #active.to|morrow)";
         var completion = matches(plan, filter).getFirst();
         assertEquals("today", completion.text());
         String text = filter.replace("|", "");
         assertEquals("tomorrow", text.substring(completion.start(), completion.end()));
-        assertEquals(query + " WHERE c.state NOT IN (#planned, #active.today)",
+        assertEquals(query + " WHERE c->state NOT IN (#planned, #active.today)",
                 text.substring(0, completion.start()) + completion.text() + text.substring(completion.end()));
-        assertEquals(List.of("active"), texts(plan, query + " WHERE c.state = #ac|tive.today"));
-        assertTrue(texts(plan, query + " WHERE c.state IN (pla|nned)").contains("#planned"));
-        assertTrue(texts(plan, query + " WHERE c.state = #other.|").isEmpty());
-        assertEquals(List.of("today"), texts(plan, query + " WHERE EXISTS(e.children AS x WHERE state = #active.to|)"));
+        assertEquals(List.of("active"), texts(plan, query + " WHERE c->state == #ac|tive->today"));
+        assertTrue(texts(plan, query + " WHERE c->state IN (pla|nned)").contains("#planned"));
+        assertTrue(texts(plan, query + " WHERE c->state == #other.|").isEmpty());
+        assertEquals(List.of("today"), texts(plan, query + " WHERE EXISTS(e->children AS x WHERE state == #active.to|)"));
     }
 
     @Test
     void completesValidTypesAndImmediateAliasesInSequentialExpansion() {
         var plan = plan();
         String query = "SELECT * FROM Unique u";
-        String first = query + " EXPAND u.entries AS e AT position";
-        assertTrue(texts(plan, query + " EXPAND u.me|mbers AS m").contains("members"));
+        String first = query + " EXPAND u->entries AS e AT position";
+        assertTrue(texts(plan, query + " EXPAND u->me|mbers AS m").contains("members"));
         assertEquals(List.of("e"), texts(plan, first + " EXPAND |"));
-        assertEquals(List.of("children"), texts(plan, first + " EXPAND e.chi|ldren AS c"));
-        assertTrue(texts(plan, first + " EXPAND u.|").isEmpty());
-        assertEquals(List.of("members"), texts(plan, query + " WHERE ELEMENT_COUNT(u.me|mbers) > 0"));
-        assertEquals(List.of("'INVALID'"), texts(plan, query + " WHERE STATE(u.label) = INV|"));
-        assertEquals(List.of("'MISSING'"), texts(plan, query + " WHERE STATE(u.label) IN ('VALUE', MIS|)"));
-        assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u.la|bel) > 0").isEmpty());
-        assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u.members AS m WHERE m.la|bel = 'a') FROM Unique u"));
-        assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u.entries AS e"));
-        String groups = "SELECT u.label AS category, COUNT(*) AS total FROM Unique u GROUP BY ";
+        assertEquals(List.of("children"), texts(plan, first + " EXPAND e->chi|ldren AS c"));
+        assertTrue(texts(plan, first + " EXPAND u->|").isEmpty());
+        assertEquals(List.of("members"), texts(plan, query + " WHERE ELEMENT_COUNT(u->me|mbers) > 0"));
+        assertEquals(List.of("\"INVALID\""), texts(plan, query + " WHERE STATE(u->label) == INV|"));
+        assertEquals(List.of("\"MISSING\""), texts(plan, query + " WHERE STATE(u->label) IN (\"VALUE\", MIS|)"));
+        assertTrue(texts(plan, query + " WHERE ELEMENT_COUNT(u->la|bel) > 0").isEmpty());
+        assertEquals(List.of("label"), texts(plan, "SELECT ELEMENT_COUNT(u->members AS m WHERE m->la|bel == \"a\") FROM Unique u"));
+        assertEquals(List.of("u"), texts(plan, "SELECT TID(|) FROM Unique u EXPAND u->entries AS e"));
+        String groups = "SELECT u->label AS category, COUNT(*) AS total FROM Unique u GROUP BY ";
         assertEquals(List.of("category"), texts(plan, groups + "cat|"));
         assertTrue(texts(plan, groups + "tot|").isEmpty());
         assertEquals(List.of("total"), texts(plan, groups + "category HAVING tot| > 3"));
-        assertEquals(List.of("total"), texts(plan, "SELECT u.label, COUNT(*) AS total FROM Unique u "
-                + "GROUP BY u.label ORDER BY to|tal DESC"));
-        assertEquals(List.of("POINT"), texts(plan, query + " WHERE WITHIN_DISTANCE(u.point, POI|NT(1, 2), 3)"));
-        assertEquals(List.of("POINT"), texts(plan, "SELECT DISTANCE(u.point, POI|NT(1,2)) FROM Unique u"));
-        assertEquals(List.of("point"), texts(plan, query + " WHERE DISJOINT(u.point, u.po|int)"));
-        assertTrue(texts(plan, "SELECT AREA(u.po|int) FROM Unique u").isEmpty());
-        assertTrue(texts(plan, "SELECT LENGTH(u.po|int) FROM Unique u").isEmpty());
+        assertEquals(List.of("total"), texts(plan, "SELECT u->label, COUNT(*) AS total FROM Unique u "
+                + "GROUP BY u->label ORDER BY to|tal DESC"));
+        assertEquals(List.of("POINT"), texts(plan, query + " WHERE WITHIN_DISTANCE(u->point, POI|NT(1, 2), 3)"));
+        assertEquals(List.of("POINT"), texts(plan, "SELECT DISTANCE(u->point, POI|NT(1,2)) FROM Unique u"));
+        assertEquals(List.of("point"), texts(plan, query + " WHERE DISJOINT(u->point, u->po|int)"));
+        assertTrue(texts(plan, "SELECT AREA(u->po|int) FROM Unique u").isEmpty());
+        assertTrue(texts(plan, "SELECT LENGTH(u->po|int) FROM Unique u").isEmpty());
     }
 
     private static List<String> texts(TransferPlan plan, String marked) {

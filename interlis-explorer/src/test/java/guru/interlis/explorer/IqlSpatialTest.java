@@ -45,7 +45,7 @@ class IqlSpatialTest {
     void correlatesOneSpatialPairAndFiltersTheIndependentSideBeforeCheckingCrs() throws Exception {
         var plan = plan("EPSG:2056");
         var file = load(plan, "correlation.duckdb");
-        String condition = "EXISTS(FROM Item j WHERE j.required = :label AND WITHIN(j.traces, i.shape))";
+        String condition = "EXISTS(FROM Item j WHERE j->required == :label AND WITHIN(j->traces, i->shape))";
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
             if (store.spatialAvailable()) {
                 for (var label : List.of("geo", "none")) {
@@ -54,20 +54,20 @@ class IqlSpatialTest {
                         assertTrue(rows.next());
                         assertEquals(label.equals("geo") ? BigDecimal.ONE : BigDecimal.ZERO, rows.getDecimal(0));
                     }
-                    try (var rows = store.query(SOURCE + "NOT " + condition, options, RUN)) {
+                    try (var rows = store.query(SOURCE + "NOT(" + condition + ")", options, RUN)) {
                         assertTrue(rows.next());
                         assertEquals(label.equals("geo") ? BigDecimal.ZERO : BigDecimal.ONE, rows.getDecimal(0));
                     }
                 }
             }
         }
-        for (var invalid : List.of("FROM Item i WHERE INTERSECTS(i.shape, i.shape)",
-                "FROM Item j WHERE INTERSECTS(j.shape, j.shape)", "FROM Item j WHERE j.required = 'geo'",
-                "FROM Item j WHERE DISJOINT(i.shape, j.shape)", "FROM Item j WHERE INTERSECTS(j.shape, i.shape) OR TRUE")) {
+        for (var invalid : List.of("FROM Item i WHERE INTERSECTS(i->shape, i->shape)",
+                "FROM Item j WHERE INTERSECTS(j->shape, j->shape)", "FROM Item j WHERE j->required == \"geo\"",
+                "FROM Item j WHERE DISJOINT(i->shape, j->shape)", "FROM Item j WHERE INTERSECTS(j->shape, i->shape) OR #true")) {
             assertEquals(Iql.Code.BINDING, assertThrows(Iql.QueryException.class,
                     () -> Iql.compile(plan, SOURCE + "EXISTS(" + invalid + ")", 10)).code());
         }
-        String query = SOURCE + "EXISTS(FROM Item j WHERE INTERSECTS(i.shape, j.sh";
+        String query = SOURCE + "EXISTS(FROM Item j WHERE INTERSECTS(i->shape, j->sh";
         assertTrue(Iql.complete(plan, query, query.length()).stream().anyMatch(s -> s.text().equals("shape")));
         var unknown = plan(null);
         var other = load(unknown, "unknown-correlation.duckdb");
@@ -80,7 +80,7 @@ class IqlSpatialTest {
         var lv95 = plan("EPSG:2056");
         var lv03 = plan("EPSG:21781");
         var unknown = plan(null);
-        String radius = "WITHIN_DISTANCE(i.shape, POINT(2600000,1200000),500)";
+        String radius = "WITHIN_DISTANCE(i->shape, POINT(2600000,1200000),500)";
         var compiled = Iql.compile(lv95, SOURCE + radius, 100);
         assertEquals(List.of(2600000.0, 1200000.0, 500.0), compiled.parameters());
         assertTrue(compiled.sql().contains("crs = 'EPSG:2056' AND ST_DWithin(geom, ST_Point(?, ?), ?)"));
@@ -89,12 +89,12 @@ class IqlSpatialTest {
         Path foreignGrid = load(lv03, "lv03.duckdb");
         var wrongCrs = Iql.compile(lv03, SOURCE + radius, 100);
         assertTrue(preflight(foreignGrid, wrongCrs).contains("requires LV95 (EPSG:2056)"));
-        assertNull(preflight(foreignGrid, Iql.compile(lv03, SOURCE + "i.count = 5 AND " + radius, 100)));
+        assertNull(preflight(foreignGrid, Iql.compile(lv03, SOURCE + "i->count == 5 AND " + radius, 100)));
         assertTrue(preflight(load(unknown, "unknown.duckdb"), Iql.compile(unknown, SOURCE + radius, 100))
                 .contains("reference system is unknown"));
 
         var invalid = assertThrows(Iql.QueryException.class, () -> Iql.compile(lv95,
-                SOURCE + radius.replace("i.shape", "i.required"), 100));
+                SOURCE + radius.replace("i->shape", "i->required"), 100));
         assertTrue(invalid.getMessage().contains("requires a geometry attribute"));
     }
 
@@ -105,7 +105,7 @@ class IqlSpatialTest {
         String query = """
                 SELECT AREA(shape) AS area, AREA(shapes), LENGTH(traces), DISTANCE(shape, POINT(:x, :y)) AS distance
                 FROM Item WHERE INTERSECTS(shape, traces) AND WITHIN(traces, shape) AND DISJOINT(shape, shapes)
-                AND AREA(shape) = 100 AND LENGTH(traces) BETWEEN 2 AND 3 ORDER BY distance
+                AND AREA(shape) == 100 AND LENGTH(traces) BETWEEN 2 AND 3 ORDER BY distance
                 """;
         var options = QueryOptions.defaults().withParameters(Map.of("x", 13, "y", 14));
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
@@ -126,7 +126,7 @@ class IqlSpatialTest {
             }
             try (var result = store.query("""
                     SELECT DISTANCE(shape, POINT(13,14)) AS d, COUNT(*) FROM Item
-                    GROUP BY d HAVING d = 5 ORDER BY d
+                    GROUP BY d HAVING d == 5 ORDER BY d
                     """, QueryOptions.defaults(), RUN)) {
                 assertTrue(result.next());
                 assertEquals(new BigDecimal("5"), result.getDecimal(0));
@@ -135,7 +135,7 @@ class IqlSpatialTest {
             }
             try (var result = store.query("""
                     SELECT DISTANCE(shape, POINT(-0.1, 0)) FROM Item
-                    WHERE DISTANCE(shape, POINT(-0.1, 0)) = 0.1
+                    WHERE DISTANCE(shape, POINT(-0.1, 0)) == 0.1
                     """, QueryOptions.defaults(), RUN)) {
                 assertTrue(result.next());
                 assertEquals(new BigDecimal("0.1"), result.getDecimal(0));
@@ -147,7 +147,7 @@ class IqlSpatialTest {
                     () -> store.query("SELECT LENGTH(trace) FROM Item", QueryOptions.defaults(), RUN));
             assertEquals(Iql.Code.SPATIAL, failure.code());
             assertTrue(failure.getMessage().contains("no native projection"));
-            try (var rows = store.query("SELECT LENGTH(trace) FROM Item WHERE required = 'other'",
+            try (var rows = store.query("SELECT LENGTH(trace) FROM Item WHERE required == \"other\"",
                     QueryOptions.defaults(), RUN)) {
                 assertFalse(rows.next());
             }
@@ -187,7 +187,7 @@ class IqlSpatialTest {
                 assertNull(result.getDecimal(1));
                 assertFalse(result.next());
             }
-            try (var result = store.query(SOURCE + "NOT INTERSECTS(i.route, i.route)", QueryOptions.defaults(), RUN)) {
+            try (var result = store.query(SOURCE + "NOT(INTERSECTS(i->route, i->route))", QueryOptions.defaults(), RUN)) {
                 assertTrue(result.next());
                 assertEquals(BigDecimal.ZERO, result.getDecimal(0));
             }
@@ -202,15 +202,15 @@ class IqlSpatialTest {
                 .replace("traces : MULTIPOLYLINE WITH (STRAIGHTS, ARCS) VERTEX P;",
                         "traces : MULTIPOLYLINE WITH (STRAIGHTS, ARCS) VERTEX Old;"));
         var file = load(mixed, "mixed.duckdb");
-        assertTrue(preflight(file, Iql.compile(mixed, SOURCE + "WITHIN(i.traces, i.shape)", 10))
+        assertTrue(preflight(file, Iql.compile(mixed, SOURCE + "WITHIN(i->traces, i->shape)", 10))
                 .contains("matching coordinate reference systems"));
         assertTrue(preflight(file, Iql.compile(mixed, "SELECT LENGTH(traces) FROM Item", 10))
                 .contains("LENGTH requires LV95"));
         assertTrue(preflight(file, Iql.compile(mixed, "SELECT DISTANCE(points, POINT(0, 0)) FROM Item", 10))
                 .contains("reference system is unknown"));
-        assertNull(preflight(file, Iql.compile(mixed, SOURCE + "required = 'n' AND WITHIN(traces, shape)", 10)));
-        for (String expression : List.of("AREA(i.traces) > 0", "LENGTH(i.shape) > 0", "AREA(shape) = LENGTH(trace)",
-                "DISTANCE(i.shape, POINT(0, 0)) = count", "DISJOINT(shape, required)")) {
+        assertNull(preflight(file, Iql.compile(mixed, SOURCE + "required == \"n\" AND WITHIN(traces, shape)", 10)));
+        for (String expression : List.of("AREA(i->traces) > 0", "LENGTH(i->shape) > 0", "AREA(shape) == LENGTH(trace)",
+                "DISTANCE(i->shape, POINT(0, 0)) == count", "DISJOINT(shape, required)")) {
             var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(mixed, SOURCE + expression, 100));
             assertEquals(Iql.Code.BINDING, error.code(), expression);
         }

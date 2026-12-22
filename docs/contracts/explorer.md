@@ -294,3 +294,10 @@ zulässigen Einzelwert behält ihre Zeile und hat keine Position.
 Der Katalog serialisiert höchstens die angeforderte Anzahl Zeilen
 und eine weitere Zeile zur Kürzungserkennung. Das Speicherformat und
 die Projektionsversion 4 bleiben unverändert.
+
+## IQL 2
+
+Die [Sprachreferenz](../usage/iql.md) definiert die inkompatible
+Ausdruckssyntax ab IQL 2. Gespeicherte IQL-Texte müssen migriert werden.
+Die Java-Schnittstellen, Projektionen der Version 4 und das native SQL
+bleiben beim Sprachwechsel unverändert.

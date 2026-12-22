@@ -71,7 +71,7 @@ final class IqlCatalog {
     private EnumerationType enumerationType(IqlSyntax.Path path) {
         String name = path.name();
         // A domain is declared at model or topic level. Longer paths always select an attribute.
-        if (path.segments().size() > 3 || path.segments().size() > 1 && !model.modelNames().contains(path.first().text())) {
+        if (path.qualification() < path.segments().size() || path.segments().size() > 3 || path.segments().size() > 1 && !model.modelNames().contains(path.first().text())) {
             return enumerationAttribute(path);
         }
         var domains = model.enumerationDomains();

@@ -26,11 +26,11 @@ class QueryCompletionTest {
                 var completion = new QueryAutoCompletion(queries::completeIql);
                 completion.install(editor);
                 try {
-                    var suffix = ", i.title FROM RelationsDemo.Data.Item AS i;";
-                    var expected = "SELECT i.title" + suffix;
-                    accept(editor, completion, "SELECT i.|titleOld" + suffix, "title", expected);
-                    accept(editor, completion, "SELECT i.ti|tleOld" + suffix, "title", expected);
-                    accept(editor, completion, "SELECT i.ti|" + suffix, "title", expected);
+                    var suffix = ", i->title FROM RelationsDemo.Data.Item AS i;";
+                    var expected = "SELECT i->title" + suffix;
+                    accept(editor, completion, "SELECT i->|titleOld" + suffix, "title", expected);
+                    accept(editor, completion, "SELECT i->ti|tleOld" + suffix, "title", expected);
+                    accept(editor, completion, "SELECT i->ti|" + suffix, "title", expected);
                 } finally {
                     completion.uninstall();
                 }

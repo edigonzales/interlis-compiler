@@ -15,7 +15,7 @@ record IqlCatalogPath(ObjectDescriptor owner, IqlModel.Member member) {
     static IqlCatalogPath resolve(IqlModel model, IqlDiagnostics diagnostics, Path path) {
         var tokens = path.segments();
         // Prefer a complete declared type name to a shorter type followed by member names.
-        int length = Math.min(3, tokens.size());
+        int length = path.qualification() == 0 ? Math.min(3, tokens.size()) : path.qualification();
         ObjectDescriptor type;
         while (true) {
             var prefix = new Path(tokens.subList(0, length));
@@ -29,7 +29,7 @@ record IqlCatalogPath(ObjectDescriptor owner, IqlModel.Member member) {
             }
             boolean qualified = length >= 2 && model.modelNames().contains(tokens.getFirst().text())
                     && (length == 2 || model.topicNames(tokens.getFirst().text()).contains(tokens.get(1).text()));
-            if (!candidates.isEmpty() || length == 1 || qualified) {
+            if (path.qualification() > 0 || !candidates.isEmpty() || length == 1 || qualified) {
                 throw diagnostics.source(prefix, candidates, model.describable(null), "class, association, structure or view");
             }
             length--;

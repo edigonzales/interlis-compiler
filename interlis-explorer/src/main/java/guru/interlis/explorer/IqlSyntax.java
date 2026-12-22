@@ -38,7 +38,8 @@ final class IqlSyntax {
     record PositionSelector(PathIndex index) implements Selector {}
     record ElementFilter(Token alias, Expression condition, List<String> signature, boolean implicit) implements Selector {}
 
-    record Path(List<Token> segments, Map<Integer, Selector> selectors) implements Expression {
+    record Path(List<Token> segments, Map<Integer, Selector> selectors, int qualification) implements Expression {
+        Path(List<Token> segments, Map<Integer, Selector> selectors) { this(segments, selectors, 0); }
         Path { segments = List.copyOf(segments); selectors = Map.copyOf(selectors); }
         Path(List<Token> segments) { this(segments, Map.of()); }
         boolean indexed() { return selectors.get(segments.size() - 1) instanceof PositionSelector; }
@@ -153,7 +154,7 @@ final class IqlSyntax {
         }
         Body body;
         if (parser.take("SHOW")) body = parser.listing();
-        else if (parser.take("DESCRIBE")) body = new Catalog(Listing.DESCRIBE, parser.qualifiedName());
+        else if (parser.take("DESCRIBE")) body = new Catalog(Listing.DESCRIBE, parser.catalogPath());
         else body = parser.query();
         parser.finish();
         return new Statement(context, body);
@@ -163,10 +164,17 @@ final class IqlSyntax {
         for (var kind : Listing.values()) {
             if (kind != Listing.DESCRIBE && take(kind.name())) {
                 boolean named = kind == Listing.RELATIONSHIPS || kind == Listing.ENUM;
-                return new Catalog(kind, named ? qualifiedName() : null);
+                return new Catalog(kind, named ? catalogPath() : null);
             }
         }
         throw peek().error("Expected a model listing after SHOW");
+    }
+
+    private static Iql.QueryException replace(int start, int end, String replacement) {
+        String hint = "Use " + replacement + " in IQL 2";
+        var edit = new Iql.TextEdit(start, end, replacement);
+        return new Iql.QueryException(Iql.Code.SYNTAX, hint, start, end,
+                List.of(new Iql.Correction(hint, List.of(edit))));
     }
 
     static List<Token> scan(String input, boolean strict) {
@@ -180,7 +188,8 @@ final class IqlSyntax {
                 i++;
                 continue;
             }
-            if (input.startsWith("--", i)) {
+            if (strict && input.startsWith("--", i)) throw replace(i, i + 2, "!!");
+            if (input.startsWith("!!", i)) {
                 int newline = input.indexOf('\n', i + 2);
                 i = newline < 0 ? input.length() : newline + 1;
                 continue;
@@ -195,22 +204,40 @@ final class IqlSyntax {
                 if (strict) throw new Iql.QueryException(Iql.Code.LIMIT, "Query contains too many tokens", start, input.length());
                 break;
             }
-            if (c == '\'') {
+            if (c == '"' || c == '\'') {
                 var text = new StringBuilder();
                 boolean closed = false;
                 i++;
                 while (i < input.length()) {
                     char value = input.charAt(i++);
-                    if (value == '\'') {
-                        if (i == input.length() || input.charAt(i) != '\'') {
+                    if (value == c) {
+                        if (c == '\'' && i < input.length() && input.charAt(i) == c) i++;
+                        else {
                             closed = true;
                             break;
                         }
-                        i++;
+                    } else if (c == '"' && value == '\\') {
+                        int escape = i - 1;
+                        if (i == input.length()) break;
+                        value = input.charAt(i++);
+                        if (value == 'u') {
+                            int end = Math.min(i + 4, input.length());
+                            String hex = input.substring(i, end);
+                            if (hex.matches("[0-9a-fA-F]{4}")) {
+                                value = (char) Integer.parseInt(hex, 16);
+                                i = end;
+                            } else if (strict) throw new Iql.QueryException("Expected four hexadecimal digits", escape, end);
+                        } else if (strict && value != '\\' && value != '"') {
+                            throw new Iql.QueryException("Invalid escape in text literal", escape, i);
+                        }
+                    } else if (strict && (value == '\r' || value == '\n')) {
+                        throw new Iql.QueryException("Line break in text literal", start, i);
                     }
                     text.append(value);
                 }
                 if (!closed && strict) throw new Iql.QueryException("Unterminated string", start, i);
+                if (strict && c == '\'') throw replace(start, i, "\"" + text.toString()
+                        .replace("\\", "\\\\").replace("\"", "\\\"") + "\"");
                 tokens.add(new Token(Kind.STRING, text.toString(), start, i));
             } else if (Character.isLetter(c) || c == '_') {
                 do { i++; } while (i < input.length()
@@ -223,7 +250,8 @@ final class IqlSyntax {
             } else {
                 i++;
                 if (i < input.length() && ("<>=!".indexOf(c) >= 0 && input.charAt(i) == '='
-                        || c == '<' && input.charAt(i) == '>')) i++;
+                        || (c == '<' || c == '-' || c == '=') && input.charAt(i) == '>')) i++;
+                if (strict && c == '=' && i == start + 1) throw replace(start, i, "==");
                 tokens.add(new Token(Kind.SYMBOL, input.substring(start, i), start, i));
             }
         }
@@ -237,7 +265,7 @@ final class IqlSyntax {
         var selections = new ArrayList<Selection>();
         if (!take("*")) {
             do {
-                if (peek().kind() == Kind.WORD && tokens.get(index + 1).is(".") && tokens.get(index + 2).is("*")) {
+                if (peek().kind() == Kind.WORD && tokens.get(index + 1).is("->") && tokens.get(index + 2).is("*")) {
                     selections.add(new Selection(new Path(List.of(word())), null, false, true));
                     index += 2;
                     continue;
@@ -265,7 +293,7 @@ final class IqlSyntax {
         if (take("GROUP")) {
             require("BY");
             do {
-                if (peek().is("ALL") && !tokens.get(index + 1).is(".") && !tokens.get(index + 1).is("(")) {
+                if (peek().is("ALL") && !tokens.get(index + 1).is("->") && !tokens.get(index + 1).is("(")) {
                     groupAll = word();
                     if (!group.isEmpty() || peek().is(",")) {
                         throw groupAll.error("GROUP BY ALL cannot be combined with explicit keys");
@@ -362,7 +390,6 @@ final class IqlSyntax {
     private Expression predicate(boolean aggregates) {
         if (++depth > MAX_DEPTH) throw peek().limit("Query is nested too deeply");
         try {
-            if (take("NOT")) return new Not(predicate(aggregates));
             Expression left = arithmetic(aggregates);
             if (take("IS")) return stateTest(left);
             boolean negated = take("NOT");
@@ -374,8 +401,9 @@ final class IqlSyntax {
             }
             if (negated) throw peek().error("Expected IN or BETWEEN");
             Token operator = peek();
-            if (operator.kind() == Kind.SYMBOL && List.of("=", "!=", "<>", "<", "<=", ">", ">=").contains(operator.text())) {
+            if (operator.kind() == Kind.SYMBOL && List.of("==", "!=", "<>", "<", "<=", ">", ">=").contains(operator.text())) {
                 index++;
+                if (operator.is("==")) operator = new Token(Kind.SYMBOL, "=", operator.start(), operator.end());
                 return new Comparison(left, operator, arithmetic(aggregates));
             }
             return left;
@@ -552,6 +580,20 @@ final class IqlSyntax {
     }
 
     private Expression primary(boolean aggregates) {
+        if (take("NOT")) {
+            if (!take("(")) {
+                Token not = tokens.get(index - 1);
+                int start = peek().start();
+                predicate(aggregates);
+                int end = tokens.get(index - 1).end();
+                throw new Iql.QueryException(Iql.Code.SYNTAX, "Use NOT(condition)", not.start(), not.end(),
+                        List.of(new Iql.Correction("Enclose the condition in parentheses", List.of(
+                                new Iql.TextEdit(start, start, "("), new Iql.TextEdit(end, end, ")")))));
+            }
+            var operand = condition(aggregates);
+            require(")");
+            return new Not(operand);
+        }
         var literal = literal();
         if (literal != null) return literal;
         Token name = peek();
@@ -665,12 +707,15 @@ final class IqlSyntax {
             index++;
             return new Literal(token, LiteralKind.NUMBER, number(token));
         }
-        if ((token.is("TRUE") || token.is("FALSE")) && !tokens.get(index + 1).is(".")) {
-            index++;
-            return new Literal(token, LiteralKind.BOOLEAN, token.is("TRUE"));
+        if ((token.is("TRUE") || token.is("FALSE")) && !tokens.get(index + 1).is("->")) {
+            throw replace(token.start(), token.end(), token.is("TRUE") ? "#true" : "#false");
         }
         if (take("#")) {
             Path path = qualifiedName();
+            if (path.name().equals("true") || path.name().equals("false")) {
+                return new Literal(new Token(Kind.SYMBOL, "#"+path.name(), token.start(), path.last().end()),
+                        LiteralKind.BOOLEAN, Boolean.valueOf(path.name()));
+            }
             return new Literal(new Token(token.kind(), token.text(), token.start(), path.last().end()),
                     LiteralKind.ENUMERATION, path.name());
         }
@@ -720,9 +765,22 @@ final class IqlSyntax {
     }
 
     private Path qualifiedName() {
-        var name = path();
-        if (!name.selectors().isEmpty()) throw name.first().error("Expected a name without an index");
-        return name;
+        var names = new ArrayList<Token>();
+        do {
+            if (names.size() == MAX_DEPTH) throw peek().limit("Name is too long");
+            names.add(word());
+        } while (take("."));
+        return new Path(names);
+    }
+
+    private Path catalogPath() {
+        var names = new ArrayList<>(qualifiedName().segments());
+        int root = names.size();
+        while (take("->")) {
+            if (names.size() == MAX_DEPTH) throw peek().limit("Path is too long");
+            names.add(word());
+        }
+        return new Path(names, Map.of(), root);
     }
 
     private Path path() {
@@ -736,7 +794,8 @@ final class IqlSyntax {
                 require("]");
                 if (peek().is("[")) throw peek().error("Use only one position or filter per collection step");
             }
-        } while (take("."));
+        } while (take("->"));
+        if (peek().is(".")) throw replace(peek().start(), peek().end(), "->");
         return new Path(segments, selectors);
     }
 

@@ -43,9 +43,9 @@ ohne eigene Grenzen verwende `QueryOptions.defaults()`.
 var options = new QueryOptions(50_000, 30, Map.of("minimum", new BigDecimal("5")));
 try (var store = DuckDbStore.openReadOnly(file, plan);
      var result = store.query("""
-             SELECT TID(i) AS id, i.count
-             FROM Item i WHERE i.count > :minimum
-             ORDER BY i.count
+             SELECT TID(i) AS id, i->count
+             FROM Item i WHERE i->count > :minimum
+             ORDER BY i->count
              """, options, cancellation)) {
     var columns = result.columns();
     while (result.next()) {

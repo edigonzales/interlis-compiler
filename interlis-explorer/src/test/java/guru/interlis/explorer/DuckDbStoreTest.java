@@ -746,12 +746,12 @@ class DuckDbStoreTest {
                 assertEquals("UNDEFINED", cursor.getString(1));
                 assertFalse(cursor.next());
             }
-            try (var cursor = store.query("SELECT parent.title FROM Item WHERE count = 5", options, RUN)) {
+            try (var cursor = store.query("SELECT parent->title FROM Item WHERE count == 5", options, RUN)) {
                 assertTrue(cursor.next());
                 assertEquals("Parent", cursor.getString(0));
                 assertFalse(cursor.next());
             }
-            try (var cursor = store.query("SELECT d.label FROM Item i EXPAND i.details AS d", options, RUN)) {
+            try (var cursor = store.query("SELECT d->label FROM Item i EXPAND i->details AS d", options, RUN)) {
                 assertTrue(cursor.next());
                 assertEquals("second", cursor.getString(0));
                 assertTrue(cursor.next());
