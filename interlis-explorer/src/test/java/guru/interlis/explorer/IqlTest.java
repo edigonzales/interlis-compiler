@@ -664,6 +664,31 @@ class IqlTest {
     }
 
     @Test
+    void includesTheWholeUpperBranchInAnOrderedModelRange() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("    P = COORD", """
+                            Cover = (road(main,side(north,south)),park) ORDERED;
+                            Tree = ALL OF Cover;
+                            P = COORD""")
+                .replace("      required :", "      cover : Cover; node : Tree; required :"));
+        var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>", """
+                <Item i:tid="a"><cover>road.side.south</cover><node>road.side</node></Item>
+                <Item i:tid="b"><cover>park</cover><node>road</node></Item>
+                <Item i:tid="c"><cover>road.unknown</cover></Item>
+                </Data>"""));
+        assertEquals(List.of("a"), values(file, plan,
+                "SELECT TID(THIS) FROM Item WHERE INTERLIS.inEnumRange(cover, #road.main, node)"));
+        assertEquals(List.of("a"), values(file, plan,
+                "SELECT TID(THIS) FROM Item WHERE INTERLIS.inEnumRange(cover, #road, #road.side)"));
+        assertEquals(List.of("2"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.isEnumSubVal(cover, #road) IS UNKNOWN"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT INTERLIS.inEnumRange(node, #road, #park) FROM Item", 5));
+        assertEquals(List.of("side"), completionTexts(plan,
+                "SELECT INTERLIS.inEnumRange(cover, #road, #road.s|) FROM Item"));
+    }
+
+    @Test
     void filtersEffectiveEnumerationBranchesAndGroupsByRoot() throws Exception {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("    P = COORD", """

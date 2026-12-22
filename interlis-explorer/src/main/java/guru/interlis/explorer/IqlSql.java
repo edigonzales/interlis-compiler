@@ -255,7 +255,8 @@ final class IqlSql {
                 scope.joins.add(" CROSS JOIN LATERAL (SELECT " + result.sql() + " AS v) " + caseTable);
                 scope.caseKeys.put(IqlBinder.key(call, bound.paths()), new Computed(result.kind(), caseTable + ".v"));
             }
-            if (key instanceof IqlSyntax.Predicate || key instanceof IqlSyntax.Literal) {
+            if (key instanceof IqlSyntax.Predicate
+                    || key instanceof IqlSyntax.Literal l && l.kind() == IqlSyntax.LiteralKind.BOOLEAN) {
                 String expression = predicate(scope, key, true);
                 var identity = IqlBinder.key(key, bound.paths());
                 if (scope.allResults.containsKey(identity)) continue;

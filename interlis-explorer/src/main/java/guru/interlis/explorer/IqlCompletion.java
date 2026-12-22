@@ -166,7 +166,9 @@ final class IqlCompletion {
         if (at(cursor - 2, "ELEMENT_COUNT") && at(cursor - 1, "(")) suggest("DISTINCT", "Distinct scalar values");
         int unit = cursor;
         while (unit >= 2 && at(unit - 1, ".") && wordAt(unit - 2)) unit -= 2;
-        if (at(unit - 1, ",") && openCall("CONVERT_UNIT") >= 0 || at(unit - 1, "[") && unit >= 2 && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
+        if (at(unit - 1, ",") && at(argumentStart(unit - 1) - 1, "CONVERT_UNIT")
+                || at(unit - 1, "[") && unit >= 2
+                && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
             String qualifier = unit == cursor ? "" : tokens.get(unit).text() + ".";
             for (var name : model.units().keySet()) {
                 if (name.startsWith(qualifier)) suggest(name.substring(qualifier.length()), "Unit");
@@ -417,7 +419,27 @@ final class IqlCompletion {
         }
     }
 
+    // Skip the complete preceding arguments, including calls and collection filters.
+    private int argumentStart(int comma) {
+        int depth = 0;
+        for (int i = comma - 1; i >= 0; i--) {
+            if (at(i, ")") || at(i, "]")) depth++;
+            if (at(i, "(") || at(i, "[")) {
+                if (depth == 0) return i;
+                depth--;
+            }
+        }
+        return -1;
+    }
+
     private Argument fieldKind(Prefix prefix) {
+        if (at(prefix.left() - 1, ",")) {
+            int open = argumentStart(prefix.left() - 1);
+            if (open >= 3 && at(open - 3, "INTERLIS") && at(open - 2, ".")) {
+                var builtin = IqlBuiltin.find(tokens.get(open - 1).text());
+                if (builtin != null && builtin.arguments.size() > 1) return builtin.arguments.getLast();
+            }
+        }
         if (at(prefix.left() - 1, "(")) {
             int function = prefix.left() - 2;
             if (at(function, "YEAR") || at(function, "MONTH") || at(function, "DAY") || at(function, "DATE")) {
@@ -511,6 +533,13 @@ final class IqlCompletion {
     }
 
     private void pathSuggestions(Prefix prefix, List<Source> visible, Argument kind) {
+        if (kind == Argument.CLASS) {
+            if (prefix.qualifiers().isEmpty()) {
+                suggest(">", "Class or structure literal");
+                suggest("INTERLIS.myClass", "Actual class of an object or structure");
+            }
+            return;
+        }
         ObjectDescriptor effective;
         if (prefix.qualifiers().isEmpty()) {
             for (var scope : visible.reversed()) {
@@ -947,8 +976,9 @@ final class IqlCompletion {
         int right = prefix.left() - (hash ? 1 : 0);
         int operator = right - 1;
         if (at(operator, "(") || at(operator, ",")) {
-            int open = Math.max(openCall("isEnumSubVal"), openCall("inEnumRange"));
-            if (open >= 0 && at(operator, ",") && at(open - 3, "INTERLIS")) {
+            int open = at(operator, ",") ? argumentStart(operator) : -1;
+            if (open >= 3 && at(open - 3, "INTERLIS")
+                    && (at(open - 1, "isEnumSubVal") || at(open - 1, "inEnumRange"))) {
                 var names = new ArrayList<String>();
                 path(open + 1, names);
                 if (attributeType(visible, names) instanceof EnumerationType enumeration) {

@@ -25,6 +25,8 @@ class Iql2Test {
     void checksClassValuesOnNavigatedObjectsAndStructures() throws Exception {
         var plan = plan("Reference24");
         try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("Reference24.Data.Item", "1")), rows(store,
+                    "SELECT >Item AS typ, COUNT(*) FROM Item GROUP BY ALL HAVING typ == >Item"));
             assertEquals(List.of(List.of("Reference24.Data.Item", "true", "true", "false")), rows(store, """
                     SELECT INTERLIS.myClass(THIS) AS actual, INTERLIS.isOfClass(i->parent, >Parent),
                            INTERLIS.isSubClass(actual, >Reference24.Data.Item), INTERLIS.isSubClass(>Parent, actual)
@@ -32,6 +34,7 @@ class Iql2Test {
                     WHERE actual == >Item AND INTERLIS.isOfClass(d, >Detail) AND d->label == "first"
                     """));
         }
+        assertTrue(completionTexts(plan, "SELECT INTERLIS.isSubClass(INTERLIS.myClass(THIS), |) FROM Item").contains(">"));
         assertTrue(completionTexts(plan, "SELECT INTERLIS.isOfClass(THIS, >It|) FROM Item").contains("Item"));
         for (var condition : List.of("INTERLIS.myClass(THIS) == \"Item\"", "INTERLIS.myClass(THIS) == >Oops",
                 "INTERLIS.isOfClass(count, >Item)", "INTERLIS.isSubClass(required, >Parent)")) {

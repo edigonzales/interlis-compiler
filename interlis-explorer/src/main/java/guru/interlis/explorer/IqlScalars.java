@@ -442,7 +442,7 @@ final class IqlScalars {
 
     String literal(IqlSyntax.Literal literal) {
         var value = sql.bound.literals().get(literal);
-        if (literal.kind() == IqlSyntax.LiteralKind.CLASS) return quote(value.value().toString());
+        if (literal.kind() == IqlSyntax.LiteralKind.CLASS) return quote(value.value().toString()) + "::VARCHAR";
         String input = constant(value);
         return value.kind() == Kind.NUMBER ? IqlNumbers.key(input) : input;
     }

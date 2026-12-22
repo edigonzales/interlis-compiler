@@ -1158,6 +1158,10 @@ Die Vorschläge verwenden den aktuellen Modellkontext und den erwarteten
 Argumenttyp. Für `INTERLIS.elementCount(` schlägt IQL bei Grundstueck
 die Strukturensammlung Textposition vor. Für `INTERLIS.objectCount(`
 erscheinen Liegenschaft, SelbstaendigesDauerndesRecht und Bergwerk.
+Nach `INTERLIS.` erscheinen die unterstützten Standardfunktionen.
+`>` leitet einen Klassennamen ein. Im zweiten Argument von
+`CONVERT_UNIT` erscheinen Einheiten, nach `#` bei
+`INTERLIS.inEnumRange` die Knoten der Aufzählung.
 Bei allgemeinen Funktionen können auch Zwischenpfade zum Weiterführen
 mit `->` erscheinen. Die Beschreibung enthält nach Möglichkeit Wertebereich,
 Einheit, Typ oder Rollenziel mit Kardinalität.
@@ -1231,6 +1235,13 @@ term        = path | aggregate | literal | "(" value ")"
               | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" value ")"
               | ENUM_LEVEL "(" value "," (integer | ":" name) ")"
               | ELEMENT_COUNT "(" (DISTINCT path | path [elementFilter]) ")"
+              | ("INTERLIS.len" | "INTERLIS.lenM" | "INTERLIS.trim" | "INTERLIS.trimM") "(" value ")"
+              | "INTERLIS.isEnumSubVal" "(" value "," value ")"
+              | "INTERLIS.inEnumRange" "(" value "," value "," value ")"
+              | "INTERLIS.myClass" "(" path ")"
+              | "INTERLIS.isOfClass" "(" path "," value ")"
+              | "INTERLIS.isSubClass" "(" value "," value ")"
+              | "INTERLIS.convertUnit" "(" value ")" | CONVERT_UNIT "(" value "," qualifiedName ")"
               | ("INTERLIS.elementCount" | "INTERLIS.objectCount") "(" path [elementFilter] ")"
               | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
               | (AREA | LENGTH) "(" path ")"
@@ -1262,7 +1273,7 @@ condition   = NOT "(" predicate ")" | operand
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-literal     = text | (number | ":" name) ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName
+literal     = text | ">" qualifiedName | (number | ":" name) ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName
 ```
 
 Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
@@ -1273,7 +1284,7 @@ benötigen Klammern.
 Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
 arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
 enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
-zulässig. Als einzelne Literale lassen sich `#true` und `#false` projizieren.
+zulässig. Als einzelne Literale lassen sich `#true`, `#false` und Klassenwerte wie `>Item` projizieren.
 
 In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Doppelte Anführungszeichen begrenzen Text. Zulässige Escape-Sequenzen sind `\"`, `\\` und `\uXXXX`. Zahlen verwenden den
 Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
@@ -1289,6 +1300,10 @@ sind höchstens 16 aufeinanderfolgende Rechenoperationen je Prioritätsstufe zul
 | Funktion | Verwendung |
 |---|---|
 | `TID`, `OID`, `BID`, `CLASSNAME` | Identität und konkrete Klasse des aufgelösten Objekts |
+| `INTERLIS.myClass`, `INTERLIS.isOfClass`, `INTERLIS.isSubClass` | Klassenwerte und Vererbung |
+| `INTERLIS.len`, `INTERLIS.lenM`, `INTERLIS.trim`, `INTERLIS.trimM` | Kanonische Textlänge und äussere Leerzeichen |
+| `INTERLIS.isEnumSubVal`, `INTERLIS.inEnumRange` | Echte Nachkommen und inklusive Bereiche |
+| `INTERLIS.convertUnit`, `CONVERT_UNIT` | Umrechnung mit kontextabhängiger oder expliziter Zieleinheit |
 | `STATE`, `DEFINED` | Transferzustand eines Pfads bzw. Definiertheit eines Werts |
 | `EXISTS`, `ALL` | Einen Treffer suchen bzw. alle ausgewählten Elemente prüfen |
 | `ELEMENT_COUNT`, `INTERLIS.elementCount`, `INTERLIS.objectCount` | Vorkommen, Strukturen bzw. vollständig bekannte Rollenziele zählen |

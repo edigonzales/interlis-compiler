@@ -28,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class IqlTypedComparisonTest {
     private static final String SELECT = "SELECT COUNT(*) FROM TypedComparison.Data.Item WHERE ";
@@ -38,6 +40,8 @@ class IqlTypedComparisonTest {
               XMLNS "urn:typed-comparison";
               UNIT Kilometre [km] = 1000 [INTERLIS.m];
                 SquareMetre [m2] = (INTERLIS.m * INTERLIS.m);
+                Hectare [ha] = 10000 [m2];
+                TripleMetre [tm] = 3 [INTERLIS.m];
               DOMAIN P = COORD 0.00..100.00, 0.00..100.00;
               DOMAIN State = (active, open);
                 ExtendedState EXTENDS State = (waiting);
@@ -151,6 +155,17 @@ class IqlTypedComparisonTest {
             }
             assertEquals(List.of(List.of("0.01")), queries.execute(ExplorerQueries.Mode.IQL,
                     "SELECT ROUND(CONVERT_UNIT(SUM(length), km), 3) FROM Item", new ExplorerQueries.Cancellation()).rows());
+            try (var cursor = store.query("""
+                    SELECT CONVERT_UNIT(:value [INTERLIS.m], tm), CONVERT_UNIT(1375 [m2], ha),
+                           CONVERT_UNIT(lengthKm, INTERLIS.m)
+                    FROM Item WHERE INTERLIS.convertUnit(length) == width
+                    """, QueryOptions.defaults().withParameters(java.util.Map.of("value", 1)), RUN)) {
+                assertTrue(cursor.next());
+                assertEquals(new java.math.BigDecimal("0.333333333333333333"), cursor.getDecimal(0));
+                assertEquals(new java.math.BigDecimal("0.1375"), cursor.getDecimal(1));
+                assertNull(cursor.getObject(2));
+                assertFalse(cursor.next());
+            }
             var numeric = queries.execute(ExplorerQueries.Mode.IQL, SELECT + "length == width AND length > 4.5 AND 5 == length",
                     new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("1")), numeric.rows());
