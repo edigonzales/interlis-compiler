@@ -276,9 +276,11 @@ final class IqlSql {
         for (var order : bound.order()) {
             String sort;
             if (order.enumeration() != null) {
+                var key = order.projection() >= 0 ? bound.columns().get(order.projection()).selection().expression()
+                        : order.expression();
                 var input = order.projection() >= 0 ? output.projected().get(order.projection())
-                        : scalar(scope, resolve(scope, order.expression()), anchor(order.expression())).sql();
-                sort = "(" + scalars.enumerationOrder(scope, order.enumeration(), input).sql() + ")::INTEGER";
+                        : scalar(scope, resolve(scope, key), anchor(key)).sql();
+                sort = "(" + scalars.enumerationOrder(scope, order.enumeration(), input, key).sql() + ")::INTEGER";
             } else if (order.projection() >= 0) {
                 int index = order.projection();
                 var selected = bound.columns().get(index);
@@ -296,6 +298,7 @@ final class IqlSql {
             ordering.add(source == null ? table + "._row" : association ? row.associationId() : row.position());
             ordering.addAll(expansionOrder);
         }
+        String having = bound.having() == null ? "" : " HAVING " + predicate(scope, bound.having());
         var groupExpressions = new ArrayList<String>();
         for (var key : bound.groups()) {
             var field = resolve(scope, key);
@@ -310,7 +313,6 @@ final class IqlSql {
                 ordering.add(state + " ASC NULLS LAST");
             }
         }
-        String having = bound.having() == null ? "" : " HAVING " + predicate(scope, bound.having());
         // A calculation on a grouped column may add a bound constant. It has
         // one value for the entire query and never divides a group.
         if (!groupExpressions.isEmpty()) groupExpressions.addAll(scope.groupConstants.values());

@@ -807,6 +807,10 @@ class IqlTest {
                 "SELECT art AS category, COUNT(*) FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY category"));
         assertEquals(List.of("a", "x", "z", "other"), values(file, plan,
                 "SELECT DISTINCT art FROM Item WHERE DEFINED(art) ORDER BY art DESC"));
+        for (var sort : List.of("COALESCE(category, #x)", "ENUM_ORDER(COALESCE(category, #x))")) {
+            assertEquals(List.of("z", "x", "a", "other"), values(file, plan,
+                    "SELECT art AS category, COUNT(*) FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY " + sort));
+        }
         assertEquals(List.of("z", "x", "a", "other"), values(file, plan,
                 "SELECT DISTINCT COALESCE(art, #x) AS category FROM Item ORDER BY category"));
         assertEquals(List.of("z", "x", "a", "other"), values(file, plan, """

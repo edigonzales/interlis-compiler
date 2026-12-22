@@ -258,6 +258,9 @@ dieselbe Skalarspalte geteilt. Bei explizitem ORDER BY verwendet auch der direkt
 Position, einschliesslich ungeordneter und zirkulärer Aufzählungen.
 Die frühere alphabetische Sortierung gruppierter Aufzählungen entfällt.
 Die Zulässigkeit von Vergleichen bleibt unverändert.
+Bei berechneten Aufzählungen in gruppierten Abfragen bestimmt CASE
+die Position auf der Ergebnisebene. Ein zusätzlicher Join vor der
+Gruppierung könnte hier den berechneten Schlüssel noch nicht auswerten.
 Die Modellposition ist funktional vom
 Gruppenschlüssel abhängig und teilt keine Gruppe. Ein unbekannter Wert hat
 keine Position. An der Speicherung und am Transferplan ändert sich nichts.

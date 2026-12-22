@@ -8,95 +8,51 @@ Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
 Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
 
-## Idiomatic IQL
+## Erste Abfrage
+
+Welche Grundstücke sind vollständig? Verwende die Klassennamen und
+Attribute aus dem Modell. Ein boolesches Attribut ist bereits eine Bedingung.
+
+```sql
+SELECT Nummer
+FROM Grundstueck
+WHERE IstVollstaendig
+```
+
+Für ein unbekanntes Modell beginne mit `SHOW CLASSES WITH COUNTS` und
+`DESCRIBE Klassenname`. Mit `PROFILE Klassenname` siehst du, welche
+Attribute tatsächlich Werte enthalten.
+
+| Aufgabe | Einstieg |
+|---|---|
+| Ein Objekt oder seine Nachbarn untersuchen | [Objektpfade](#objektpfade) und [Identität](#quellen-identität-und-reihenfolge) |
+| Mehrere Elemente desselben Besitzers prüfen | [Sammlungen](#listen-bags-und-rollen) |
+| Unterkategorien auswählen | [Aufzählungen](#aufzählungen) |
+| Eine Abweichung berechnen | [Aliase](#aliase-und-berechnete-spalten) und [Einheiten](#koordinaten-und-einheiten) |
+| Lücken und Fehler finden | [Wertzustände](#wertzustände) und [Modellbedingungen](#modellbedingungen-untersuchen) |
+| Ergebnisse zusammenfassen | [Gruppierung](#gruppierung-und-aggregate) |
+| Lage und Fläche prüfen | [Räumliche Abfragen](#räumliche-abfragen) |
+| Namen und Datentypen entdecken | [Modell und Daten erkunden](#modell-und-daten-erkunden) |
+| Syntax nachschlagen | [Grammatik](#grammatik) und [Funktionen](#funktionsübersicht) |
+
+## Objektpfade
 
 Verwende die Namen aus dem Modell. Mit `THIS` beziehst du dich auf das
 aktuelle Objekt. Ein Alias wie `g` macht den Besitzer in einem Elementfilter
 sichtbar. Ein Vergleich innerhalb der eckigen Klammern gilt für ein
 einzelnes Element. Die äussere Zeile bleibt dabei erhalten.
 
-```sql
-SELECT g->Nummer,
-       ELEMENT_SUM(g->Liegenschaft->Flaechenmass) AS Berechnet,
-       ABS(Gesamtflaechenmass - Berechnet) AS Differenz,
-       CASE WHEN NOT(DEFINED(Gesamtflaechenmass)) THEN "Unvollständig"
-            WHEN Differenz <= 1 [Units.m2] THEN "OK"
-            ELSE "Prüfen" END AS Beurteilung
-FROM Grundstueck g
-WHERE Beurteilung == "Prüfen"
-ORDER BY Differenz DESC
-```
-
-Mit `WHERE Bedingung IS NOT TRUE` siehst du auch Objekte mit unbekanntem
-Prüfergebnis. `WHERE NOT(Bedingung)` zeigt nur die falschen Fälle.
-
-## Unterschiede zwischen INTERLIS-Ausdrücken und IQL
-
-IQL 2 verwendet dieselben Ausdrücke über Transferplänen für INTERLIS 2.3
-und 2.4. SELECT, WHERE, EXPAND und die Gruppierung bestimmen, welche
-Vorkommen ausgewertet werden. Prädikate können unbekannt sein.
-`ALL(items WHERE DEFINED(count))` prüft jedes Element einer Sammlung.
-Beliebige externe INTERLIS-Funktionen und der Objektmengenausdruck
-`ALL(Klasse)` gehören nicht zur IQL. Der Validator bleibt für die
-formale Prüfung von Modellbedingungen zuständig.
-
-## Datenprofile
-
-`PROFILE Gebaeude` liefert pro effektivem übertragbarem Attribut eine
-Zeile in Modellreihenfolge. Geerbte Attribute sind enthalten. Rollen
-erscheinen in SHOW RELATIONSHIPS. Profile unterstützen Klassen und
-direkte Aufzählungsattribute.
-
-| Spalten | Bedeutung |
-|---|---|
-| name, type, unit | Attributname, Typ und gegebenenfalls qualifizierte Einheit |
-| object_count | Grundgesamtheit einschliesslich Unterklassen |
-| value_count, missing_count, undefined_count, invalid_count | Wert, fehlender Slot, explizit undefiniert und Darstellungsfehler |
-| unresolved_count, incompatible_count | Ziel fehlt oder Zieltyp passt nicht |
-| projection_error_count, unknown_count | Fehlgeschlagene Projektion und unbekannter Zustand |
-| distinct_count | Anzahl verschiedener gültiger Skalarwerte, bei anderen Typen NULL |
-| minimum, maximum | Exakte numerische Extremwerte, sonst NULL |
-
-Jedes Objekt trägt pro Attribut genau einmal zur Zustandsverteilung bei.
-Eine Sammlung zählt als ein Attribut, auch wenn ein Element fehlerhaft ist.
-Bei einer leeren Klasse sind die Zähler 0 und die Extremwerte NULL.
+Mit `->` folgst du einem Attribut, einer Struktur oder einer Rolle.
+Punkte trennen Bestandteile eines Modellnamens oder Aufzählungswerts.
+In der folgenden Abfrage bezeichnet `Grundstueck` die Rolle der Liegenschaft.
 
 ```sql
-SELECT name, missing_count,
-       ROUND(100 * missing_count / object_count, 2) AS FehlendProzent
-FROM (PROFILE Gebaeude)
-WHERE missing_count > 0
-ORDER BY FehlendProzent DESC
+SELECT Grundstueck->Nummer, Flaechenmass
+FROM Liegenschaft
+WHERE Grundstueck->Grundstuecksart == #Liegenschaft
 ```
 
-Das Aufzählungsprofil ergänzt die Spalten von SHOW ENUM um zwei Zähler.
-`direct_count` erfasst den wählbaren Wert selbst und bleibt bei
-nicht wählbaren Knoten NULL. `total_count` schliesst seine Nachkommen
-ein. Modellfremde Werte tragen zu keinem Knoten bei.
-
-```sql
-SELECT path FROM (PROFILE Bodenbedeckung->Bodenbedeckungsart)
-WHERE selectable AND direct_count == 0
-ORDER BY ordinal
-```
-
-## Klassenstatistik
-
-`SHOW CLASSES WITH COUNTS` ergänzt `direct_count` für den exakten Typ
-und `total_count` für alle Objekte einschliesslich Unterklassen. Beide
-Zähler sind bei leeren Klassen 0. USING begrenzt die sichtbaren Klassen.
-Die Zählung berücksichtigt weiterhin alle Unterklassen der Lieferung.
-
-## Katalog als Quelle
-
-`SELECT c->name FROM (SHOW CLASSES) AS c WHERE c->transferable`
-fragt alle Katalogzeilen vor dem Ergebnislimit ab. Auch DESCRIBE, SHOW ENUM
-und SHOW RELATIONSHIPS sind zulässig. Ohne Sortierung bleibt die Reihenfolge
-des Katalogs erhalten. Die typisierten Spalten unterstützen skalare Ausdrücke,
-Gruppen und Aggregate. Sie besitzen keine Objektidentität und keine
-Transferzustände. USING gilt für die gesamte Anweisung.
-
-## Modellkontext
+### Modellkontext
 
 `USING` schränkt Kurznamen für genau eine Anweisung auf ein Modell oder
 ein Topic ein. Ohne Kontext gelten alle Modelle des Transferplans.
@@ -118,274 +74,6 @@ Bei mehrdeutigen Kurznamen in FROM kann IQL neben der vollständigen
 Qualifikation einen eindeutigen Modellkontext vorschlagen. Der Vorschlag
 entfällt bei bestehendem Kontext, mehreren FROM-Quellen, VIA oder IS OF.
 
-## Das Modell erkunden
-
-```sql
-SHOW MODELS
-```
-
-```sql
-USING DMAV_Grundstuecke_V1_1.Grundstuecke
-SHOW CLASSES
-```
-
-Die Übersichten beschreiben den Transferplan einschliesslich importierter
-Modelle. Sie enthalten auch Deklarationen ohne Objekte in der Lieferung.
-`USING` begrenzt die angezeigten Einträge. Die Zähler in SHOW MODELS
-beschreiben stets das gesamte jeweilige Modell.
-
-| Anweisung | Spalten in Ergebnisreihenfolge |
-|---|---|
-| SHOW MODELS | name, language_version, model_version, is_root, topic_count, class_count |
-| SHOW TOPICS | name, model, qualified_name, abstract, base_topic |
-| SHOW CLASSES | name, model, topic, qualified_name, abstract, base_class, attribute_count, transferable |
-| SHOW STRUCTURES | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
-| SHOW ASSOCIATIONS | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
-| SHOW VIEWS | name, qualified_name, view_kind, base_class, queryable, attribute_count |
-| SHOW DOMAINS | name, model, topic, qualified_name, type, mandatory, generic |
-
-`is_root` kennzeichnet ein Wurzelmodell des Transferplans.
-`transferable` gibt an, ob der Typ als konkretes Objekt auftreten kann.
-`attribute_count` zählt die effektiven übertragbaren Attribute.
-Nicht unterstützte Views bleiben mit `queryable == #false` sichtbar.
-Die Reihenfolge folgt dem Transferplan, bei Domänen und Views dem
-qualifizierten Namen. Eine Übersicht ist eine vollständige Anweisung.
-Zusätzliche SELECT-Klauseln wie WHERE oder LIMIT sind hier unzulässig.
-
-## Attribute und Beziehungen entdecken
-
-```sql
-DESCRIBE Grundstueck
-```
-
-DESCRIBE liefert die Spalten `name`, `kind`, `type`, `cardinality`,
-`mandatory`, `unit`, `target`, `declared_in`, `inherited`, `ordered` und
-`navigable`. Die übertragbaren Attribute und Rollenenden folgen der
-effektiven Slotreihenfolge von SELECT *. Bei Klassen folgen anschliessend
-die über Assoziationen erreichbaren Rollen. Views zeigen ihre eigenen
-Projektionen. `mandatory` bezeichnet eine positive Untergrenze.
-`navigable` setzt einen eindeutigen Namen und einen bekannten Zieltyp voraus.
-
-```sql
-DESCRIBE Grundstueck->Liegenschaft
-```
-
-Ein Pfad beschreibt den Zieltyp einer Rolle, einer Referenz oder einer
-Struktur, bei LIST und BAG den Elementtyp. Die Beschreibung von
-`Gebaeude->Gebaeudeeingang` funktioniert auch ohne gespeicherte Eingänge.
-Ein skalares Endattribut liefert eine einzelne Beschreibungszeile.
-Indizes, Aliase und Elementfilter gehören zur Objektabfrage und sind
-bei der Modellbeschreibung ausgeschlossen.
-
-```sql
-SHOW RELATIONSHIPS Grundstueck
-```
-
-Das Ergebnis enthält `name`, `kind`, `target`, `association`, `source_role`,
-`cardinality`, `multiple`, `ordered`, `embedded`, `external` und `navigable`.
-Die Kardinalität beschreibt die Modelldeklaration. `multiple` beschreibt
-die Navigation vom konkreten Ausgangstyp. So ist Liegenschaft von
-Grundstueck aus mehrwertig. Am einzelnen Link GrundstueckLiegenschaft
-bezeichnet die Rolle einen Teilnehmer. Referenzattribute haben keine
-Assoziation. Bei ANYCLASS ohne gemeinsamen Zieltyp ist `target` NULL.
-
-## Aufzählungen erkunden
-
-```sql
-SHOW ENUM Bodenbedeckungsart
-```
-
-```sql
-SHOW ENUM Bodenbedeckung->Bodenbedeckungsart
-```
-
-```sql
-USING Hazard_Mapping_LV95_V1_3
-SHOW ENUM hazard_area->hazard_level
-```
-
-Gib eine Aufzählungsdomäne oder einen Attributpfad an. Der Pfad eignet
-sich auch für direkt am Attribut deklarierte Aufzählungen. Qualifiziere
-mehrdeutige Domänen mit Modell und gegebenenfalls Topic. Das Ergebnis
-enthält alle Knoten der effektiven Aufzählung in Modellreihenfolge,
-einschliesslich Erweiterungen und in der Lieferung unbenutzter Werte.
-
-| Spalte | Bedeutung |
-|---|---|
-| path | Vollständiger Pfad ohne `#`, z. B. `befestigt.Strasse_Weg` |
-| depth | Anzahl Pfadsegmente ab 1, wie `ENUM_DEPTH` |
-| parent | Übergeordneter Pfad oder NULL auf oberster Ebene, wie `ENUM_PARENT` |
-| leaf | TRUE für einen Knoten ohne Kinder |
-| selectable | TRUE, wenn der Wert im Gleichheitsvergleich zulässig ist |
-| ordinal | Position ab 1 unter den wählbaren Werten, wie `ENUM_ORDER`, sonst NULL |
-| name | Letztes Pfadsegment, wie `ENUM_NAME` |
-| root | Erstes Pfadsegment, wie `ENUM_ROOT` |
-| ordered | Die Aufzählung ist geordnet |
-| circular | Die Aufzählung ist zyklisch |
-
-Bei einer gewöhnlichen Aufzählung sind nur Blätter wählbar.
-Bei `ALL OF` erhalten auch innere Knoten eine Position. Mit
-`IN #befestigt` kannst du in beiden Fällen einen ganzen Zweig abfragen.
-
-## Einstieg
-
-```sql
-SELECT TID(i), i->title, i->details->owner
-FROM Item i
-WHERE i->details->owner IS UNRESOLVED
-```
-
-Die letzte Spalte enthält den gelieferten Schlüssel. Ein weiterer Schritt
-wie `i->details->owner->title` braucht ein eindeutiges, typkompatibles Ziel.
-
-```sql
-SELECT TID(i), d->label, pos
-FROM Item i EXPAND i->details AS d AT pos
-WHERE d->label == "first"
-```
-
-`EXPAND` erzeugt eine Zeile je Element. `EXISTS` prüft alle Bedingungen
-innerhalb der Klammern am selben Element und erhält die Zeilenzahl der
-äusseren Abfrage.
-
-```sql
-SELECT p->title
-FROM Parent p
-WHERE EXISTS(p->items AS i WHERE i->title == "Item with relationships")
-```
-
-## Migration auf IQL 2
-
-Die SQL-Klauseln bleiben erhalten. Im Ausdruck wird aus `i.title = 'Haus'`
-neu `i->title == "Haus"`. Dasselbe gilt für `i->*` und Katalogpfade.
-Punkte qualifizieren Namen und Aufzählungswerte. Verwende `NOT(...)`,
-`#true`, `#false` und `!!` für Zeilenkommentare. Für natives SQL
-gelten weiterhin die Regeln von DuckDB.
-
-## Grammatik
-
-Eckige Klammern markieren optionale Teile, geschweifte Klammern Wiederholungen.
-Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
-Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
-
-```text
-statement   = [USING name ["." name]] (query | listing | description | profile) [";"]
-listing     = SHOW (MODELS | TOPICS | CLASSES [WITH COUNTS] | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
-profile     = PROFILE qualifiedName ["->" name]
-description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
-query       = SELECT [DISTINCT] ("*" | column {"," column})
-              FROM ([ONLY] qualifiedName | "(" (listing | description | profile) ")") [[AS] name]
-              {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
-              [WHERE predicate]
-              [GROUP BY (ALL | value {"," value})] [HAVING predicate]
-              [ORDER BY sort {"," sort}] [LIMIT integer]
-column      = name "->" "*" | (value | GEOMETRY "(" path ")") [AS name]
-aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
-              | COUNT_IF "(" predicate ")"
-              | (MIN | MAX | SUM | AVG) "(" value ")"
-sort        = value [ASC | DESC]
-value       = predicate
-operand     = product {("+" | "-") product}
-product     = term {("*" | "/") term}
-term        = path | aggregate | literal | "(" value ")"
-              | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
-              | CASE WHEN predicate THEN value {WHEN predicate THEN value} [ELSE value] END
-              | COALESCE "(" value "," value {"," value} ")"
-              | (DATE | YEAR | MONTH | DAY) "(" value ")"
-              | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
-              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" value ")"
-              | ENUM_LEVEL "(" value "," (integer | ":" name) ")"
-              | ELEMENT_COUNT "(" (DISTINCT path | path [elementFilter]) ")"
-              | ("INTERLIS.elementCount" | "INTERLIS.objectCount") "(" path [elementFilter] ")"
-              | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
-              | (AREA | LENGTH) "(" path ")"
-              | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
-elementFilter = AS name WHERE predicate
-qualifiedName = name {"." name}
-path        = name [selector] {"->" name [selector]}
-selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
-predicate   = disjunction ["=>" disjunction]
-disjunction = conjunction {OR conjunction}
-conjunction = truth {AND truth}
-truth       = condition [IS [NOT] (TRUE | FALSE | UNKNOWN)]
-condition   = NOT "(" predicate ")" | operand
-              | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
-              | DEFINED "(" value ")" | operand ("==" | "!=" | "<>") UNDEFINED
-              | path IS [NOT] EMPTY
-              | path IS [NOT] OF [ONLY] qualifiedName
-              | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
-              | operand [NOT] IN "(" literal {"," literal} ")"
-              | operand [NOT] IN ("#" qualifiedName | ":" name)
-              | operand [NOT] BETWEEN literal AND literal
-              | (CONTAINS | STARTS_WITH) "(" value "," text ")"
-              | IS_DUPLICATE "(" path {"," path} ")"
-              | ALL "(" path [AS name] WHERE predicate ")"
-              | EXISTS "(" path [[AS name] WHERE predicate] ")"
-              | EXISTS "(" FROM [ONLY] qualifiedName [AS] name
-                {EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
-                WHERE predicate ")"
-              | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
-              | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
-spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-literal     = text | (number | ":" name) ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName
-```
-
-Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
-UNKNOWN erfasst ein unbekanntes boolesches Resultat. `A => B` bedeutet
-`NOT(A) OR B` und bindet schwächer als OR. Weitere Implikationen
-benötigen Klammern.
-
-Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
-arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
-enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
-zulässig. Als einzelne Literale lassen sich `#true` und `#false` projizieren.
-
-In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Doppelte Anführungszeichen begrenzen Text. Zulässige Escape-Sequenzen sind `\"`, `\\` und `\uXXXX`. Zahlen verwenden den
-Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
-`!!` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
-von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
-LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
-32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
-Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
-sind höchstens 16 aufeinanderfolgende Rechenoperationen je Prioritätsstufe zulässig.
-
-## Geordnete Aufzählungen
-
-`Prioritaet >= #hoch` und `Prioritaet BETWEEN #mittel AND #kritisch`
-verwenden die gemeinsame effektive Modellreihenfolge. Die Aufzählung
-muss ORDERED und nicht zirkulär sein. Unbekannte Lieferwerte ergeben
-UNKNOWN. Für die Darstellung bleibt ENUM_ORDER auch ohne ORDERED möglich.
-
-Multiplikation und Division binden stärker als Addition und Subtraktion.
-IQL rechnet mit DECIMAL(38,18) und rundet halbe Schritte weg von null.
-Eine Division durch null liefert NULL. Die Multiplikation mit einer
-dimensionslosen Zahl und die Division durch eine solche Zahl erhalten
-die Einheit. Der Quotient gleichartiger Grössen ist dimensionslos.
-Weitere zusammengesetzte Einheiten sind ausgeschlossen.
-
-## Koordinaten und Einheiten
-
-`Geometrie[1]` bis `Geometrie[3]` wählen eine im COORD-Typ
-vorhandene Achse. MULTICOORD, FIRST und LAST sind hier unzulässig.
-Der Transferplan unterstützt zwei- und dreidimensionale Koordinaten.
-Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
-`sourceValue()` liefert die vollständige Originalkoordinate.
-Numerische Literale und Parameter erlauben eine Einheit, etwa
-`Flaechenmass > :minimum [Units.m2]`. Ein Kurzname muss eindeutig sein.
-IQL rechnet keine Einheiten um. Der Radius von WITHIN_DISTANCE verwendet
-Meter. Positionen, LIMIT und Rundungsstellen bleiben einheitenlos.
-
-## Mengen zählen
-
-`ELEMENT_COUNT(details)` zählt erreichbare Vorkommen einschliesslich
-Duplikaten. Eine fehlende Sammlung zählt als leer. Bei unerreichbarem
-Besitzer, undefinierter oder fehlerhafter Sammlung ist die Anzahl unbekannt.
-`INTERLIS.elementCount(details)` verlangt eine LIST oder BAG von Strukturen.
-`INTERLIS.objectCount(items)` verlangt eine mehrwertige Rolle. Schon ein
-fehlerhaftes, unauflösbares oder typfremdes Linkende ergibt NULL, auch
-bei einem Filter. `ELEMENT_COUNT(DISTINCT details->label)` zählt über
-genau einen Sammlungsschritt unterschiedliche Skalarwerte ohne NULL.
-
 ## Quellen, Identität und Reihenfolge
 
 - Die Quelle ist eine Klasse, Assoziation oder einfache Projektionsview. Bei mehrdeutigen Kurznamen
@@ -397,7 +85,7 @@ genau einen Sammlungsschritt unterschiedliche Skalarwerte ohne NULL.
   Links erhalten keine erfundene TID oder OID.
 - Ohne Alias gilt der letzte Teil des Quellnamens. `SELECT *` folgt der
   effektiven Reihenfolge der übertragbaren Slots. Einzelne Strukturen und
-  Referenzen lassen sich direkt über Punkte verfolgen.
+  Referenzen lassen sich direkt über `->` verfolgen.
 - `ELEMENT_COUNT(path)` zählt je Besitzer die LIST- oder BAG-Einträge oder die
   navigierbaren Vorkommen einer mehrwertigen Rolle wie bei `EXPAND`.
   Ein fehlendes Feld oder kein erreichbares Ziel ergibt 0. Eine explizit
@@ -464,6 +152,93 @@ FROM Grundstueck g
 WHERE EXISTS(g->Liegenschaft)
 ```
 
+### Konkrete Klassen prüfen
+
+`o IS OF Klasse` schliesst Unterklassen ein, `o IS OF ONLY Klasse` trifft
+genau die genannte Klasse. Auch einwertige Rollen, Referenzen und Aliase
+von Assoziationen sind zulässig. Ohne erreichbares Ziel ist auch
+`IS NOT OF` unbekannt. Kurznamen müssen in der zum Pfad passenden
+Vererbungshierarchie eindeutig sein. Die Prüfung schränkt die Zeilen ein,
+der statische Typ des Pfades bleibt gleich.
+
+```sql
+SELECT CLASSNAME(o), COUNT(*)
+FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.basic_object o
+WHERE o IS OF parameter
+GROUP BY CLASSNAME(o)
+```
+
+### Projektionsviews
+
+```sql
+SELECT TID(g), g->Nummer, g->EGRID
+FROM Grundstueck_Gueltig g
+WHERE IS_DUPLICATE(g->EGRID)
+```
+
+IQL verwendet die gebundene INTERLIS-View im selben Modell. Unterstützt sind
+`PROJECTION OF` über einer Klasse, `ALL OF` und benannte Ableitungen über
+einwertige Pfade zu Attributen. Für die Selektion sind `DEFINED`, `NOT`,
+`AND` und `OR` zulässig. Mehrere Selektionen gelten gemeinsam. Die Selektion
+erfolgt vor EXPAND, Duplikatprüfung, WHERE, Gruppierung und LIMIT.
+Modellconstraints wie UNIQUE bleiben Aufgabe der Validierung.
+
+Die Reihenfolge und die sichtbaren Spalten folgen der View. Ein Attribut
+oder eine Rolle der Basisklasse ist nur über eine entsprechende Projektion
+erreichbar. TID, OID, BID, CLASSNAME und Zeileninspektion beziehen sich auf
+das konkrete Basisobjekt. Eine Zelle verweist auf das tatsächlich gelesene
+Attribut, auch bei Navigation zu einem anderen Objekt. ONLY beschränkt die
+Basis auf den exakten Typ. Andere Formationen, View-Vererbung, erweiterte
+Basen und komplexere Ausdrücke führen zu einem Bindungsfehler.
+
+## Listen, BAGs und Rollen
+
+| Ziel | Ausdruck |
+|---|---|
+| Einen Besitzer mit passendem Element finden | `EXISTS(Gebaeudeeingang WHERE EDID == 0)` |
+| Sämtliche Elemente prüfen | `ALL(Gebaeudeeingang WHERE EDID == 0)` |
+| Passende Elemente zählen | `ELEMENT_COUNT(Gebaeudeeingang[PLZ == 4500])` |
+| Eine Zeile pro Element erzeugen | `EXPAND Gebaeudeeingang AS e` |
+| Auch Besitzer ohne Treffer zeigen | `LEFT EXPAND Gebaeudeeingang AS e` |
+
+### Beispiele aus RelationsDemo und Reference24
+
+```sql
+SELECT TID(i), i->title, i->details->owner
+FROM Item i
+WHERE i->details->owner IS UNRESOLVED
+```
+
+Die letzte Spalte enthält den gelieferten Schlüssel. Ein weiterer Schritt
+wie `i->details->owner->title` braucht ein eindeutiges, typkompatibles Ziel.
+
+```sql
+SELECT TID(i), d->label, pos
+FROM Item i EXPAND i->details AS d AT pos
+WHERE d->label == "first"
+```
+
+`EXPAND` erzeugt eine Zeile je Element. `EXISTS` prüft alle Bedingungen
+innerhalb der Klammern am selben Element und erhält die Zeilenzahl der
+äusseren Abfrage.
+
+```sql
+SELECT p->title
+FROM Parent p
+WHERE EXISTS(p->items AS i WHERE i->title == "Item with relationships")
+```
+
+### Mengen zählen
+
+`ELEMENT_COUNT(details)` zählt erreichbare Vorkommen einschliesslich
+Duplikaten. Eine fehlende Sammlung zählt als leer. Bei unerreichbarem
+Besitzer, undefinierter oder fehlerhafter Sammlung ist die Anzahl unbekannt.
+`INTERLIS.elementCount(details)` verlangt eine LIST oder BAG von Strukturen.
+`INTERLIS.objectCount(items)` verlangt eine mehrwertige Rolle. Schon ein
+fehlerhaftes, unauflösbares oder typfremdes Linkende ergibt NULL, auch
+bei einem Filter. `ELEMENT_COUNT(DISTINCT details->label)` zählt über
+genau einen Sammlungsschritt unterschiedliche Skalarwerte ohne NULL.
+
 ### Sammlungen am Pfad filtern
 
 Eine Bedingung in eckigen Klammern gilt für genau ein LIST-, BAG- oder
@@ -507,7 +282,6 @@ Beispiel gelten für denselben Eingang.
 SELECT EGID FROM Gebaeude
 WHERE EXISTS(Gebaeudeeingang[PLZ == 4500] WHERE DEFINED(Hausnummer))
 ```
-
 
 Gefilterte Sammlungen lassen sich über EXPAND oder Elementaggregate ausgeben.
 Gruppenaggregate und EXISTS mit eigener FROM-Quelle sind im Filter unzulässig.
@@ -571,22 +345,6 @@ FROM Gebaeude g
 GROUP BY ALL
 ```
 
-### Konkrete Klassen prüfen
-
-`o IS OF Klasse` schliesst Unterklassen ein, `o IS OF ONLY Klasse` trifft
-genau die genannte Klasse. Auch einwertige Rollen, Referenzen und Aliase
-von Assoziationen sind zulässig. Ohne erreichbares Ziel ist auch
-`IS NOT OF` unbekannt. Kurznamen müssen in der zum Pfad passenden
-Vererbungshierarchie eindeutig sein. Die Prüfung schränkt die Zeilen ein,
-der statische Typ des Pfades bleibt gleich.
-
-```sql
-SELECT CLASSNAME(o), COUNT(*)
-FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.basic_object o
-WHERE o IS OF parameter
-GROUP BY CLASSNAME(o)
-```
-
 ### Aggregate je Besitzer
 
 `ELEMENT_SUM`, `ELEMENT_AVG`, `ELEMENT_MIN` und `ELEMENT_MAX` werten pro
@@ -602,29 +360,6 @@ SELECT g->Nummer, g->Gesamtflaechenmass,
 FROM Grundstueck g
 WHERE ELEMENT_COUNT(g->Liegenschaft) > 1
 ```
-
-### Projektionsviews
-
-```sql
-SELECT TID(g), g->Nummer, g->EGRID
-FROM Grundstueck_Gueltig g
-WHERE IS_DUPLICATE(g->EGRID)
-```
-
-IQL verwendet die gebundene INTERLIS-View im selben Modell. Unterstützt sind
-`PROJECTION OF` über einer Klasse, `ALL OF` und benannte Ableitungen über
-einwertige Pfade zu Attributen. Für die Selektion sind `DEFINED`, `NOT`,
-`AND` und `OR` zulässig. Mehrere Selektionen gelten gemeinsam. Die Selektion
-erfolgt vor EXPAND, Duplikatprüfung, WHERE, Gruppierung und LIMIT.
-Modellconstraints wie UNIQUE bleiben Aufgabe der Validierung.
-
-Die Reihenfolge und die sichtbaren Spalten folgen der View. Ein Attribut
-oder eine Rolle der Basisklasse ist nur über eine entsprechende Projektion
-erreichbar. TID, OID, BID, CLASSNAME und Zeileninspektion beziehen sich auf
-das konkrete Basisobjekt. Eine Zelle verweist auf das tatsächlich gelesene
-Attribut, auch bei Navigation zu einem anderen Objekt. ONLY beschränkt die
-Basis auf den exakten Typ. Andere Formationen, View-Vererbung, erweiterte
-Basen und komplexere Ausdrücke führen zu einem Bindungsfehler.
 
 ### Positionen und Linkattribute
 
@@ -650,6 +385,152 @@ Mehrere Links zu demselben Ziel bleiben unterscheidbar. Auch eingebettete
 Links stellen ihre Attribute bereit. Der Assoziationsname muss zur Rolle
 passen. Bei geordneten Rollen folgt `AT pos` nach dem Linkalias.
 Ohne Treffer erhält LEFT EXPAND den Besitzer und lässt beide Aliase leer.
+
+## Aufzählungen
+
+Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
+Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
+Zwei Aufzählungstypen müssen vergleichbar sein.
+
+Mit `IN #zweig` wählt man einen ganzen Zweig der effektiven Aufzählung.
+IQL berücksichtigt alle gültigen Werte darunter, auch geerbte und ergänzte
+Einträge. Ein Blatt trifft sich selbst. Bei `ALL OF` zählt auch der
+Knoten selbst. `==` und `IN (...)` vergleichen weiterhin einzelne Werte.
+Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
+undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
+
+### Geordnete Aufzählungen
+
+`Prioritaet >= #hoch` und `Prioritaet BETWEEN #mittel AND #kritisch`
+verwenden die gemeinsame effektive Modellreihenfolge. Die Aufzählung
+muss ORDERED und nicht zirkulär sein. Unbekannte Lieferwerte ergeben
+UNKNOWN. Für die Darstellung bleibt ENUM_ORDER auch ohne ORDERED möglich.
+
+### Nach Modellreihenfolge sortieren
+
+`ORDER BY hazard_level` verwendet wie `ORDER BY ENUM_ORDER(hazard_level)`
+die effektive Modellreihenfolge. Das gilt auch für Aliase, berechnete
+Aufzählungen, DISTINCT und Gruppen. Gruppierte Werte wurden früher
+alphabetisch sortiert. Ohne ausdrückliches ORDER BY bleibt die bisherige
+Reihenfolge erhalten.
+
+`ENUM_ORDER(ausdruck)` liefert die Position in der effektiven Aufzählung als
+Zahl ab 1. Bei normalen Aufzählungen zählen nur Blätter. Bei `ALL OF`
+zählen auch innere Knoten. Geerbte und ergänzte Werte folgen der
+Compilerreihenfolge. Für ungeordnete und zirkuläre Aufzählungen gilt die
+deklarierte Darstellungsreihenfolge. Die fachlichen Vergleichsoperatoren
+bleiben unverändert.
+
+```sql
+SELECT h->hazard_level, COUNT(*) AS Anzahl
+FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
+GROUP BY ALL
+ORDER BY h->hazard_level
+```
+
+Die Reihenfolge ist `not_in_danger`, `residual_hazard`, `slight`, `mean`,
+`substantial`. Fehlende, undefinierte und modellfremde Werte liefern NULL
+und stehen auch bei DESC am Schluss. Modelländerungen können Positionen
+verschieben. Verwende die Position nur innerhalb der jeweiligen Modellversion.
+
+### Hierarchie einer Aufzählung auswerten
+
+Für den Wert `#humusiert.Intensivkultur.Reben` liefern die Funktionen
+folgende Ergebnisse.
+
+| Ausdruck | Ergebnis |
+|---|---|
+| `ENUM_ROOT(art)` | `humusiert` |
+| `ENUM_NAME(art)` | `Reben` |
+| `ENUM_PARENT(art)` | `humusiert.Intensivkultur` |
+| `ENUM_DEPTH(art)` | 3 |
+| `ENUM_LEVEL(art, 2)` | `humusiert.Intensivkultur` |
+
+Die Tiefe ist eine Zahl, die Pfade sind Texte ohne `#`. Die Wurzel hat
+Tiefe 1 und keinen Elternknoten, daher ergibt `ENUM_PARENT` dort NULL.
+`ENUM_LEVEL(art, 1)` entspricht `ENUM_ROOT(art)`. Die Ebene ist eine positive
+ganze Zahl bis 2’147’483’647, auch als Parameter. Bei kürzeren Pfaden bleibt
+der vollständige Wert erhalten. Dekodierbare modellfremde Pfade lassen sich
+ebenfalls untersuchen. Fehlende, undefinierte und nicht projizierbare Werte
+ergeben NULL.
+
+```sql
+SELECT ENUM_LEVEL(Bodenbedeckungsart, 2) AS Kategorie, COUNT(*) AS Anzahl
+FROM Bodenbedeckung
+GROUP BY ALL
+ORDER BY Anzahl DESC
+```
+
+```sql
+SELECT COUNT(*) FROM Bodenbedeckung WHERE Bodenbedeckungsart IN #befestigt
+
+SELECT ENUM_ROOT(Bodenbedeckungsart) AS Kategorie, COUNT(*) AS Anzahl,
+       SUM(AREA(Geometrie)) AS Flaeche
+FROM Bodenbedeckung
+GROUP BY Kategorie
+ORDER BY Flaeche DESC
+```
+
+## Koordinaten und Einheiten
+
+`Geometrie[1]` bis `Geometrie[3]` wählen eine im COORD-Typ
+vorhandene Achse. MULTICOORD, FIRST und LAST sind hier unzulässig.
+Der Transferplan unterstützt zwei- und dreidimensionale Koordinaten.
+Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
+`sourceValue()` liefert die vollständige Originalkoordinate.
+Numerische Literale und Parameter erlauben eine Einheit, etwa
+`Flaechenmass > :minimum [Units.m2]`. Ein Kurzname muss eindeutig sein.
+IQL rechnet keine Einheiten um. Der Radius von WITHIN_DISTANCE verwendet
+Meter. Positionen, LIMIT und Rundungsstellen bleiben einheitenlos.
+
+Zahlen werden dezimal und unabhängig vom Modellbereich verglichen,
+sortiert und gruppiert. `5.10` und `5.1` sind numerisch gleich. Das
+Originallexem bleibt im Store. Die normalisierte Darstellung ist auf
+65’536 für die Summe aus Präzision und absoluter Skala begrenzt.
+Zwei Zahlenattribute brauchen dieselbe Einheit, denselben Bezugsrahmen
+einschliesslich Achse, dieselbe Richtung und Zirkularität. Es gibt keine
+automatische Einheitenumrechnung. Literale stehen in der Einheit des Feldes.
+
+### Rechnen mit Einheiten
+
+Addition und Subtraktion werden von links nach rechts ausgewertet.
+Klammern ändern die Reihenfolge. Die Operanden brauchen kompatible
+Einheiten wie beim Vergleich. Unqualifizierte Zahlenliterale und Zahlenparameter stehen
+in der Einheit des anderen Operanden. `ABS` berechnet den Betrag.
+`ROUND(x)` rundet auf ganze Zahlen, `ROUND(x, n)` auf n Nachkommastellen
+(−19 bis 18, negative Stellen links vom Dezimalpunkt). Bei halbem Abstand
+wird von null weg gerundet. Die Rechenoperationen behalten die Einheit,
+geben NULL für fehlende Operanden zurück und verwenden DECIMAL(38,18).
+Wie bei SUM führt eine Überschreitung zur Diagnose PRECISION.
+
+Multiplikation und Division binden stärker als Addition und Subtraktion.
+IQL rechnet mit DECIMAL(38,18) und rundet halbe Schritte weg von null.
+Eine Division durch null liefert NULL. Die Multiplikation mit einer
+dimensionslosen Zahl und die Division durch eine solche Zahl erhalten
+die Einheit. Der Quotient gleichartiger Grössen ist dimensionslos.
+Weitere zusammengesetzte Einheiten sind ausgeschlossen.
+
+## Aliase und berechnete Spalten
+
+Bei der Flächenkontrolle lassen sich die beiden Ausgangswerte, ihre
+Differenz und die Beurteilung nebeneinander anzeigen. Kann eine Seite
+nicht berechnet werden, ergibt die Differenz NULL.
+
+```sql
+SELECT Nummer,
+       Gesamtflaechenmass AS Soll,
+       ELEMENT_SUM(Liegenschaft->Flaechenmass) AS Ist,
+       ABS(Soll - Ist) AS Differenz,
+       CASE WHEN NOT(DEFINED(Differenz)) THEN "Unvollständig"
+            WHEN Differenz <= 1 [Units.m2] THEN "OK"
+            ELSE "Prüfen" END AS Beurteilung
+FROM Grundstueck
+WHERE Beurteilung != "OK"
+ORDER BY Differenz DESC
+```
+
+Ein fehlendes Gesamtflächenmass kann modellkonform sein. Die Beurteilung
+beschreibt hier allein, ob sich die beiden Flächen vergleichen lassen.
 
 ### Boolesche Ergebnisspalten
 
@@ -722,6 +603,13 @@ Transfervorkommen. Für die Ursache eines NULL verwende STATE am Originalpfad.
 
 ## Wertzustände
 
+| Frage | Prüfung |
+|---|---|
+| Ist der Modellwert oder das Ergebnis definiert? | `DEFINED(x)` |
+| Wie wurde das Attribut übertragen? | `STATE(x)` |
+| Ist eine Bedingung unentscheidbar? | `Regel IS UNKNOWN` |
+| Welche Objekte erfüllen eine Regel nicht eindeutig? | `Regel IS NOT TRUE` |
+
 `THIS` bezeichnet das aktuelle Objekt von FROM, auch nach EXPAND.
 In Elementfiltern, ALL und EXISTS wechselt es zum lokalen Element oder
 zur lokalen Quelle. Äussere Objekte bleiben über ihren Alias erreichbar.
@@ -788,7 +676,7 @@ Die Textwerte lassen sich auch filtern, etwa mit
 Der Ausdruck selbst liefert einen Text auch bei unbekanntem Besitzer.
 Das unterscheidet ihn von den dreiwertigen IS-Prädikaten.
 
-## Typen, Gruppen und Genauigkeit
+## Text und Zeitwerte
 
 Textsuche ist literal und berücksichtigt die Schreibweise. Für INTERLIS-Daten
 des Typs XMLDate gilt das ISO-Kalenderformat wie `"2026-02-28"`.
@@ -805,89 +693,8 @@ entsprechende Zahl aus einem Datum oder Zeitstempel.
 SELECT DATE(stamp) AS Tag, MIN(clock), MAX(clock)
 FROM Item WHERE YEAR(stamp) == 2024 GROUP BY Tag ORDER BY Tag
 ```
-Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.
-Aufzählungswerte wie `#active.today` müssen im gebundenen Typ vorkommen.
-Zwei Aufzählungstypen müssen vergleichbar sein.
 
-Mit `IN #zweig` wählt man einen ganzen Zweig der effektiven Aufzählung.
-IQL berücksichtigt alle gültigen Werte darunter, auch geerbte und ergänzte
-Einträge. Ein Blatt trifft sich selbst. Bei `ALL OF` zählt auch der
-Knoten selbst. `==` und `IN (...)` vergleichen weiterhin einzelne Werte.
-Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
-undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
-
-### Nach Modellreihenfolge sortieren
-
-`ORDER BY hazard_level` verwendet wie `ORDER BY ENUM_ORDER(hazard_level)`
-die effektive Modellreihenfolge. Das gilt auch für Aliase, berechnete
-Aufzählungen, DISTINCT und Gruppen. Gruppierte Werte wurden früher
-alphabetisch sortiert. Ohne ausdrückliches ORDER BY bleibt die bisherige
-Reihenfolge erhalten.
-
-`ENUM_ORDER(ausdruck)` liefert die Position in der effektiven Aufzählung als
-Zahl ab 1. Bei normalen Aufzählungen zählen nur Blätter. Bei `ALL OF`
-zählen auch innere Knoten. Geerbte und ergänzte Werte folgen der
-Compilerreihenfolge. Für ungeordnete und zirkuläre Aufzählungen gilt die
-deklarierte Darstellungsreihenfolge. Die fachlichen Vergleichsoperatoren
-bleiben unverändert.
-
-```sql
-SELECT h->hazard_level, COUNT(*) AS Anzahl
-FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
-GROUP BY ALL
-ORDER BY h->hazard_level
-```
-
-Die Reihenfolge ist `not_in_danger`, `residual_hazard`, `slight`, `mean`,
-`substantial`. Fehlende, undefinierte und modellfremde Werte liefern NULL
-und stehen auch bei DESC am Schluss. Modelländerungen können Positionen
-verschieben. Verwende die Position nur innerhalb der jeweiligen Modellversion.
-
-### Hierarchie einer Aufzählung auswerten
-
-Für den Wert `#humusiert.Intensivkultur.Reben` liefern die Funktionen
-folgende Ergebnisse.
-
-| Ausdruck | Ergebnis |
-|---|---|
-| `ENUM_ROOT(art)` | `humusiert` |
-| `ENUM_NAME(art)` | `Reben` |
-| `ENUM_PARENT(art)` | `humusiert.Intensivkultur` |
-| `ENUM_DEPTH(art)` | 3 |
-| `ENUM_LEVEL(art, 2)` | `humusiert.Intensivkultur` |
-
-Die Tiefe ist eine Zahl, die Pfade sind Texte ohne `#`. Die Wurzel hat
-Tiefe 1 und keinen Elternknoten, daher ergibt `ENUM_PARENT` dort NULL.
-`ENUM_LEVEL(art, 1)` entspricht `ENUM_ROOT(art)`. Die Ebene ist eine positive
-ganze Zahl bis 2’147’483’647, auch als Parameter. Bei kürzeren Pfaden bleibt
-der vollständige Wert erhalten. Dekodierbare modellfremde Pfade lassen sich
-ebenfalls untersuchen. Fehlende, undefinierte und nicht projizierbare Werte
-ergeben NULL.
-
-```sql
-SELECT ENUM_LEVEL(Bodenbedeckungsart, 2) AS Kategorie, COUNT(*) AS Anzahl
-FROM Bodenbedeckung
-GROUP BY ALL
-ORDER BY Anzahl DESC
-```
-
-```sql
-SELECT COUNT(*) FROM Bodenbedeckung WHERE Bodenbedeckungsart IN #befestigt
-
-SELECT ENUM_ROOT(Bodenbedeckungsart) AS Kategorie, COUNT(*) AS Anzahl,
-       SUM(AREA(Geometrie)) AS Flaeche
-FROM Bodenbedeckung
-GROUP BY Kategorie
-ORDER BY Flaeche DESC
-```
-
-Zahlen werden dezimal und unabhängig vom Modellbereich verglichen,
-sortiert und gruppiert. `5.10` und `5.1` sind numerisch gleich. Das
-Originallexem bleibt im Store. Die normalisierte Darstellung ist auf
-65’536 für die Summe aus Präzision und absoluter Skala begrenzt.
-Zwei Zahlenattribute brauchen dieselbe Einheit, denselben Bezugsrahmen
-einschliesslich Achse, dieselbe Richtung und Zirkularität. Es gibt keine
-automatische Einheitenumrechnung. Literale stehen in der Einheit des Feldes.
+## Gruppierung und Aggregate
 
 ```sql
 SELECT CLASSNAME(i) AS className, MIN(i->count), MAX(i->count),
@@ -966,34 +773,6 @@ GROUP BY Gemeinde
 HAVING Anzahl > 1000
 ORDER BY Anzahl DESC
 ```
-
-### Doppelte Schlüssel finden
-
-```sql
-SELECT TID(g), g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->EGRID)
-SELECT g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->NBIdent, g->Nummer)
-```
-
-`IS_DUPLICATE` prüft die Kombination der skalaren Pfade über alle
-Vorkommen der FROM-Quelle inklusive Unterklassen, ausser bei FROM ONLY.
-Jedes Vorkommen eines doppelten Schlüssels trifft zu. Weitere WHERE-Filter,
-EXPAND und LIMIT ändern die Vergleichsmenge nicht. Der Test verwendet ausschliesslich Pfade der äusseren FROM-Quelle.
-Er ist zum Beispiel in SELECT und im äusseren WHERE zulässig.
-Fehlt ein Schlüsselteil (SQL-NULL), ist das Ergebnis unbekannt, auch unter
-NOT. Zahlen werden wie beim Gruppieren nach ihrem Dezimalwert verglichen.
-Die Prüfung dient der Inspektion und ersetzt keine UNIQUE-Validierung.
-
-### Rechnen mit Einheiten
-
-Addition und Subtraktion werden von links nach rechts ausgewertet.
-Klammern ändern die Reihenfolge. Die Operanden brauchen kompatible
-Einheiten wie beim Vergleich. Unqualifizierte Zahlenliterale und Zahlenparameter stehen
-in der Einheit des anderen Operanden. `ABS` berechnet den Betrag.
-`ROUND(x)` rundet auf ganze Zahlen, `ROUND(x, n)` auf n Nachkommastellen
-(−19 bis 18, negative Stellen links vom Dezimalpunkt). Bei halbem Abstand
-wird von null weg gerundet. Die Rechenoperationen behalten die Einheit,
-geben NULL für fehlende Operanden zurück und verwenden DECIMAL(38,18).
-Wie bei SUM führt eine Überschreitung zur Diagnose PRECISION.
 
 ## Räumliche Abfragen
 
@@ -1092,6 +871,214 @@ Bedingungen begrenzen diesen Bereich. Gleichartige AND- oder OR-Ketten
 werden gemeinsam betrachtet. Zusätzliche Klammern innerhalb einer solchen
 Kette ändern das Ergebnis der Vorprüfung nicht.
 
+## Modell und Daten erkunden
+
+### Das Modell erkunden
+
+```sql
+SHOW MODELS
+```
+
+```sql
+USING DMAV_Grundstuecke_V1_1.Grundstuecke
+SHOW CLASSES
+```
+
+Die Übersichten beschreiben den Transferplan einschliesslich importierter
+Modelle. Sie enthalten auch Deklarationen ohne Objekte in der Lieferung.
+`USING` begrenzt die angezeigten Einträge. Die Zähler in SHOW MODELS
+beschreiben stets das gesamte jeweilige Modell.
+
+| Anweisung | Spalten in Ergebnisreihenfolge |
+|---|---|
+| SHOW MODELS | name, language_version, model_version, is_root, topic_count, class_count |
+| SHOW TOPICS | name, model, qualified_name, abstract, base_topic |
+| SHOW CLASSES | name, model, topic, qualified_name, abstract, base_class, attribute_count, transferable |
+| SHOW STRUCTURES | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
+| SHOW ASSOCIATIONS | name, model, topic, qualified_name, abstract, base_type, attribute_count, transferable |
+| SHOW VIEWS | name, qualified_name, view_kind, base_class, queryable, attribute_count |
+| SHOW DOMAINS | name, model, topic, qualified_name, type, mandatory, generic |
+
+`is_root` kennzeichnet ein Wurzelmodell des Transferplans.
+`transferable` gibt an, ob der Typ als konkretes Objekt auftreten kann.
+`attribute_count` zählt die effektiven übertragbaren Attribute.
+Nicht unterstützte Views bleiben mit `queryable == #false` sichtbar.
+Die Reihenfolge folgt dem Transferplan, bei Domänen und Views dem
+qualifizierten Namen. Eine Übersicht ist eine vollständige Anweisung.
+Zusätzliche SELECT-Klauseln wie WHERE oder LIMIT sind hier unzulässig.
+
+### Attribute und Beziehungen entdecken
+
+```sql
+DESCRIBE Grundstueck
+```
+
+DESCRIBE liefert die Spalten `name`, `kind`, `type`, `cardinality`,
+`mandatory`, `unit`, `target`, `declared_in`, `inherited`, `ordered` und
+`navigable`. Die übertragbaren Attribute und Rollenenden folgen der
+effektiven Slotreihenfolge von SELECT *. Bei Klassen folgen anschliessend
+die über Assoziationen erreichbaren Rollen. Views zeigen ihre eigenen
+Projektionen. `mandatory` bezeichnet eine positive Untergrenze.
+`navigable` setzt einen eindeutigen Namen und einen bekannten Zieltyp voraus.
+
+```sql
+DESCRIBE Grundstueck->Liegenschaft
+```
+
+Ein Pfad beschreibt den Zieltyp einer Rolle, einer Referenz oder einer
+Struktur, bei LIST und BAG den Elementtyp. Die Beschreibung von
+`Gebaeude->Gebaeudeeingang` funktioniert auch ohne gespeicherte Eingänge.
+Ein skalares Endattribut liefert eine einzelne Beschreibungszeile.
+Indizes, Aliase und Elementfilter gehören zur Objektabfrage und sind
+bei der Modellbeschreibung ausgeschlossen.
+
+```sql
+SHOW RELATIONSHIPS Grundstueck
+```
+
+Das Ergebnis enthält `name`, `kind`, `target`, `association`, `source_role`,
+`cardinality`, `multiple`, `ordered`, `embedded`, `external` und `navigable`.
+Die Kardinalität beschreibt die Modelldeklaration. `multiple` beschreibt
+die Navigation vom konkreten Ausgangstyp. So ist Liegenschaft von
+Grundstueck aus mehrwertig. Am einzelnen Link GrundstueckLiegenschaft
+bezeichnet die Rolle einen Teilnehmer. Referenzattribute haben keine
+Assoziation. Bei ANYCLASS ohne gemeinsamen Zieltyp ist `target` NULL.
+
+### Aufzählungen erkunden
+
+```sql
+SHOW ENUM Bodenbedeckungsart
+```
+
+```sql
+SHOW ENUM Bodenbedeckung->Bodenbedeckungsart
+```
+
+```sql
+USING Hazard_Mapping_LV95_V1_3
+SHOW ENUM hazard_area->hazard_level
+```
+
+Gib eine Aufzählungsdomäne oder einen Attributpfad an. Der Pfad eignet
+sich auch für direkt am Attribut deklarierte Aufzählungen. Qualifiziere
+mehrdeutige Domänen mit Modell und gegebenenfalls Topic. Das Ergebnis
+enthält alle Knoten der effektiven Aufzählung in Modellreihenfolge,
+einschliesslich Erweiterungen und in der Lieferung unbenutzter Werte.
+
+| Spalte | Bedeutung |
+|---|---|
+| path | Vollständiger Pfad ohne `#`, z. B. `befestigt.Strasse_Weg` |
+| depth | Anzahl Pfadsegmente ab 1, wie `ENUM_DEPTH` |
+| parent | Übergeordneter Pfad oder NULL auf oberster Ebene, wie `ENUM_PARENT` |
+| leaf | TRUE für einen Knoten ohne Kinder |
+| selectable | TRUE, wenn der Wert im Gleichheitsvergleich zulässig ist |
+| ordinal | Position ab 1 unter den wählbaren Werten, wie `ENUM_ORDER`, sonst NULL |
+| name | Letztes Pfadsegment, wie `ENUM_NAME` |
+| root | Erstes Pfadsegment, wie `ENUM_ROOT` |
+| ordered | Die Aufzählung ist geordnet |
+| circular | Die Aufzählung ist zyklisch |
+
+Bei einer gewöhnlichen Aufzählung sind nur Blätter wählbar.
+Bei `ALL OF` erhalten auch innere Knoten eine Position. Mit
+`IN #befestigt` kannst du in beiden Fällen einen ganzen Zweig abfragen.
+
+### Klassenstatistik
+
+`SHOW CLASSES WITH COUNTS` ergänzt `direct_count` für den exakten Typ
+und `total_count` für alle Objekte einschliesslich Unterklassen. Beide
+Zähler sind bei leeren Klassen 0. USING begrenzt die sichtbaren Klassen.
+Die Zählung berücksichtigt weiterhin alle Unterklassen der Lieferung.
+
+### Datenprofile
+
+`PROFILE Gebaeude` liefert pro effektivem übertragbarem Attribut eine
+Zeile in Modellreihenfolge. Geerbte Attribute sind enthalten. Rollen
+erscheinen in SHOW RELATIONSHIPS. Profile unterstützen Klassen und
+direkte Aufzählungsattribute.
+
+| Spalten | Bedeutung |
+|---|---|
+| name, type, unit | Attributname, Typ und gegebenenfalls qualifizierte Einheit |
+| object_count | Grundgesamtheit einschliesslich Unterklassen |
+| value_count, missing_count, undefined_count, invalid_count | Wert, fehlender Slot, explizit undefiniert und Darstellungsfehler |
+| unresolved_count, incompatible_count | Ziel fehlt oder Zieltyp passt nicht |
+| projection_error_count, unknown_count | Fehlgeschlagene Projektion und unbekannter Zustand |
+| distinct_count | Anzahl verschiedener gültiger Skalarwerte, bei anderen Typen NULL |
+| minimum, maximum | Exakte numerische Extremwerte, sonst NULL |
+
+Jedes Objekt trägt pro Attribut genau einmal zur Zustandsverteilung bei.
+Eine Sammlung zählt als ein Attribut, auch wenn ein Element fehlerhaft ist.
+Bei einer leeren Klasse sind die Zähler 0 und die Extremwerte NULL.
+
+```sql
+SELECT name, missing_count,
+       ROUND(100 * missing_count / object_count, 2) AS FehlendProzent
+FROM (PROFILE Gebaeude)
+WHERE missing_count > 0
+ORDER BY FehlendProzent DESC
+```
+
+Das Aufzählungsprofil ergänzt die Spalten von SHOW ENUM um zwei Zähler.
+`direct_count` erfasst den wählbaren Wert selbst und bleibt bei
+nicht wählbaren Knoten NULL. `total_count` schliesst seine Nachkommen
+ein. Modellfremde Werte tragen zu keinem Knoten bei.
+
+```sql
+SELECT path FROM (PROFILE Bodenbedeckung->Bodenbedeckungsart)
+WHERE selectable AND direct_count == 0
+ORDER BY ordinal
+```
+
+### Katalog als Quelle
+
+`SELECT c->name FROM (SHOW CLASSES) AS c WHERE c->transferable`
+fragt alle Katalogzeilen vor dem Ergebnislimit ab. Auch DESCRIBE, SHOW ENUM
+und SHOW RELATIONSHIPS sind zulässig. Ohne Sortierung bleibt die Reihenfolge
+des Katalogs erhalten. Die typisierten Spalten unterstützen skalare Ausdrücke,
+Gruppen und Aggregate. Sie besitzen keine Objektidentität und keine
+Transferzustände. USING gilt für die gesamte Anweisung.
+
+### Doppelte Schlüssel finden
+
+```sql
+SELECT TID(g), g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->EGRID)
+SELECT g->* FROM Grundstueck g WHERE IS_DUPLICATE(g->NBIdent, g->Nummer)
+```
+
+`IS_DUPLICATE` prüft die Kombination der skalaren Pfade über alle
+Vorkommen der FROM-Quelle inklusive Unterklassen, ausser bei FROM ONLY.
+Jedes Vorkommen eines doppelten Schlüssels trifft zu. Weitere WHERE-Filter,
+EXPAND und LIMIT ändern die Vergleichsmenge nicht. Der Test verwendet ausschliesslich Pfade der äusseren FROM-Quelle.
+Er ist zum Beispiel in SELECT und im äusseren WHERE zulässig.
+Fehlt ein Schlüsselteil (SQL-NULL), ist das Ergebnis unbekannt, auch unter
+NOT. Zahlen werden wie beim Gruppieren nach ihrem Dezimalwert verglichen.
+Die Prüfung dient der Inspektion und ersetzt keine UNIQUE-Validierung.
+
+## Modellbedingungen untersuchen
+
+Die Bedingung CH040701 aus DMAV_Grundstuecke_V1_1 lässt sich direkt in
+SELECT übernehmen. Das Kürzel nach AS benennt die Ergebnisspalte.
+
+```sql
+SELECT Nummer, IstVollstaendig, Gesamtflaechenmass,
+       IstVollstaendig == NOT(DEFINED(Gesamtflaechenmass)) AS CH040701
+FROM Grundstueck
+WHERE CH040701 IS NOT TRUE
+```
+
+Mit `WHERE Bedingung IS NOT TRUE` siehst du auch Objekte mit unbekanntem
+Prüfergebnis. `WHERE NOT(Bedingung)` zeigt nur die falschen Fälle.
+
+### Unterschiede zwischen INTERLIS-Ausdrücken und IQL
+
+IQL 2 verwendet dieselben Ausdrücke über Transferplänen für INTERLIS 2.3
+und 2.4. SELECT, WHERE, EXPAND und die Gruppierung bestimmen, welche
+Vorkommen ausgewertet werden. Prädikate können unbekannt sein.
+`ALL(items WHERE DEFINED(count))` prüft jedes Element einer Sammlung.
+Beliebige externe INTERLIS-Funktionen und der Objektmengenausdruck
+`ALL(Klasse)` gehören nicht zur IQL. Der Validator bleibt für die
+formale Prüfung von Modellbedingungen zuständig.
+
 ## Autovervollständigung
 
 Die Vorschläge verwenden den aktuellen Modellkontext und den erwarteten
@@ -1121,10 +1108,122 @@ eine Zeile pro Element. Zum Filtern der Besitzer eignet sich
 `WHERE EXISTS(i->details[label == "first"])`.
 Bei einer Aufzählung mit Blattwerten prüft `IN #road` den ganzen Teilbaum.
 Bei `ALL OF` kann auch der innere Knoten selbst ein zulässiger Wert für
-`= #road` sein.
+`== #road` sein.
 
 Für Tippfehler, mehrdeutige Klassennamen und unzulässige Zweigvergleiche
 liefert IQL konkrete Textänderungen. Dasselbe gilt für einfache
 mehrwertige Pfade und ein fehlendes `GROUP BY ALL`. Bei mehreren Bedingungen
 über dieselbe Sammlung entscheidet der Autor, ob sie für dasselbe Element
 gelten sollen. IQL schlägt in diesem Fall keine automatische Umformung vor.
+
+## Migration auf IQL 2
+
+Die SQL-Klauseln bleiben erhalten. Im Ausdruck wird aus `i.title = 'Haus'`
+neu `i->title == "Haus"`. Dasselbe gilt für `i->*` und Katalogpfade.
+Punkte qualifizieren Namen und Aufzählungswerte. Verwende `NOT(...)`,
+`#true`, `#false` und `!!` für Zeilenkommentare. Für natives SQL
+gelten weiterhin die Regeln von DuckDB.
+
+## Grammatik
+
+Eckige Klammern markieren optionale Teile, geschweifte Klammern Wiederholungen.
+Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
+Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
+
+```text
+statement   = [USING name ["." name]] (query | listing | description | profile) [";"]
+listing     = SHOW (MODELS | TOPICS | CLASSES [WITH COUNTS] | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
+profile     = PROFILE qualifiedName ["->" name]
+description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
+query       = SELECT [DISTINCT] ("*" | column {"," column})
+              FROM ([ONLY] qualifiedName | "(" (listing | description | profile) ")") [[AS] name]
+              {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
+              [WHERE predicate]
+              [GROUP BY (ALL | value {"," value})] [HAVING predicate]
+              [ORDER BY sort {"," sort}] [LIMIT integer]
+column      = name "->" "*" | (value | GEOMETRY "(" path ")") [AS name]
+aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
+              | COUNT_IF "(" predicate ")"
+              | (MIN | MAX | SUM | AVG) "(" value ")"
+sort        = value [ASC | DESC]
+value       = predicate
+operand     = product {("+" | "-") product}
+product     = term {("*" | "/") term}
+term        = path | aggregate | literal | "(" value ")"
+              | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
+              | CASE WHEN predicate THEN value {WHEN predicate THEN value} [ELSE value] END
+              | COALESCE "(" value "," value {"," value} ")"
+              | (DATE | YEAR | MONTH | DAY) "(" value ")"
+              | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
+              | (ENUM_ROOT | ENUM_NAME | ENUM_PARENT | ENUM_DEPTH | ENUM_ORDER) "(" value ")"
+              | ENUM_LEVEL "(" value "," (integer | ":" name) ")"
+              | ELEMENT_COUNT "(" (DISTINCT path | path [elementFilter]) ")"
+              | ("INTERLIS.elementCount" | "INTERLIS.objectCount") "(" path [elementFilter] ")"
+              | (ELEMENT_MIN | ELEMENT_MAX | ELEMENT_SUM | ELEMENT_AVG) "(" path ")"
+              | (AREA | LENGTH) "(" path ")"
+              | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
+elementFilter = AS name WHERE predicate
+qualifiedName = name {"." name}
+path        = name [selector] {"->" name [selector]}
+selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
+predicate   = disjunction ["=>" disjunction]
+disjunction = conjunction {OR conjunction}
+conjunction = truth {AND truth}
+truth       = condition [IS [NOT] (TRUE | FALSE | UNKNOWN)]
+condition   = NOT "(" predicate ")" | operand
+              | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+              | DEFINED "(" value ")" | operand ("==" | "!=" | "<>") UNDEFINED
+              | path IS [NOT] EMPTY
+              | path IS [NOT] OF [ONLY] qualifiedName
+              | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
+              | operand [NOT] IN "(" literal {"," literal} ")"
+              | operand [NOT] IN ("#" qualifiedName | ":" name)
+              | operand [NOT] BETWEEN literal AND literal
+              | (CONTAINS | STARTS_WITH) "(" value "," text ")"
+              | IS_DUPLICATE "(" path {"," path} ")"
+              | ALL "(" path [AS name] WHERE predicate ")"
+              | EXISTS "(" path [[AS name] WHERE predicate] ")"
+              | EXISTS "(" FROM [ONLY] qualifiedName [AS] name
+                {EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
+                WHERE predicate ")"
+              | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
+              | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
+spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
+literal     = text | (number | ":" name) ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName
+```
+
+Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
+UNKNOWN erfasst ein unbekanntes boolesches Resultat. `A => B` bedeutet
+`NOT(A) OR B` und bindet schwächer als OR. Weitere Implikationen
+benötigen Klammern.
+
+Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
+arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate
+enthalten. Zahlen und Parameter sind innerhalb von Rechenausdrücken
+zulässig. Als einzelne Literale lassen sich `#true` und `#false` projizieren.
+
+In WHERE, HAVING und Elementfiltern muss das Ergebnis boolesch sein. Doppelte Anführungszeichen begrenzen Text. Zulässige Escape-Sequenzen sind `\"`, `\\` und `\uXXXX`. Zahlen verwenden den
+Dezimalpunkt und optional einen Exponenten mit `e` oder `E`.
+`!!` und `/* … */` leiten Kommentare ein. Parameter stehen auch anstelle
+von Text- und Zahlenliteralen in Funktionen. Namen und LIMIT sind statisch.
+LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
+32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
+Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
+sind höchstens 16 aufeinanderfolgende Rechenoperationen je Prioritätsstufe zulässig.
+
+## Funktionsübersicht
+
+| Funktion | Verwendung |
+|---|---|
+| `TID`, `OID`, `BID`, `CLASSNAME` | Identität und konkrete Klasse des aufgelösten Objekts |
+| `STATE`, `DEFINED` | Transferzustand eines Pfads bzw. Definiertheit eines Werts |
+| `EXISTS`, `ALL` | Einen Treffer suchen bzw. alle ausgewählten Elemente prüfen |
+| `ELEMENT_COUNT`, `INTERLIS.elementCount`, `INTERLIS.objectCount` | Vorkommen, Strukturen bzw. vollständig bekannte Rollenziele zählen |
+| `ELEMENT_MIN`, `ELEMENT_MAX`, `ELEMENT_SUM`, `ELEMENT_AVG` | Pro Besitzer über einen Sammlungsschritt aggregieren |
+| `COUNT`, `COUNT_IF`, `MIN`, `MAX`, `SUM`, `AVG` | Ergebniszeilen gruppenweise auswerten |
+| `ENUM_ROOT`, `ENUM_NAME`, `ENUM_PARENT`, `ENUM_LEVEL`, `ENUM_DEPTH`, `ENUM_ORDER` | Aufzählungshierarchie und Modellposition |
+| `ABS`, `ROUND`, `COALESCE` | Betrag, Rundung und Ersatz für NULL |
+| `DATE`, `YEAR`, `MONTH`, `DAY` | Datum und Kalenderbestandteile |
+| `CONTAINS`, `STARTS_WITH`, `IS_DUPLICATE` | Textsuche und Prüfung doppelter Schlüssel |
+| `GEOMETRY`, `AREA`, `LENGTH`, `DISTANCE` | Geometrieprojektion und Messungen |
+| `INTERSECTS`, `WITHIN`, `DISJOINT`, `WITHIN_DISTANCE` | Räumliche Beziehungen und Umkreissuche |

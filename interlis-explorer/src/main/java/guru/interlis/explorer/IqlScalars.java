@@ -20,7 +20,7 @@ final class IqlScalars {
     // Small domains avoid a join. Larger CASE expressions grow linearly in comparisons per row.
     private static final int INLINE_ORDINALS = 8;
 
-    Computed enumerationOrder(Scope scope, EnumerationType type, String input) {
+    Computed enumerationOrder(Scope scope, EnumerationType type, String input, IqlSyntax.Expression expression) {
         var orders = scope.enumerationOrders.computeIfAbsent(input, ignored -> new java.util.LinkedHashMap<>());
         String existing = orders.get(type.id());
         if (existing != null) return new Computed(Kind.NUMBER, existing);
@@ -29,7 +29,9 @@ final class IqlScalars {
             if (IqlModel.selectable(type, i)) values.add(quote(type.values().get(i).path()));
         }
         if (values.isEmpty()) return new Computed(Kind.NUMBER, "NULL::VARCHAR");
-        if (values.size() <= INLINE_ORDINALS) {
+        // A value derived from grouped keys may only exist after aggregation.
+        // Its ordinal must be computed there too, outside the input relation.
+        if (values.size() <= INLINE_ORDINALS || !sql.bound.groups().isEmpty() && !(expression instanceof IqlSyntax.Path)) {
             var result = new StringBuilder("CASE ").append(input);
             for (int i = 0; i < values.size(); i++) {
                 result.append(" WHEN ").append(values.get(i)).append(" THEN ").append(i + 1);
@@ -230,7 +232,7 @@ final class IqlScalars {
         if (call.enumeration()) {
             var argument = call.arguments().getFirst();
             var input = sql.scalar(scope, sql.resolve(scope, argument), anchor(argument));
-            if (call.name().is("ENUM_ORDER")) return enumerationOrder(scope, sql.bound.orderings().get(call), input.sql());
+            if (call.name().is("ENUM_ORDER")) return enumerationOrder(scope, sql.bound.orderings().get(call), input.sql(), argument);
             return enumeration(call, input.sql());
         }
         if (!scope.filtering && !scope.caseKeys.isEmpty() && call.name().is("CASE") && !IqlSyntax.containsAggregate(call)) {
@@ -294,7 +296,7 @@ final class IqlScalars {
     }
 
     private String ordinal(Scope scope, EnumerationType type, IqlSyntax.Expression value) {
-        return "(" + enumerationOrder(scope, type, operand(scope, value)).sql() + ")::INTEGER";
+        return "(" + enumerationOrder(scope, type, operand(scope, value), value).sql() + ")::INTEGER";
     }
 
     String compare(Scope scope, IqlSyntax.Comparison comparison) {
