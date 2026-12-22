@@ -222,6 +222,9 @@ class IqlAssociationTest {
             assertEquals(List.of(List.of("15", "11", "2", "3"), List.of("NULL", "NULL", "0", "0")), rows(store, """
                     SELECT ELEMENT_SUM(\\subject->amount), ELEMENT_SUM(reviewer[Review][amount > 4]->amount),
                            ELEMENT_COUNT(reviewer[Review]->subject), ELEMENT_COUNT(\\subject) FROM Parent"""));
+            assertEquals(List.of(List.of("0", "1"), List.of("3", "1")), rows(store, """
+                    SELECT ELEMENT_COUNT(\\subject) AS n, COUNT(*) FROM Parent p
+                    GROUP BY ELEMENT_COUNT(p->reviewer[Review]) ORDER BY n"""));
             assertEquals(List.of(List.of("p1")), rows(store, """
                     SELECT TID(p) FROM Parent p WHERE EXISTS(\\subject[subject IS UNRESOLVED])
                     AND ALL(reviewer[Review] WHERE amount >= 4)"""));
@@ -263,5 +266,34 @@ class IqlAssociationTest {
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[Review]->|").contains("subject"));
         assertTrue(completionTexts(plan, "SELECT i->| FROM Parent p EXPAND p->reviewer[Review]->subject AS i")
                 .contains("title"));
+    }
+
+    @Test
+    void qualifiesASourceNamedLikeItsClassWithoutRequiringAnExplicitAlias() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("reviewer --", "Parent --"));
+        try (var store = open(plan, data().replace("<reviewer ", "<Parent "))) {
+            assertEquals(List.of(List.of("1")), rows(store, "SELECT ELEMENT_COUNT(Parent[Review]) FROM Parent"));
+            assertEquals(rows(store, "SELECT ELEMENT_COUNT(subject) FROM Parent"),
+                    rows(store, "SELECT ELEMENT_COUNT(Parent[Review]->subject) FROM Parent"));
+        }
+    }
+
+    @Test
+    void takesTheAssociationCardinalityIntoAccountForRepeatedLinksBetweenTheSamePair() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject -- {0..*}", "subject -- {1}")
+                .replace("END Review;", "CARDINALITY = {2}; END Review;"));
+        var xml = data().replace("</Data>", """
+                <Review i:tid="r2"><subject i:ref="i1"/><reviewer i:ref="p1"/></Review>
+                </Data>""");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("2", "2")), rows(store, """
+                    SELECT ELEMENT_COUNT(\\subject), ELEMENT_COUNT(reviewer[Review]->subject) FROM Parent"""));
+            assertEquals(List.of(List.of("r1", "i1"), List.of("r2", "i1")), rows(store, """
+                    SELECT TID(a), TID(i) FROM Parent EXPAND reviewer[Review]->subject AS i VIA Review AS a"""));
+            var role = rows(store, "SHOW RELATIONSHIPS Parent").stream()
+                    .filter(row -> row.getFirst().equals("subject")).findFirst().orElseThrow();
+            assertEquals("1", role.get(5));
+            assertEquals("2", role.get(13));
+        }
     }
 }

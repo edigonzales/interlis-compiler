@@ -156,7 +156,8 @@ class Iql2Test {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("count : 0..10;", "count : 0..10; scores : BAG OF 0..10; art : (red, blue);"));
         assertEquals(List.of("details"), completionTexts(plan, "SELECT INTERLIS.elementCount(|) FROM Item"));
-        assertEquals(List.of("items"), completionTexts(plan, "SELECT INTERLIS.objectCount(|) FROM Parent"));
+        assertEquals(List.of("items", "\\items", "parent[Link]"),
+                completionTexts(plan, "SELECT INTERLIS.objectCount(|) FROM Parent"));
         assertTrue(completionTexts(plan, "SELECT INTERLIS.objectCount(|) FROM Item").isEmpty());
         assertTrue(completionTexts(plan, "SELECT ELEMENT_COUNT(|) FROM Item").containsAll(List.of("details", "scores")));
         assertEquals(List.of("category"), completionTexts(plan, "SELECT art AS category, ENUM_ROOT(cat|) FROM Item"));

@@ -197,7 +197,8 @@ final class IqlPaths {
     }
 
     // Bind the owner first. A link exists independently of its other ends.
-    // EXISTS prevents duplicate source slots in damaged data from multiplying the link.
+    // Deduplicate only the attachment, never different link IDs. A correlated
+    // EXISTS here would first form the Cartesian product of owners and links.
     String links(Value value, boolean fields) {
         var role = value.role();
         String link = sql.alias();
@@ -215,12 +216,12 @@ final class IqlPaths {
                     + end + ".association_id = " + link + ".id AND " + end + ".slot = "
                     + roleSlot(role.association(), link + ".type_name", role.target()) + ") " + pos + " ON TRUE";
         }
-        return "SELECT " + columns + " FROM association " + link + ordering
-                + " WHERE " + link + ".type_name IN " + typeNames(sql.model.descendants(role.association()))
-                + " AND EXISTS (SELECT 1 FROM association_role " + source
-                + " WHERE " + source + ".association_id = " + link + ".id"
-                + " AND " + source + ".target_position = " + value.owner().position()
-                + " AND " + source + ".slot = " + roleSlot(role.association(), link + ".type_name", role.source()) + ")";
+        return "SELECT " + columns + " FROM association " + link
+                + " JOIN (SELECT DISTINCT association_id, slot, target_position FROM association_role) " + source
+                + " ON " + source + ".association_id = " + link + ".id" + ordering
+                + " WHERE " + source + ".target_position = " + value.owner().position()
+                + " AND " + link + ".type_name IN " + typeNames(sql.model.descendants(role.association()))
+                + " AND " + source + ".slot = " + roleSlot(role.association(), link + ".type_name", role.source());
     }
 
     String linkSummary(Scope scope, Value value) {

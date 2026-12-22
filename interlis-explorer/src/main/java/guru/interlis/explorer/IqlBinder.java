@@ -498,14 +498,14 @@ final class IqlBinder {
             case Test t -> new Key("IS", paths.get(t.path()), List.of(t.state(), t.negated()));
             case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
             case TextSearch t -> new Key("text", null, List.of(key(t.value(), paths), t.prefix(), t.text().value()));
-            case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).toList());
+            case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).map(BoundPath::semantic).toList());
             case All all -> new Key("ALL", paths.get(all.path()), all.test().signature());
             case Exists e -> new Key("EXISTS", paths.get(e.path()), e.test() == null ? List.of() : e.test().signature());
             case Intersects i -> new Key(i.operation(), paths.get(i.path()), i.box());
-            case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other())));
+            case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other()).semantic()));
             case WithinDistance w -> new Key("WITHIN_DISTANCE", paths.get(w.path()), List.of(w.x(), w.y(), w.radius()));
             case SpatialExists e -> new Key("spatialExists", null, List.of(e.source().name(), e.only(),
-                    e.alias().text(), e.expansions().stream().map(x -> List.of(paths.get(x.path()), x.optional(),
+                    e.alias().text(), e.expansions().stream().map(x -> List.of(paths.get(x.path()).semantic(), x.optional(),
                             x.alias().text(), x.link() == null ? "" : x.link().text(),
                             x.position() == null ? "" : x.position().text())).toList(), key(e.filter(), paths)));
         };
@@ -550,7 +550,11 @@ final class IqlBinder {
         int expansionIndex = -1;
         BoundFilter filter = null;
         boolean current = path.first().is("THIS");
-        boolean explicit = current || scope.aliases().containsKey(path.first().text());
+        // A source role can have the same name as its class (e.g. DMAV Grundstueck).
+        // A qualified source cannot be an index on the single implicit root object.
+        boolean qualifiedRoot = syntax.alias() == null && scope.implicit().equals(path.first().text())
+                && path.selectors().get(0) instanceof Qualification;
+        boolean explicit = current || !qualifiedRoot && scope.aliases().containsKey(path.first().text());
         if (explicit && path.selectors().containsKey(0)) throw path.first().error("Cannot select elements of an alias");
         var indices = new HashMap<Integer, PathIndex>();
         String root = explicit && !current ? path.first().text() : scope.implicit();

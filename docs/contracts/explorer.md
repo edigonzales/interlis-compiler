@@ -417,9 +417,11 @@ Ziel. Der Explorer wählt deshalb für `\Rolle` zuerst die Assoziationszeilen
 Vorkommen. Die Zuordnung zum Träger und der ursprüngliche Wertpfad
 bleiben im Cursor erhalten. Ein leerer Pfad bezeichnet eine selbständige
 Assoziation. Einbettungen behalten den gelieferten Wert am Einbettungspfad.
-Das Zählen der Links benötigt keinen Join auf die Zielobjekte.
-Die Qualifikation der Ausgangsrolle muss von Elementfiltern und Positionen
-abgegrenzt sein. Die bisherigen Regeln für `EXPAND … VIA` bleiben erhalten.
+Das Zählen der Links benötigt keinen Join auf die Zielobjekte. Der Join
+auf `association_role` verwendet die Assoziations-ID, den effektiven
+Rollenslot und die Objektposition des Besitzers. Nur identische Zuordnungen
+dieser drei Werte werden zusammengefasst. Zwei Links zwischen denselben
+Teilnehmern bleiben getrennt. Die Regeln für `EXPAND … VIA` bleiben erhalten.
 
 Die Qualifikation `Rolle[Assoziation]` bindet die effektive Ausgangsrolle.
 Bei einer mehrwertigen Beziehung bindet ein direkt folgendes anderes
@@ -432,3 +434,11 @@ Die Reihenfolge eines Links stammt aus dem konkreten Gegenende.
 Positionsauswahl, Filter, Aggregate und Expansion verwenden dieselbe
 Vorkommensidentität. Ein mehrdeutiger Positionszugriff hat keine
 Objektherkunft. Die Expansion erhält alle Vorkommen.
+
+Die gemeinsame Kardinalitätsberechnung gehört zur internen Modelllogik.
+Bei binären Beziehungen multipliziert sie die Kardinalität der Gegenrolle
+mit der Anzahl zulässiger Links pro Paar. Ein einzelner Teilnehmer einer
+n-ären Beziehung bestimmt keine eindeutige Kombination der übrigen Rollen.
+Die IQL-Erweiterung benötigt weder eine Änderung der öffentlichen
+Java-Signaturen noch der Compiler-Vertragsversion oder der
+Speicherprojektionen (Version 4).

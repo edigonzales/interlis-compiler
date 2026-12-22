@@ -86,7 +86,11 @@ final class IqlRelationships {
 
     Role participant(ObjectDescriptor owner, Role link, String name) {
         return roles(owner).stream().filter(r -> r.association().equals(link.association())
-                && link.source().equals(r.source()) && shortName(r.target()).equals(name)).findFirst().orElse(null);
+                && link.source().equals(r.source()) && shortName(r.target()).equals(name))
+                // An explicit traversal via a set of links preserves one end per link,
+                // even for a single-valued role and repeated links between the same pair.
+                .map(r -> new Role(r.association(), r.source(), r.target(), link.cardinality(), false))
+                .findFirst().orElse(null);
     }
 
     private boolean accepts(ObjectDescriptor owner, RoleSlot source) {

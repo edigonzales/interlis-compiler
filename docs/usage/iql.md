@@ -424,6 +424,11 @@ unauflösbarem oder typfremdem Zielende. Der Besitzer muss über die
 Ausgangsrolle eindeutig zuordenbar sein. `LEFT EXPAND` erhält den Besitzer
 auch ohne Link. `VIA` bleibt bei der Expansion von Teilnehmern verfügbar.
 
+Die Kardinalität der Assoziation selbst zählt mit. Erlaubt das Modell
+zwei Links für ein Teilnehmerpaar, kann `\subject` auch bei einer
+einwertigen Rolle mehrere Links liefern. Eine Expansion über
+`reviewer[Review]->subject` behält dann beide Zielvorkommen.
+
 Bei einwertigem Zugriff ist `i->\parent->note` direkt möglich.
 Mehrere Vorkommen bei einwertiger Navigation ergeben INVALID.
 Eingebettete Links haben den Basket des Trägers und keine eigene TID

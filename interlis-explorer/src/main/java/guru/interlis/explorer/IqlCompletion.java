@@ -608,6 +608,14 @@ final class IqlCompletion {
         var roles = model.roles(effective);
         for (var role : roles) {
             String name = shortName(role.target());
+            boolean navigable = (role.multiple() ? model.collectionTarget(role) : model.target(role)).isPresent()
+                    && model.attribute(effective, name).isEmpty()
+                    && roles.stream().filter(other -> shortName(other.target()).equals(name)).count() == 1;
+            var type = new IqlBinder.Type(QueryCursor.Kind.VALUE, null, null, role, null);
+            boolean intermediate = !role.multiple() && kind != Argument.STRUCTURES && kind != Argument.ROLE_TARGETS;
+            if (navigable && (kind == Argument.ANY || kind.accepts(model, type) || intermediate)) {
+                suggest(name, descriptions.description(role));
+            }
             var link = model.relationships.linkFor(effective, role);
             if (link != null) {
                 var linkType = new IqlBinder.Type(QueryCursor.Kind.VALUE, null, null, link, null);
@@ -617,14 +625,6 @@ final class IqlCompletion {
                     if (model.relationships.links(effective, name).size() == 1) suggest("\\" + name, detail);
                     suggest(model.relationships.qualifiedPath(effective, link), detail);
                 }
-            }
-            boolean navigable = (role.multiple() ? model.collectionTarget(role) : model.target(role)).isPresent()
-                    && model.attribute(effective, name).isEmpty()
-                    && roles.stream().filter(other -> shortName(other.target()).equals(name)).count() == 1;
-            var type = new IqlBinder.Type(QueryCursor.Kind.VALUE, null, null, role, null);
-            boolean intermediate = !role.multiple() && kind != Argument.STRUCTURES && kind != Argument.ROLE_TARGETS;
-            if (navigable && (kind == Argument.ANY || kind.accepts(model, type) || intermediate)) {
-                suggest(name, descriptions.description(role));
             }
         }
     }
