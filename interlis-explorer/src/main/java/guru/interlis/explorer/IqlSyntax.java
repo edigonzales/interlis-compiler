@@ -69,7 +69,9 @@ final class IqlSyntax {
             return null;
         }
     }
-    record Literal(Token token, LiteralKind kind, Object value) implements Expression {}
+    record Literal(Token token, LiteralKind kind, Object value, Path unit) implements Expression {
+        Literal(Token token, LiteralKind kind, Object value) { this(token, kind, value, null); }
+    }
     record Test(Path path, State state, boolean negated) implements Predicate {}
     record ClassTest(Path object, Path type, boolean only, boolean negated) implements Predicate {}
     record Duplicate(List<Path> fields) implements Predicate {}
@@ -89,7 +91,7 @@ final class IqlSyntax {
     record SpatialRelation(Path path, Path other, String operation) implements Predicate {}
     record Point(double x, double y) {}
     record Measurement(Token name, Path path, Point point) implements Expression {}
-    record WithinDistance(Path path, Token anchor, double x, double y, double radius) implements Predicate {}
+    record WithinDistance(Path path, Token anchor, double x, double y, double radius, Path unit) implements Predicate {}
     enum Aggregate { COUNT, COUNT_IF, MIN, MAX, SUM, AVG }
     record Arithmetic(Token operator, Expression left, Expression right, int scale) implements Expression {}
 
@@ -579,14 +581,15 @@ final class IqlSyntax {
         Token anchor = peek();
         Point point = point();
         require(",");
-        var literal = numericLiteral();
+        var literal = requireLiteral();
+        if (literal.kind() != LiteralKind.NUMBER) throw literal.token().error("Expected a number");
         Token radiusToken = literal.token();
         var exact = (BigDecimal) literal.value();
         double radius = exact.doubleValue();
         if (!Double.isFinite(radius)) throw radiusToken.error("Radius must be finite");
         if (exact.signum() < 0) throw radiusToken.error("Radius must be non-negative");
         require(")");
-        return new WithinDistance(path, anchor, point.x(), point.y(), radius);
+        return new WithinDistance(path, anchor, point.x(), point.y(), radius, literal.unit());
     }
 
     private Point point() {
@@ -608,6 +611,7 @@ final class IqlSyntax {
 
     private Literal numericLiteral() {
         var value = requireLiteral();
+        if (value.unit() != null) throw value.unit().first().error("A unit is not allowed here");
         if (value.kind() != LiteralKind.NUMBER) throw value.token().error("Expected a number");
         return value;
     }
@@ -723,6 +727,14 @@ final class IqlSyntax {
     }
 
     private Literal literal() {
+        var value = unqualifiedLiteral();
+        if (value == null || value.kind() != LiteralKind.NUMBER || !take("[")) return value;
+        var unit = qualifiedName();
+        require("]");
+        return new Literal(value.token(), value.kind(), value.value(), unit);
+    }
+
+    private Literal unqualifiedLiteral() {
         Token token = peek();
         if (take(":")) {
             var name = word();

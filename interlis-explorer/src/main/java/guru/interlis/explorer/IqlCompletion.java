@@ -117,6 +117,15 @@ final class IqlCompletion {
             return List.copyOf(matches.values());
         }
         if (at(cursor - 2, "ELEMENT_COUNT") && at(cursor - 1, "(")) suggest("DISTINCT", "Distinct scalar values");
+        int unit = cursor;
+        while (unit >= 2 && at(unit - 1, ".") && wordAt(unit - 2)) unit -= 2;
+        if (at(unit - 1, "[") && unit >= 2 && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
+            String qualifier = unit == cursor ? "" : tokens.get(unit).text() + ".";
+            for (var name : model.units().keySet()) {
+                if (name.startsWith(qualifier)) suggest(name.substring(qualifier.length()), "Unit");
+            }
+            return List.copyOf(matches.values());
+        }
         Prefix prefix = prefix();
         if (at(statement, "SHOW")) {
             if (cursor == statement + 1) {
@@ -194,6 +203,11 @@ final class IqlCompletion {
                 }
             }
             if (bracket >= 0 && at(cursor - 1, "[")) {
+                var value = attributeType(visible, before(bracket).qualifiers());
+                if (value instanceof guru.interlis.model.CoordinateType coord && !coord.multiCoordinate()) {
+                    for (int i = 1; i <= coord.dimensions(); i++) suggest(Integer.toString(i), "Coordinate axis");
+                    return List.copyOf(matches.values());
+                }
                 var current = visible.getLast();
                 if (visible.size() < 2 || !current.alias().equals("THIS")) return List.of();
                 var path = before(bracket);

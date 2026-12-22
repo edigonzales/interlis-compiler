@@ -236,7 +236,7 @@ condition   = NOT "(" predicate ")" | operand
               | (INTERSECTS | WITHIN | DISJOINT) "(" path "," spatialTarget ")"
               | WITHIN_DISTANCE "(" path "," POINT "(" x "," y ")" "," radius ")"
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
-literal     = text | number | "#true" | "#false" | "#" qualifiedName | ":" name
+literal     = text | number ["[" qualifiedName "]"] | "#true" | "#false" | "#" qualifiedName | ":" name
 ```
 
 Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
@@ -257,6 +257,17 @@ LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 32’768 UTF-16-Codeeinheiten, 1’024 Tokens, 16 Pfadsegmente und 16
 Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
 sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
+
+## Koordinaten und Einheiten
+
+`Geometrie[1]` bis `Geometrie[3]` wählen eine im COORD-Typ
+vorhandene Achse. MULTICOORD, FIRST und LAST sind hier unzulässig.
+Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
+`sourceValue()` liefert die vollständige Originalkoordinate.
+Numerische Literale und Parameter erlauben eine Einheit, etwa
+`Flaechenmass > :minimum [Units.m2]`. Ein Kurzname muss eindeutig sein.
+IQL rechnet keine Einheiten um. Der Radius von WITHIN_DISTANCE verwendet
+Meter. Positionen, LIMIT und Rundungsstellen bleiben einheitenlos.
 
 ## Mengen zählen
 

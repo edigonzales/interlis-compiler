@@ -53,7 +53,12 @@ final class IqlSql {
     record Identity(String typeName, String objectTable, String associationPath) {}
 
     record Value(TypeDescriptor type, String raw, String position, SqlText path, IqlSyntax.Token token,
-                         IqlModel.Role role, Row owner) implements Binding {}
+                         IqlModel.Role role, Row owner, String ordinate) implements Binding {
+        Value(TypeDescriptor type, String raw, String position, SqlText path, IqlSyntax.Token token,
+              IqlModel.Role role, Row owner) {
+            this(type, raw, position, path, token, role, owner, null);
+        }
+    }
 
     record Position(String sql, String state) implements Binding {
         Position(String sql) { this(sql, "NULL"); }
@@ -482,7 +487,7 @@ final class IqlSql {
             }
         } else if (value.type() instanceof GeometryType || value.type() instanceof CoordinateType) {
             table = geometryTable(scope, value);
-        } else if (kind(value.type()) != null) {
+        } else if (value.ordinate() == null && kind(value.type()) != null) {
             table = scalarTable(scope, value);
             if (IqlBinder.temporal(kind(value.type()))) {
                 checks = " WHEN " + table + ".text_value IS NOT NULL AND " + scalar(scope, value).sql() + " IS NULL THEN 'INVALID'";
@@ -558,6 +563,7 @@ final class IqlSql {
     }
 
     Scalar scalar(Scope scope, Value value) {
+        if (value.ordinate() != null) return new Scalar(Kind.NUMBER, value.ordinate());
         Kind kind = kind(value.type());
         if (kind == null) throw value.token().error("Expected a scalar attribute");
         String table = scalarTable(scope, value);

@@ -1,5 +1,6 @@
 package guru.interlis.explorer;
 
+import guru.interlis.model.CoordinateType;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.PathIndex;
 import guru.interlis.model.ReferenceType;
@@ -69,6 +70,17 @@ final class IqlPaths {
     Binding indexed(Scope scope, Value field, PathIndex index) {
         if (index == null) return field;
         var key = new IndexKey(field.owner(), field.path(), field.role(), index);
+        if (field.type() instanceof CoordinateType coordinate) {
+            return scope.indexed.computeIfAbsent(key, ignored -> {
+                var type = IqlModel.axis(coordinate, index, field.token());
+                int offset = index.position().orElseThrow().intValueExact() - 1;
+                String number = text(field.raw(), "$[1][" + offset + "][1]");
+                String table = sql.alias();
+                scope.pathJoin(" LEFT JOIN LATERAL (" + IqlNumbers.ordinate(number) + ") " + table + " ON TRUE");
+                return new Value(type, field.raw(), field.position(), field.path(), field.token(),
+                        null, field.owner(), table + ".ordinate");
+            });
+        }
         return scope.indexed.computeIfAbsent(key, ignored -> field.role() == null
                 ? listElement(scope, field, index) : orderedTarget(scope, field, index));
     }

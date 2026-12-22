@@ -7,6 +7,9 @@ import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.DomainSymbol;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.GeometryType;
+import guru.interlis.model.CoordinateType;
+import guru.interlis.model.NumericType;
+import guru.interlis.model.PathIndex;
 import guru.interlis.model.Origin;
 import guru.interlis.model.QualifiedName;
 import guru.interlis.model.ReferenceType;
@@ -388,6 +391,53 @@ final class IqlModel {
             case AREA, SURFACE, MULTIAREA, MULTISURFACE -> true;
             case POLYLINE, MULTIPOLYLINE -> false;
         };
+    }
+
+    static NumericType axis(CoordinateType coordinate, PathIndex index, IqlSyntax.Token token) {
+        var position = index.position().orElse(java.math.BigInteger.ZERO);
+        if (coordinate.multiCoordinate() || position.signum() <= 0 || position.bitLength() > 2
+                || position.intValue() > coordinate.dimensions()) {
+            throw token.error("Expected a single COORD and a numeric axis from 1 to " + coordinate.dimensions());
+        }
+        return new NumericType(new TypeId(coordinate.id().value() + "[" + position + "]"),
+                coordinate.origin(), coordinate.axes().get(position.intValue() - 1));
+    }
+
+    java.util.Map<String, SymbolId> units() {
+        var result = new java.util.TreeMap<String, SymbolId>();
+        var graph = plan.schema().semanticGraph();
+        graph.qualifiedNames().forEach((name, ids) -> {
+            for (var id : ids) {
+                if (graph.symbol(id).orElseThrow() instanceof UnitSymbol unit) {
+                    var parts = name.segments();
+                    var shortName = unit.bindingName().orElse(parts.getLast());
+                    var prefix = String.join(".", parts.subList(0, parts.size() - 1));
+                    result.put(prefix + "." + shortName, id);
+                }
+            }
+        });
+        for (var symbol : graph.symbols()) {
+            if (symbol instanceof UnitSymbol && symbol.origin() instanceof Origin.PredefinedOrigin builtin) {
+                result.put(builtin.key(), symbol.id());
+            }
+        }
+        return result;
+    }
+
+    SymbolId unit(IqlSyntax.Path path) {
+        var units = units();
+        String name = path.name();
+        if (units.containsKey(name)) return units.get(name);
+        if (path.segments().size() == 1) {
+            if (!context.isEmpty() && units.containsKey(context.getFirst() + "." + name)) {
+                return units.get(context.getFirst() + "." + name);
+            }
+            var matches = units.entrySet().stream().filter(e -> e.getKey().endsWith("." + name))
+                    .map(java.util.Map.Entry::getValue).distinct().toList();
+            if (matches.size() == 1) return matches.getFirst();
+            if (!matches.isEmpty()) throw path.last().error("Ambiguous unit " + name);
+        }
+        throw path.last().error("Unknown unit " + name);
     }
 
     boolean metricUnit(SymbolId id, boolean area) {

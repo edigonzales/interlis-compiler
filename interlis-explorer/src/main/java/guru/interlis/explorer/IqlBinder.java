@@ -19,7 +19,13 @@ import static guru.interlis.explorer.IqlSyntax.*;
 final class IqlBinder {
     enum Metric { METRES, SQUARE_METRES }
 
-    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric) {
+    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric, SymbolId literalUnit) {
+        Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric) {
+            this(kind, value, row, role, metric, null);
+        }
+        SymbolId unit() {
+            return value instanceof NumericType number ? number.range().unit().orElse(null) : literalUnit;
+        }
         static Type object(ObjectDescriptor type) { return new Type(Kind.OBJECT, null, type, null, null); }
         static Type computed(Kind kind) { return new Type(kind, null, null, null, null); }
         static Type attribute(TypeDescriptor type) { return new Type(kindOf(type), type, null, null, null); }
@@ -314,7 +320,7 @@ final class IqlBinder {
         if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
         if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT), null,
                 c.arguments().stream().map(arg -> key(arg, paths)).toList());
-        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value()));
+        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value(), l.unit() == null ? "" : l.unit().name()));
         if (expression instanceof Arithmetic a) {
             return new Key(a.operator().text().toUpperCase(Locale.ROOT), null, a.right() == null
                     ? List.of(key(a.left(), paths), a.scale()) : List.of(key(a.left(), paths), key(a.right(), paths)));
@@ -397,6 +403,11 @@ final class IqlBinder {
                 case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
             if (path.selectors().get(i) instanceof PositionSelector position) {
+                if (type.value() instanceof CoordinateType coordinate) {
+                    type = Type.attribute(IqlModel.axis(coordinate, position.index(), token));
+                    indices.put(steps.size() - 1, position.index());
+                    continue;
+                }
                 boolean ordered = type.role() == null ? type.value() instanceof CollectionType collection
                         && collection.collectionKind() == CollectionKind.LIST
                         : type.role().multiple() && type.role().target().role().ordered();
@@ -425,8 +436,8 @@ final class IqlBinder {
 
     private Type numeric(Scope scope, Expression expression) {
         if (expression instanceof Literal l) {
-            bindLiteral(l, Type.computed(Kind.NUMBER));
-            return Type.computed(Kind.NUMBER);
+            if (bindLiteral(l, null) != Kind.NUMBER) throw l.token().error("Arithmetic requires numbers");
+            return literalType(l);
         }
         var type = checkScalar(scope, expression);
         if (type.kind() != Kind.NUMBER) throw anchor(expression).error("Arithmetic requires numbers");
@@ -469,8 +480,8 @@ final class IqlBinder {
             var left = numeric(scope, a.left());
             if (a.right() == null) return left;
             var right = numeric(scope, a.right());
-            if (a.left() instanceof Literal) return right;
-            if (!(a.right() instanceof Literal)) validateComparison(left, right, a.operator());
+            if (a.left() instanceof Literal l && l.unit() == null) return right;
+            if (!(a.right() instanceof Literal l) || l.unit() != null) validateComparison(left, right, a.operator());
             return left;
         }
         if (expression instanceof Path p) return path(scope, p);
@@ -643,6 +654,9 @@ final class IqlBinder {
                 }
             }
             case Comparison c -> {
+                if (c.left() instanceof Literal x && c.right() instanceof Literal y && x.unit() != null && y.unit() != null) {
+                    validateComparison(literalType(x), literalType(y), c.operator());
+                }
                 Type left = c.left() instanceof Literal ? null : checkScalar(scope, c.left());
                 Type right = c.right() instanceof Literal ? null : checkScalar(scope, c.right());
                 if (left != null && right != null) validateComparison(left, right, c.operator());
@@ -691,7 +705,12 @@ final class IqlBinder {
                 geometry(scope, relation.other());
             }
             case Measurement m -> throw m.name().error("Expected a comparison with the measurement");
-            case WithinDistance distance -> geometry(scope, distance.path());
+            case WithinDistance distance -> {
+                geometry(scope, distance.path());
+                if (distance.unit() != null && !model.metricUnit(model.unit(distance.unit()), false)) {
+                    throw distance.unit().last().error("WITHIN_DISTANCE requires metres");
+                }
+            }
             case Path p -> {
                 if (path(scope, p).kind() != Kind.BOOLEAN) throw p.last().error("Expected a Boolean expression");
             }
@@ -714,6 +733,10 @@ final class IqlBinder {
         return type;
     }
 
+    private Type literalType(Literal literal) {
+        return new Type(Kind.NUMBER, null, null, null, null, literal.unit() == null ? null : model.unit(literal.unit()));
+    }
+
     private Kind bindLiteral(Literal literal, Type expected) {
         return bindLiteral(literal, expected, null);
     }
@@ -730,6 +753,10 @@ final class IqlBinder {
             case ENUMERATION -> Kind.ENUMERATION;
         };
         if (expected != null && kind != expected.kind()) throw token.error("Literal has an incompatible type");
+        if (literal.unit() != null) {
+            var quantity = literalType(literal);
+            if (expected != null) validateComparison(expected, quantity, literal.unit().last());
+        }
         Object value = kind == Kind.ENUMERATION ? literal.value().toString() : literal.value();
         try {
             if (kind == Kind.NUMBER) value = IqlNumbers.plain((java.math.BigDecimal) value);
@@ -799,6 +826,16 @@ final class IqlBinder {
     }
 
     private void validateComparison(Type leftBinding, Type rightBinding, Token operator) {
+        if (leftBinding.literalUnit() != null || rightBinding.literalUnit() != null) {
+            var quantity = leftBinding.literalUnit() != null ? leftBinding : rightBinding;
+            var other = quantity == leftBinding ? rightBinding : leftBinding;
+            if (quantity.unit().equals(other.unit()) || other.metric() != null
+                    && model.metricUnit(quantity.unit(), other.metric() == Metric.SQUARE_METRES)) return;
+            if (other.unit() != null && model.hasDeclaredUnitConversion(quantity.unit(), other.unit())) {
+                throw operator.error("Comparing these quantities requires unit conversion");
+            }
+            throw operator.error("Expected matching units");
+        }
         if (leftBinding.metric() != null || rightBinding.metric() != null) {
             if (leftBinding.metric() == rightBinding.metric()) return;
             var measurement = leftBinding.metric() != null ? leftBinding : rightBinding;

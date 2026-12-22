@@ -476,8 +476,8 @@ class DuckDbStoreTest {
                         line3 : POLYLINE WITH (STRAIGHTS) VERTEX P3;
                         points :"""));
         var xml = Files.readString(fixture("geometry.xtf")).replace("<points>", """
-                <point><g:coord><g:c1>1</g:c1><g:c2>2</g:c2></g:coord></point>
-                <point3><g:coord><g:c1>1</g:c1><g:c2>2</g:c2><g:c3>3.25</g:c3></g:coord></point3>
+                <point><g:coord><g:c1>1.00</g:c1><g:c2>2</g:c2></g:coord></point>
+                <point3><g:coord><g:c1>1.00E0</g:c1><g:c2>2</g:c2><g:c3>3.25</g:c3></g:coord></point3>
                 <line3><g:polyline>
                   <g:coord><g:c1>1</g:c1><g:c2>2</g:c2><g:c3>3.25</g:c3></g:coord>
                   <g:coord><g:c1>4</g:c1><g:c2>5</g:c2><g:c3>6.75</g:c3></g:coord>
@@ -486,6 +486,17 @@ class DuckDbStoreTest {
         try (var store = DuckDbStore.open(file, plan);
              var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
             store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var cursor = store.query("SELECT point[1], point3[3] FROM Item WHERE point[2] == 2 AND point3[1] == 1",
+                     QueryOptions.defaults(), RUN)) {
+            assertTrue(cursor.next());
+            assertEquals("1", cursor.getDecimal(0).toPlainString());
+            assertEquals("3.25", cursor.getDecimal(1).toPlainString());
+            assertInstanceOf(TransferGeometry.class, cursor.sourceValue(1).orElseThrow());
+        }
+        for (var axis : List.of("point3[4]", "point[FIRST]", "points[1]")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + axis + " FROM Item", 5));
         }
         try (var store = DuckDbStore.openReadOnly(file, plan);
              var cursor = store.query("SELECT point, point3, line3, points, traces, shape, shapes FROM Item",

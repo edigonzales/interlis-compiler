@@ -70,6 +70,13 @@ class IqlTypedComparisonTest {
         assertComparisonError(plan, "AREA(shape) == length", "matching units (m or m²). Left operand [m²], right operand [m]");
         assertComparisonError(plan, "lengthKm == DISTANCE(shape, POINT(0,0))", "matching units");
         assertComparisonError(plan, "length == duration", "matching units");
+        Iql.compile(plan, SELECT + "area > 2 [TypedComparison.m2] AND length + 1 [INTERLIS.m] > 2 [m]", 10);
+        for (var unit : List.of("km", "INTERLIS.s", "unknown")) {
+            String input = SELECT + "length > 2 [" + unit + "]";
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, input, 10));
+            assertEquals(unit.substring(unit.lastIndexOf('.') + 1), input.substring(error.start(), error.end()));
+            if (unit.equals("km")) assertTrue(error.getMessage().contains("requires unit conversion"));
+        }
         assertComparisonError(plan, "length == lengthKm", "requires unit conversion");
         assertComparisonError(plan, "unitless == length", "matching units");
         assertComparisonError(plan, "primaryState == unrelatedState", "related enumeration types");
