@@ -8,6 +8,8 @@ import guru.interlis.compiler.ModelSelector;
 import guru.interlis.compiler.SourceSet;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
+import guru.interlis.model.PathExpression;
+import guru.interlis.model.PathStep;
 import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRevision;
 import guru.interlis.source.SourceText;
@@ -428,6 +430,37 @@ class IqlTest {
             assertTrue(rows.next());
             assertTrue(rows.occurrence(0).orElseThrow().valuePath().contains("/1/"));
         }
+    }
+
+    @Test
+    void distinguishesAssociationOccurrencesFromReachableEndpoints() throws Exception {
+        var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili")).replace("  END Data;", """
+                    CONSTRAINTS OF Parent =
+                      MANDATORY CONSTRAINT INTERLIS.objectCount(\\subject) >= 0;
+                      MANDATORY CONSTRAINT INTERLIS.objectCount(reviewer[Review]->subject) >= 0;
+                    END;
+                  END Data;"""));
+        var steps = plan.schema().semanticGraph().expressions().stream()
+                .filter(PathExpression.class::isInstance).map(PathExpression.class::cast)
+                .flatMap(p -> p.path().steps().stream()).toList();
+        var access = steps.stream().filter(PathStep.AssociationAccessStep.class::isInstance)
+                .map(PathStep.AssociationAccessStep.class::cast).findFirst().orElseThrow();
+        var source = steps.stream().filter(PathStep.AssociationSourceStep.class::isInstance)
+                .map(PathStep.AssociationSourceStep.class::cast).findFirst().orElseThrow();
+        var endpoint = steps.stream().filter(PathStep.RoleStep.class::isInstance)
+                .map(PathStep.RoleStep.class::cast).findFirst().orElseThrow();
+        assertTrue(access.associationObject());
+        assertEquals(access.association(), source.association());
+        assertEquals(access.sourceRole(), source.sourceRole());
+        assertEquals(access.targetRole(), endpoint.target());
+
+        var file = loadText(plan, Files.readString(fixture("relations-demo.xtf")).replace("</Data>", """
+                <Review i:tid="r2"><subject i:ref="lost"/><reviewer i:ref="p1"/></Review>
+                </Data>"""));
+        assertEquals(List.of("r1", "r2"), values(file, plan,
+                "SELECT TID(r) FROM Review r WHERE TID(r->reviewer) == \"p1\""));
+        assertEquals(List.of("r1"), values(file, plan,
+                "SELECT TID(r) FROM Parent p EXPAND p->subject AS i VIA Review AS r"));
     }
 
     @Test

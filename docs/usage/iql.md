@@ -405,6 +405,12 @@ Links stellen ihre Attribute bereit. Der Assoziationsname muss zur Rolle
 passen. Bei geordneten Rollen folgt `AT pos` nach dem Linkalias.
 Ohne Treffer erhält LEFT EXPAND den Besitzer und lässt beide Aliase leer.
 
+Die INTERLIS-Modellpfade `\subject` und `reviewer[Review]->subject` sind
+in IQL noch nicht freigegeben. Für die Inspektion aller Links verwende
+`FROM Review`. Mit `EXPAND … VIA` erhältst du die Links zu erreichbaren
+Zielen. Der [Vergleich der Pfade](../contracts/explorer.md#assoziationspfade)
+zeigt, wann sich die Ergebnisse unterscheiden.
+
 ## Aufzählungen
 
 Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.

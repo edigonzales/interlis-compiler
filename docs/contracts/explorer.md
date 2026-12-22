@@ -375,3 +375,41 @@ ausgewertet. Die Anzahl fehlender Werte ergibt sich als Differenz zur
 Grundgesamtheit. Die Aufzählungsstatistik zählt zuerst vollständige
 Wertpfade und verteilt die Häufigkeiten auf die gültigen Modellknoten.
 Diese Berechnungen benötigen weder weitere Tabellen noch einen Store-Umbau.
+
+## Assoziationspfade
+
+Die Modellpfade wurden in Kopien von RelationsDemo und
+DMAV_Grundstuecke_V1_1 mit je zwei zusätzlichen Bedingungen der Form
+`MANDATORY CONSTRAINT INTERLIS.objectCount(Pfad) >= 0;` beim Besitzer
+geprüft. Der Compiler bindet unterschiedliche Schritte.
+
+| Ausgangspunkt | Assoziationsvorkommen | Auswahl über die Ausgangsrolle bis zum Ziel |
+|---|---|---|
+| Parent | `\items` | `parent[Link]->items` |
+| Grundstueck | `\Liegenschaft` | `Grundstueck[GrundstueckLiegenschaft]->Liegenschaft` |
+
+Im ersten Fall bindet der Compiler einen `AssociationAccessStep` mit
+`associationObject=true`. Im zweiten Fall folgt auf den
+`AssociationSourceStep` ein `RoleStep`. Assoziation und Ausgangsrolle stimmen
+in beiden Formen überein. Die Ausgangsrolle ist wesentlich, wenn dieselbe
+Klasse mehrfach an der Beziehung teilnimmt. Bei n-ären Beziehungen lässt
+sich die Kardinalität des gesamten Pfads nicht aus der Zielrolle allein ableiten.
+
+In Sauge ergaben diese IQL-Abfragen nach Sortierung dieselben 1’458
+Paare einschliesslich Mehrfachvorkommen. Zwei Grundstücke hatten mehrere
+Liegenschaften. Kein Rollenende war unaufgelöst.
+
+```sql
+SELECT Grundstueck, Liegenschaft FROM GrundstueckLiegenschaft
+
+SELECT TID(g), TID(l) FROM Grundstueck g
+EXPAND g->Liegenschaft AS l VIA GrundstueckLiegenschaft AS link
+```
+
+Eine Gegenprobe mit zwei Review-Links desselben Besitzers, davon einem
+unauflösbaren Ziel, ergibt zwei Assoziationsvorkommen und ein erreichbares
+Ziel. Deshalb bleiben beide Modellpfade vorerst ausserhalb der IQL.
+Eine Freigabe setzt eine eigene Bindung für Linkvorkommen voraus, die auch
+fehlende Ziele, vererbte Rollen und mehrdeutige Teilnehmer abbildet.
+Eckige Klammern müssen dabei eindeutig von Elementfiltern und Positionen
+abgegrenzt sein. Die bisherigen Regeln für `EXPAND … VIA` bleiben erhalten.
