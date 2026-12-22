@@ -54,7 +54,7 @@ final class IqlBinder {
 
     record LiteralValue(Kind kind, Object value) {}
     record Key(String function, BoundPath path, List<?> arguments) {}
-    record Ordering(Expression expression, int projection, boolean descending) {}
+    record Ordering(Expression expression, int projection, boolean descending, EnumerationType enumeration) {}
     record BoundExpression(Expression expression, Type type, Token anchor, boolean aggregate, int weight) {}
     record Projection(Selection selection, BoundExpression value, boolean geometry) {
         Type type() { return value.type(); }
@@ -274,13 +274,11 @@ final class IqlBinder {
             if (match < 0) expression = aliases(scope, expression, columns, Clause.ORDER);
             Type type = match >= 0 ? columns.get(match).type() : checkScalar(scope, expression);
             if (!type.scalar()) throw anchor(expression).error("ORDER BY requires a scalar value");
-            if (type.kind() == Kind.ENUMERATION && !grouped) {
-                throw anchor(expression).error("Use ENUM_ORDER to sort by model position");
-            }
             if (match < 0 && !groups.isEmpty() && !groupedSort(expression, groups)) {
                 throw anchor(expression).error("ORDER BY requires a grouping key or SELECT alias");
             }
-            order.add(new Ordering(expression, match, sort.descending()));
+            order.add(new Ordering(expression, match, sort.descending(),
+                    type.value() instanceof EnumerationType enumeration ? enumeration : null));
         }
         return new Bound(query, catalog, source, root, columns, paths, literals, orderings, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());

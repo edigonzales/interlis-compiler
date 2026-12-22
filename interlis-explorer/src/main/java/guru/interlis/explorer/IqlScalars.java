@@ -20,7 +20,7 @@ final class IqlScalars {
     // Small domains avoid a join. Larger CASE expressions grow linearly in comparisons per row.
     private static final int INLINE_ORDINALS = 8;
 
-    private Computed enumerationOrder(Scope scope, EnumerationType type, String input) {
+    Computed enumerationOrder(Scope scope, EnumerationType type, String input) {
         var orders = scope.enumerationOrders.computeIfAbsent(input, ignored -> new java.util.LinkedHashMap<>());
         String existing = orders.get(type.id());
         if (existing != null) return new Computed(Kind.NUMBER, existing);

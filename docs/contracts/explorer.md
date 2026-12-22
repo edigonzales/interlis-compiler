@@ -254,7 +254,11 @@ Blätter und bei `ALL OF` auch innere Knoten erhalten fortlaufende Positionen
 ab 1. Für kleine Aufzählungen erzeugt der SQL-Generator einen CASE-Ausdruck,
 für grössere eine eindeutige VALUES-Relation mit LEFT JOIN. Die Zuordnung
 bleibt in der jeweiligen Abfrage und wird bei wiederholtem Zugriff auf
-dieselbe Skalarspalte geteilt. Die Modellposition ist funktional vom
+dieselbe Skalarspalte geteilt. Bei explizitem ORDER BY verwendet auch der direkte Aufzählungswert diese
+Position, einschliesslich ungeordneter und zirkulärer Aufzählungen.
+Die frühere alphabetische Sortierung gruppierter Aufzählungen entfällt.
+Die Zulässigkeit von Vergleichen bleibt unverändert.
+Die Modellposition ist funktional vom
 Gruppenschlüssel abhängig und teilt keine Gruppe. Ein unbekannter Wert hat
 keine Position. An der Speicherung und am Transferplan ändert sich nichts.
 

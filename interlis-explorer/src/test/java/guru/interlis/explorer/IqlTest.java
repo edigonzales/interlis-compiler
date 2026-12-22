@@ -668,6 +668,10 @@ class IqlTest {
         assertEquals(List.of("1", "2", "4", "5"), values(file, plan, """
                 SELECT ENUM_ORDER(cover) AS rank FROM Item WHERE DEFINED(cover) ORDER BY rank
                 """));
+        assertEquals(List.of("road.main", "road.side.north", "road.bridge", "roads"), values(file, plan,
+                "SELECT cover FROM Item WHERE DEFINED(cover) GROUP BY cover ORDER BY cover"));
+        assertEquals(values(file, plan, "SELECT node FROM Item ORDER BY ENUM_ORDER(node) DESC"),
+                values(file, plan, "SELECT node FROM Item ORDER BY node DESC"));
         assertEquals(List.of("1", "3"), values(file, plan,
                 "SELECT ENUM_ORDER(node) FROM Item WHERE node IN #road"));
         assertEquals(java.util.Collections.singletonList(null), values(file, plan,
@@ -785,6 +789,14 @@ class IqlTest {
                 <Item i:tid="foreign"><art>other</art></Item>
                 </Data>
                 """));
+        assertEquals(List.of("z", "x", "a", "a", "other"), values(file, plan,
+                "SELECT art FROM Item WHERE DEFINED(art) ORDER BY art, TID(THIS)"));
+        assertEquals(List.of("z", "x", "a", "other"), values(file, plan,
+                "SELECT art AS category, COUNT(*) FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY category"));
+        assertEquals(List.of("a", "x", "z", "other"), values(file, plan,
+                "SELECT DISTINCT art FROM Item WHERE DEFINED(art) ORDER BY art DESC"));
+        assertEquals(List.of("z", "x", "a", "other"), values(file, plan,
+                "SELECT DISTINCT COALESCE(art, #x) AS category FROM Item ORDER BY category"));
         assertEquals(List.of("z", "x", "a", "other"), values(file, plan, """
                 SELECT art, COUNT(*) FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY ENUM_ORDER(art)
                 """));
@@ -827,6 +839,8 @@ class IqlTest {
                 "SELECT COUNT(*) FROM Item WHERE priority < #low AND priority BETWEEN #high AND #medium"));
         assertEquals(List.of("0"), values(file, plan,
                 "SELECT COUNT(*) FROM Item WHERE priority NOT BETWEEN #high AND #low"));
+        assertEquals(List.of("autumn"), values(file, plan,
+                "SELECT season FROM Item WHERE DEFINED(season) ORDER BY season, priority"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT season > #winter FROM Item", 5));
         assertEquals(List.of("4"), values(file, plan, "SELECT ENUM_ORDER(season) FROM Item WHERE DEFINED(season)"));
         assertEquals(List.of("1"), values(file, plan, "SELECT ENUM_ORDER(priority) FROM Item WHERE DEFINED(priority)"));

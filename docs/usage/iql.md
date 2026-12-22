@@ -106,7 +106,7 @@ USING Hazard_Mapping_LV95_V1_3.hazard_mapping
 SELECT h->hazard_level, COUNT(*) AS Anzahl
 FROM hazard_area h
 GROUP BY ALL
-ORDER BY ENUM_ORDER(h->hazard_level)
+ORDER BY h->hazard_level
 ```
 
 Ein unbekannter Kurzname im Kontext führt zur Diagnose, auch wenn er
@@ -791,7 +791,13 @@ undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
 
 ### Nach Modellreihenfolge sortieren
 
-`ENUM_ORDER(pfad)` liefert die Position in der effektiven Aufzählung als
+`ORDER BY hazard_level` verwendet wie `ORDER BY ENUM_ORDER(hazard_level)`
+die effektive Modellreihenfolge. Das gilt auch für Aliase, berechnete
+Aufzählungen, DISTINCT und Gruppen. Gruppierte Werte wurden früher
+alphabetisch sortiert. Ohne ausdrückliches ORDER BY bleibt die bisherige
+Reihenfolge erhalten.
+
+`ENUM_ORDER(ausdruck)` liefert die Position in der effektiven Aufzählung als
 Zahl ab 1. Bei normalen Aufzählungen zählen nur Blätter. Bei `ALL OF`
 zählen auch innere Knoten. Geerbte und ergänzte Werte folgen der
 Compilerreihenfolge. Für ungeordnete und zirkuläre Aufzählungen gilt die
@@ -802,7 +808,7 @@ bleiben unverändert.
 SELECT h->hazard_level, COUNT(*) AS Anzahl
 FROM Hazard_Mapping_LV95_V1_3.hazard_mapping.hazard_area h
 GROUP BY ALL
-ORDER BY ENUM_ORDER(h->hazard_level)
+ORDER BY h->hazard_level
 ```
 
 Die Reihenfolge ist `not_in_danger`, `residual_hazard`, `slight`, `mean`,

@@ -275,7 +275,11 @@ final class IqlSql {
         var ordering = new ArrayList<String>();
         for (var order : bound.order()) {
             String sort;
-            if (order.projection() >= 0) {
+            if (order.enumeration() != null) {
+                var input = order.projection() >= 0 ? output.projected().get(order.projection())
+                        : scalar(scope, resolve(scope, order.expression()), anchor(order.expression())).sql();
+                sort = "(" + scalars.enumerationOrder(scope, order.enumeration(), input).sql() + ")::INTEGER";
+            } else if (order.projection() >= 0) {
                 int index = order.projection();
                 var selected = bound.columns().get(index);
                 var operation = selected.selection().aggregate();
