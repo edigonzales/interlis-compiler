@@ -8,6 +8,15 @@ Weitere Beispiele beziehen sich auf DMAV 1.1, das amtliche
 Ortschaftenverzeichnis und die Solothurner Gebäudeinformationen.
 Die [Java-Anleitung](explorer-sdk.md) zeigt die Ausführung.
 
+## Katalog als Quelle
+
+`SELECT c->name FROM (SHOW CLASSES) AS c WHERE c->transferable`
+fragt alle Katalogzeilen vor dem Ergebnislimit ab. Auch DESCRIBE, SHOW ENUM
+und SHOW RELATIONSHIPS sind zulässig. Ohne Sortierung bleibt die Reihenfolge
+des Katalogs erhalten. Die typisierten Spalten unterstützen skalare Ausdrücke,
+Gruppen und Aggregate. Sie besitzen keine Objektidentität und keine
+Transferzustände. USING gilt für die gesamte Anweisung.
+
 ## Modellkontext
 
 `USING` schränkt Kurznamen für genau eine Anweisung auf ein Modell oder
@@ -185,7 +194,7 @@ statement   = [USING name ["." name]] (query | listing | description) [";"]
 listing     = SHOW (MODELS | TOPICS | CLASSES | STRUCTURES | ASSOCIATIONS | VIEWS | DOMAINS)
 description = (DESCRIBE | SHOW RELATIONSHIPS | SHOW ENUM) qualifiedName {"->" name}
 query       = SELECT [DISTINCT] ("*" | column {"," column})
-              FROM [ONLY] qualifiedName [[AS] name]
+              FROM ([ONLY] qualifiedName | "(" (listing | description) ")") [[AS] name]
               {[LEFT] EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
               [WHERE predicate]
               [GROUP BY (ALL | value {"," value})] [HAVING predicate]

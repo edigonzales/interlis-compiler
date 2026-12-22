@@ -168,4 +168,30 @@ class Iql2Test {
         }
     }
 
+
+    @Test
+    void queriesTheEntireCatalogBeforeApplyingHostLimits() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            try (var row = store.query("SELECT COUNT(*) FROM (SHOW CLASSES)",
+                    new QueryOptions(1, 60, java.util.Map.of()), CancellationToken.none())) {
+                assertTrue(row.next());
+                assertEquals(2, row.getDecimal(0).intValueExact());
+                assertTrue(row.occurrence().isEmpty());
+                assertFalse(row.next());
+                assertFalse(row.truncated());
+            }
+            assertEquals(rows(store, "SHOW CLASSES"), rows(store, "SELECT c->* FROM (SHOW CLASSES) c"));
+            assertEquals(List.of(List.of("Item")), rows(store, """
+                    SELECT name FROM (SHOW CLASSES) WHERE transferable AND attribute_count > 2 LIMIT 1
+                    """));
+            assertEquals(List.of(List.of("required")), rows(store,
+                    "SELECT name FROM (DESCRIBE Item) WHERE mandatory"));
+        }
+        for (var column : List.of("TID(THIS)", "STATE(name)", "name IS MISSING", "name->x")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + column + " FROM (SHOW CLASSES)", 5));
+        }
+        assertTrue(IqlTest.completionTexts(plan, "SELECT c->| FROM (SHOW CLASSES) AS c").contains("attribute_count"));
+    }
+
 }

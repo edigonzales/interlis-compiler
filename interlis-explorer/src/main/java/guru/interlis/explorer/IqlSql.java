@@ -206,23 +206,29 @@ final class IqlSql {
     Program compile(int previewLimit) {
         var query = bound.query();
         var source = bound.source();
-        boolean association = source.kind() == SymbolKind.ASSOCIATION;
+        boolean association = source != null && source.kind() == SymbolKind.ASSOCIATION;
         String table = alias();
-        var row = association ? associationRow(source, table) : objectRow(source, table);
+        var row = source == null ? null : association ? associationRow(source, table) : objectRow(source, table);
         var rootAlias = bound.alias();
         long limit = Math.min(query.limit(), previewLimit + 1L);
-        String root = from(source, table);
-        String types = table + ".type_name IN " + typeNames(query.only() ? List.of(model.base(source)) : model.descendants(model.base(source)));
+        String root = source == null ? bound.catalog().source(this) + " " + table : from(source, table);
+        String types = source == null ? "TRUE" : table + ".type_name IN " + typeNames(query.only() ? List.of(model.base(source)) : model.descendants(model.base(source)));
         // Only one row per source in transfer order. Keep the final ORDER BY after the joins
         // and include the extra row used to detect truncation at the host limit.
-        if (limit < Integer.MAX_VALUE && !association && query.filter() == null
+        if (source != null && limit < Integer.MAX_VALUE && !association && query.filter() == null
                 && query.expansions().isEmpty() && bound.order().isEmpty() && !bound.aggregate() && !query.distinct()) {
             root = "(SELECT * FROM " + root + " WHERE " + types + " ORDER BY " + row.position()
                     + " LIMIT " + limit + ") " + table;
             types = "TRUE";
         }
         var scope = new Scope(null, root, types, rootAlias.text(), row);
-        var occurrence = association ? null : new Occurrence(row.position(), row.valuePath());
+        if (source == null) {
+            for (var column : bound.catalog().columns()) {
+                String value = table + "." + identifier(column.name());
+                scope.bindings.put(column.name(), new Computed(column.kind(), value));
+            }
+        }
+        var occurrence = association || source == null ? null : new Occurrence(row.position(), row.valuePath());
         int firstExpansionCheck = checks.size();
         var expansionOrder = new ArrayList<String>();
         for (var expansion : query.expansions()) {
@@ -283,7 +289,7 @@ final class IqlSql {
             ordering.add(sort + (order.descending() ? " DESC NULLS LAST" : " ASC NULLS LAST"));
         }
         if (!aggregate && !query.distinct()) {
-            ordering.add(association ? row.associationId() : row.position());
+            ordering.add(source == null ? table + "._row" : association ? row.associationId() : row.position());
             ordering.addAll(expansionOrder);
         }
         var groupExpressions = new ArrayList<String>();
@@ -418,7 +424,7 @@ final class IqlSql {
             case IqlSyntax.Call call -> scalars.call(scope, call).sql();
             case IqlSyntax.Function ignored -> throw new IllegalStateException("Unbound predicate");
             case IqlSyntax.AggregateCall ignored -> throw new IllegalStateException("Unbound aggregate");
-            case IqlSyntax.Path path -> scalar(scope, value(resolve(scope, path), path.last())).sql();
+            case IqlSyntax.Path path -> scalar(scope, resolve(scope, path), path.last()).sql();
             case IqlSyntax.Literal literal -> parameter(literal.value());
         };
     }

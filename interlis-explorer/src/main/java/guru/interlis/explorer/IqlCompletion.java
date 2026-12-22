@@ -84,6 +84,51 @@ final class IqlCompletion {
                 && token.kind() != IqlSyntax.Kind.WORD && token.kind() != IqlSyntax.Kind.STRING;
     }
 
+    private boolean catalogSource() {
+        if (!at(statement, "SELECT")) return false;
+        for (int i = statement + 1; i < tokens.size(); i++) {
+            if (!at(i, "FROM") || !at(i + 1, "(")) continue;
+            if (cursor == i + 2) {
+                suggest("SHOW", "Model listing");
+                suggest("DESCRIBE", "Model members");
+                return true;
+            }
+            int end = i + 2;
+            while (end < tokens.size() && !at(end, ")")) end++;
+            if (cursor > i + 1 && cursor <= end) {
+                int start = i + 2;
+                if (at(start, "SHOW") && cursor == start + 1) {
+                    for (var listing : IqlSyntax.Listing.values()) {
+                        if (listing != IqlSyntax.Listing.DESCRIBE) suggest(listing.name(), "Model information");
+                    }
+                } else if (at(start, "DESCRIBE")) {
+                    catalogSuggestions(prefix(), start + 1, IqlSyntax.Listing.DESCRIBE);
+                } else if (at(start + 1, "ENUM") || at(start + 1, "RELATIONSHIPS")) {
+                    catalogSuggestions(prefix(), start + 2, at(start + 1, "ENUM")
+                            ? IqlSyntax.Listing.ENUM : IqlSyntax.Listing.RELATIONSHIPS);
+                }
+                return true;
+            }
+            if (end == tokens.size()) return true;
+            try {
+                String command = text.substring(tokens.get(i + 2).start(), tokens.get(end).start());
+                if (IqlSyntax.parse(command, Map.of()).body() instanceof IqlSyntax.Catalog catalog) {
+                    var schema = new IqlCatalog(model, command, 0, guru.interlis.execution.CancellationToken.none());
+                    for (var column : schema.describe(catalog).columns()) suggest(column.name(), column.kind().name());
+                    if (!at(cursor - 1, "->")) {
+                        for (var keyword : List.of("WHERE", "GROUP BY", "ORDER BY", "LIMIT", "CASE", "COUNT")) {
+                            suggest(keyword, "Catalog query");
+                        }
+                    }
+                }
+            } catch (Iql.QueryException incomplete) {
+                // A partial catalog name has no stable column set yet.
+            }
+            return true;
+        }
+        return false;
+    }
+
     private void statementSuggestions() {
         suggest("SELECT", "IQL query");
         suggest("SHOW", "Model information");
@@ -111,6 +156,7 @@ final class IqlCompletion {
                 return List.copyOf(matches.values());
             }
         }
+        if (catalogSource()) return List.copyOf(matches.values());
         if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
             suggest("elementCount", "Count structures");
             suggest("objectCount", "Count a complete set of role targets");

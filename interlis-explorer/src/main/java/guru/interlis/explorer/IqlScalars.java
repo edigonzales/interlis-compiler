@@ -342,9 +342,9 @@ final class IqlScalars {
     }
 
     String textSearch(Scope scope, IqlSyntax.TextSearch search) {
-        var field = value(sql.resolve(scope, search.path()), search.path().last());
+        var field = sql.scalar(scope, sql.resolve(scope, search.path()), search.path().last());
         String fn = search.prefix() ? "starts_with" : "contains";
-        return fn + "(" + sql.scalar(scope, field).sql() + ", " + sql.parameter(search.text().value()) + ")";
+        return fn + "(" + field.sql() + ", " + sql.parameter(search.text().value()) + ")";
     }
 
     String literal(IqlSyntax.Literal literal) {

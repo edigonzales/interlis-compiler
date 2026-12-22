@@ -301,3 +301,8 @@ Die [Sprachreferenz](../usage/iql.md) definiert die inkompatible
 Ausdruckssyntax ab IQL 2. Gespeicherte IQL-Texte müssen migriert werden.
 Die Java-Schnittstellen, Projektionen der Version 4 und das native SQL
 bleiben beim Sprachwechsel unverändert.
+
+Kataloge als SELECT-Quellen liefern ihre vollständige, typisierte Relation
+mit stabiler Reihenfolge an denselben Binder und SQL-Generator wie
+Objektabfragen. Die Ausgabebegrenzung greift nach der Aggregation.
+Katalogzeilen und berechnete Zellen haben keine künstliche Transferherkunft.

@@ -77,7 +77,7 @@ final class IqlBinder {
     }
     record Correlation(ObjectDescriptor source, Path outer, Path inner, boolean reverse,
                        String operation, Expression local) {}
-    record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
+    record Bound(Query query, IqlCatalogSql.Relation catalog, ObjectDescriptor source, Token alias, List<Projection> columns,
                  Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
                  Map<Expression, EnumerationType> orderings,
                  Map<Literal, List<String>> branches,
@@ -116,7 +116,10 @@ final class IqlBinder {
     private final IqlDiagnostics diagnostics;
     private final Query syntax;
 
-    IqlBinder(IqlModel model, Query syntax, String text) {
+    private final IqlCatalogSql.Relation catalog;
+
+    IqlBinder(IqlModel model, Query syntax, String text, IqlCatalogSql.Relation catalog) {
+        this.catalog = catalog;
         this.model = model;
         this.syntax = syntax;
         diagnostics = new IqlDiagnostics(model, text);
@@ -173,9 +176,13 @@ final class IqlBinder {
 
     Bound bind() {
         var query = syntax;
-        var source = source(query.source());
+        var source = catalog == null ? source(query.source()) : null;
         var root = query.alias() == null ? query.source().last() : query.alias();
-        var input = input(source, root, query.expansions());
+        if (catalog != null && !query.expansions().isEmpty()) {
+            throw query.expansions().getFirst().path().first().error("Cannot expand a catalog");
+        }
+        var input = catalog == null ? input(source, root, query.expansions())
+                : new Input(new Scope(Map.of(), root.text()), false);
         var scope = input.scope();
         boolean navigable = input.navigable();
         var grouping = query.group();
@@ -185,10 +192,18 @@ final class IqlBinder {
             }
         }
         var selections = new ArrayList<Selection>();
-        if (query.selections().isEmpty()) selections.addAll(star(source, query.source().last(), root));
+        if (query.selections().isEmpty()) {
+            if (catalog == null) selections.addAll(star(source, query.source().last(), root));
+            else selections.addAll(catalogStar(root));
+        }
         for (var selection : query.selections()) {
             if (selection.wildcard()) {
                 var alias = anchor(selection.expression());
+                if (catalog != null) {
+                    if (query.alias() == null || !alias.text().equals(root.text())) throw alias.error("Unknown catalog alias");
+                    selections.addAll(catalogStar(alias));
+                    continue;
+                }
                 var type = scope.aliases().get(alias.is("THIS") ? scope.implicit() : alias.text());
                 if (type == null || type.row() == null) throw alias.error("Expected an object or structure alias before ->*");
                 selections.addAll(star(type.row(), alias, alias));
@@ -224,7 +239,7 @@ final class IqlBinder {
             var filter = aliases(scope, query.filter(), columns, Clause.WHERE);
             predicate(scope, filter);
             query = new Query(query.selections(), query.source(), query.alias(), query.expansions(), filter,
-                    query.groupOffset(), query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only());
+                    query.groupOffset(), query.group(), query.groupAll(), query.having(), query.order(), query.limit(), query.distinct(), query.only(), query.catalog());
         }
         var groups = new LinkedHashMap<Key, Expression>();
         for (var group : grouping) {
@@ -267,7 +282,7 @@ final class IqlBinder {
             }
             order.add(new Ordering(expression, match, sort.descending()));
         }
-        return new Bound(query, source, root, columns, paths, literals, orderings, branches, classes, correlations, List.copyOf(groups.values()), having, order,
+        return new Bound(query, catalog, source, root, columns, paths, literals, orderings, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
@@ -298,7 +313,7 @@ final class IqlBinder {
             case Path p -> {
                 if (!having && (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
                         && (syntax.alias() != null || !scope.implicit().equals(p.name()))
-                        || model.member(scope.aliases().get(scope.implicit()).row(), p.name()).isPresent())) yield p;
+                        || hasMember(scope, p.name()))) yield p;
                 int index = aliasIndex(columns, p);
                 if (index < 0) yield p;
                 var column = columns.get(index);
@@ -403,6 +418,31 @@ final class IqlBinder {
         };
     }
 
+    private boolean hasMember(Scope scope, String name) {
+        if (catalog != null) return catalog.columns().stream().anyMatch(c -> c.name().equals(name));
+        return model.member(scope.aliases().get(scope.implicit()).row(), name).isPresent();
+    }
+
+    private List<Selection> catalogStar(Token star) {
+        return catalog.columns().stream().map(column -> {
+            var name = new Token(IqlSyntax.Kind.WORD, column.name(), star.start(), star.end());
+            return new Selection(new Path(List.of(name)), null, false, true);
+        }).toList();
+    }
+
+    private Type catalogField(Path path) {
+        if (!path.selectors().isEmpty() || path.segments().size() > 1 && (path.segments().size() != 2
+                || syntax.alias() == null || !path.first().text().equals(syntax.alias().text()))) {
+            throw path.first().error("Expected a catalog column or a qualified catalog column");
+        }
+        String name = path.last().text();
+        var field = catalog.columns().stream().filter(c -> c.name().equals(name)).findFirst()
+                .orElseThrow(() -> path.last().error("Unknown catalog column " + name));
+        var type = Type.computed(field.kind());
+        paths.put(path, new BoundPath(name, List.of(), type, -1, Map.of(), null));
+        return type;
+    }
+
     private enum PathUse { VALUE, COLLECTION, ELEMENT_AGGREGATE, EXISTS }
 
     private Type path(Scope scope, Path path) {
@@ -410,6 +450,10 @@ final class IqlBinder {
     }
 
     private Type path(Scope scope, Path path, PathUse use) {
+        if (catalog != null) {
+            if (use != PathUse.VALUE) throw path.last().error("Catalog columns are scalar");
+            return catalogField(path);
+        }
         int expansionIndex = -1;
         BoundFilter filter = null;
         boolean current = path.first().is("THIS");
@@ -566,6 +610,7 @@ final class IqlBinder {
             return new Type(Kind.NUMBER, null, null, null, m.name().is("AREA") ? Metric.SQUARE_METRES : Metric.METRES);
         }
         var fn = (Function) expression;
+        if (catalog != null) throw fn.name().error("Object functions require an object source");
         var operation = fn.elementAggregate();
         if (operation != null) {
             return aggregateType(operation, path(scope, fn.path(), PathUse.ELEMENT_AGGREGATE), fn.path().last());
@@ -671,6 +716,8 @@ final class IqlBinder {
     }
 
     private void predicate(Scope scope, Expression filter) {
+        if (catalog != null && (filter instanceof Test || filter instanceof Duplicate || filter instanceof ClassTest
+                || filter instanceof SpatialExists)) throw anchor(filter).error("Expected an object source");
         switch (filter) {
             case Junction j -> { predicate(scope, j.left()); predicate(scope, j.right()); }
             case Not n -> predicate(scope, n.operand());
@@ -758,7 +805,7 @@ final class IqlBinder {
                 bindLiteral(between.upper(), type);
             }
             case TextSearch search -> {
-                if (!(path(scope, search.path()).value() instanceof TextType)) throw search.path().last().error("Expected text");
+                if (path(scope, search.path()).kind() != Kind.TEXT) throw search.path().last().error("Expected text");
             }
             case SpatialExists exists -> correlate(scope, exists);
             case All all -> {

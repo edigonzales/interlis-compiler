@@ -145,11 +145,13 @@ public final class Iql {
         try {
             if (syntax.context() != null) model.requireContext(syntax.context(), text);
             return switch (syntax.body()) {
-                case IqlSyntax.Query query -> new IqlSql(model, new IqlBinder(model, query, text).bind()).compile(previewLimit);
-                case IqlSyntax.Catalog command -> {
-                    var table = new IqlCatalog(model, text, previewLimit, cancellation).describe(command);
-                    yield IqlCatalogSql.compile(table, cancellation);
+                case IqlSyntax.Query query -> {
+                    var catalog = query.catalog() == null ? null : new IqlCatalog(model, text, Integer.MAX_VALUE, cancellation)
+                            .relation(query.catalog());
+                    yield new IqlSql(model, new IqlBinder(model, query, text, catalog).bind()).compile(previewLimit);
                 }
+                case IqlSyntax.Catalog command -> IqlCatalogSql.compile(new IqlCatalog(model, text, previewLimit, cancellation)
+                        .relation(command), previewLimit);
             };
         } catch (QueryException problem) {
             if (problem.code() != Code.SYNTAX) throw problem;

@@ -52,6 +52,10 @@ final class IqlCatalog {
         if (rows.size() <= limit) rows.add(Collections.unmodifiableList(Arrays.asList(cells)));
     }
 
+    IqlCatalogSql.Relation relation(IqlSyntax.Catalog command) {
+        return IqlCatalogSql.relation(describe(command), cancellation);
+    }
+
     Table describe(IqlSyntax.Catalog command) {
         var columns = switch (command.listing()) {
             case MODELS -> models();

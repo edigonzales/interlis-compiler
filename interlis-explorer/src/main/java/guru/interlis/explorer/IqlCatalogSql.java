@@ -12,8 +12,15 @@ import java.util.StringJoiner;
 final class IqlCatalogSql {
     private IqlCatalogSql() {}
 
-    static IqlSql.Program compile(IqlCatalog.Table table, CancellationToken cancellation) {
-        var columns = new ArrayList<IqlSql.CursorColumn>();
+    record Relation(List<IqlCatalog.Column> columns, String sql, String data) {
+        String source(IqlSql generator) {
+            return "(" + sql.replace(DATA, generator.parameter(data)) + ")";
+        }
+    }
+
+    private static final String DATA = "\0catalog\0";
+
+    static Relation relation(IqlCatalog.Table table, CancellationToken cancellation) {
         var fields = new StringJoiner(", ");
         var schema = new JsonObject();
         schema.addProperty("_row", "BIGINT");
@@ -26,7 +33,6 @@ final class IqlCatalogSql {
             };
             schema.addProperty(column.name(), type);
             fields.add("entry." + IqlSql.identifier(column.name()));
-            columns.add(new IqlSql.CursorColumn(column.kind(), null, 0, null, null));
         }
         var data = new JsonArray();
         for (var row : table.rows()) {
@@ -45,9 +51,17 @@ final class IqlCatalogSql {
             }
             data.add(item);
         }
-        String sql = "SELECT " + fields + " FROM (SELECT unnest(from_json(?, "
-                + IqlSql.quote("[" + schema + "]") + ")) AS entry) ORDER BY entry._row";
-        var compiled = new Iql.Compiled(sql, List.of(data.toString()), List.of());
+        String sql = "SELECT entry._row, " + fields + " FROM (SELECT unnest(from_json(" + DATA + ", "
+                + IqlSql.quote("[" + schema + "]") + ")) AS entry)";
+        return new Relation(table.columns(), sql, data.toString());
+    }
+
+    static IqlSql.Program compile(Relation relation, int limit) {
+        var columns = relation.columns().stream()
+                .map(c -> new IqlSql.CursorColumn(c.kind(), null, 0, null, null)).toList();
+        String sql = "SELECT * EXCLUDE (_row) FROM (" + relation.sql().replace(DATA, "?")
+                + ") ORDER BY _row LIMIT " + (limit + 1L);
+        var compiled = new Iql.Compiled(sql, List.of(relation.data()), List.of());
         return new IqlSql.Program(compiled, sql, columns, null, List.of());
     }
 }

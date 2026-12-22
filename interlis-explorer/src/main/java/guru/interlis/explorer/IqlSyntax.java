@@ -137,7 +137,7 @@ final class IqlSyntax {
     enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE }
     record Catalog(Listing listing, Path path) implements Body {}
     record Query(List<Selection> selections, Path source, Token alias, List<Expansion> expansions, Expression filter,
-                 int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only) implements Body {}
+                 int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only, Catalog catalog) implements Body {}
 
     static final List<String> ENUM_FUNCTIONS = List.of("ENUM_ROOT", "ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL", "ENUM_ORDER");
     static final List<String> VALUE_FUNCTIONS = java.util.stream.Stream.concat(ENUM_FUNCTIONS.stream(), java.util.stream.Stream.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
@@ -295,7 +295,15 @@ final class IqlSyntax {
         }
         require("FROM");
         boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
-        Path source = qualifiedName();
+        Catalog catalog = null;
+        Path source;
+        if (take("(")) {
+            source = new Path(List.of(peek()));
+            if (take("SHOW")) catalog = listing();
+            else if (take("DESCRIBE")) catalog = new Catalog(Listing.DESCRIBE, catalogPath());
+            else throw peek().error("Expected a catalog command");
+            require(")");
+        } else source = qualifiedName();
         Token alias = take("AS") || hasImplicitSourceAlias() ? alias() : null;
         var expansions = new ArrayList<Expansion>();
         while (peek().is("EXPAND") || peek().is("LEFT")) {
@@ -350,7 +358,7 @@ final class IqlSyntax {
             index++;
         }
         return new Query(List.copyOf(selections), source, alias, List.copyOf(expansions), filter,
-                groupOffset, List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only);
+                groupOffset, List.copyOf(group), groupAll, having, List.copyOf(ordering), limit, distinct, only, catalog);
     }
 
     private void finish() {
