@@ -62,4 +62,27 @@ class Iql2Test {
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count FROM Item AS THIS", 10));
     }
 
+
+    @Test
+    void checksAllTruthValuesAndImplicationPrecedence() throws Exception {
+        var plan = plan("Reference24");
+        var values = List.of("#true", "#false", "details[3]->label == \"abc\"");
+        var states = List.of("TRUE", "FALSE", "UNKNOWN");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) {
+                    int result = i == 1 || j == 0 ? 0 : i == 0 ? j : 2;
+                    String query = "SELECT (" + values.get(i) + " => " + values.get(j) + ") IS "
+                            + states.get(result) + ", " + values.get(i) + " IS NOT " + states.get(j)
+                            + " FROM Item";
+                    assertEquals(List.of(List.of("true", Boolean.toString(i != j))), rows(store, query));
+                }
+            }
+            assertEquals(List.of(List.of("false")), rows(store,
+                    "SELECT #true OR #false => #false AS ok FROM Item WHERE ok IS FALSE"));
+        }
+        assertThrows(Iql.QueryException.class, () ->
+                Iql.compile(plan, "SELECT #true => #true => #false FROM Item", 1));
+    }
+
 }

@@ -761,6 +761,10 @@ final class IqlCompletion {
         int is = cursor - (at(cursor - 1, "NOT") ? 2 : 1);
         if (at(is, "IS")) {
             var names = before(is).qualifiers();
+            if (names.isEmpty() || attributeType(visible, names) == null
+                    || IqlBinder.kindOf(attributeType(visible, names)) == QueryCursor.Kind.BOOLEAN) {
+                for (String value : List.of("TRUE", "FALSE", "UNKNOWN")) suggest(value, "Boolean test");
+            }
             boolean multiple = collection(visible, names) != null;
             if (!multiple && !inFilter && (names.isEmpty() || attributeType(visible, names) == null)) return false;
             if (is == cursor - 1) suggest("NOT", "Negation");

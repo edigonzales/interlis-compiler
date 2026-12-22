@@ -241,6 +241,7 @@ final class IqlBinder {
         return switch (e) {
             case Junction j -> new Junction(resolve.apply(j.left()), j.operator(), resolve.apply(j.right()));
             case Not n -> new Not(resolve.apply(n.operand()));
+            case Truth n -> new Truth(resolve.apply(n.operand()), n.value(), n.negated());
             case Comparison c -> new Comparison(resolve.apply(c.left()), c.operator(), resolve.apply(c.right()));
             case In i -> new In(resolve.apply(i.value()), i.options(), i.negated());
             case Branch i -> new Branch(resolve.apply(i.value()), i.node(), i.negated());
@@ -331,6 +332,7 @@ final class IqlBinder {
     private static Key predicateKey(Predicate predicate, Map<Path, BoundPath> paths) {
         return switch (predicate) {
             case Not n -> new Key("NOT", null, List.of(key(n.operand(), paths)));
+            case Truth n -> new Key("IS " + n.negated() + n.value(), null, List.of(key(n.operand(), paths)));
             case Junction j -> new Key(j.operator(), null, List.of(key(j.left(), paths), key(j.right(), paths)));
             case Comparison c -> new Key(c.operator().text(), null, List.of(key(c.left(), paths), key(c.right(), paths)));
             case In i -> new Key("IN", null, List.of(key(i.value(), paths), i.negated(),
@@ -590,6 +592,7 @@ final class IqlBinder {
         switch (filter) {
             case Junction j -> { predicate(scope, j.left()); predicate(scope, j.right()); }
             case Not n -> predicate(scope, n.operand());
+            case Truth n -> predicate(scope, n.operand());
             case Duplicate duplicate -> {
                 for (var field : duplicate.fields()) {
                     checkScalar(scope, field);
@@ -766,6 +769,7 @@ final class IqlBinder {
             case WithinDistance w -> w.anchor();
             case Comparison c -> c.operator();
             case Not n -> anchor(n.operand());
+            case Truth n -> anchor(n.operand());
             case Junction j -> anchor(j.left());
             case In i -> anchor(i.value());
             case Branch b -> anchor(b.value());

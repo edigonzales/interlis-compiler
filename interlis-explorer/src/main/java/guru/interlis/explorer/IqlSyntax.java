@@ -28,7 +28,7 @@ final class IqlSyntax {
     }
 
     sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Arithmetic, Measurement, Predicate {}
-    sealed interface Predicate extends Expression permits Test, ClassTest, Duplicate, Not, Comparison, In, Branch, Between,
+    sealed interface Predicate extends Expression permits Test, ClassTest, Duplicate, Not, Truth, Comparison, In, Branch, Between,
             SpatialRelation, TextSearch, Junction, Exists, All, SpatialExists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
@@ -69,6 +69,7 @@ final class IqlSyntax {
     record ClassTest(Path object, Path type, boolean only, boolean negated) implements Predicate {}
     record Duplicate(List<Path> fields) implements Predicate {}
     record Not(Expression operand) implements Predicate {}
+    record Truth(Expression operand, String value, boolean negated) implements Predicate {}
     record Comparison(Expression left, Token operator, Expression right) implements Predicate {}
     record In(Expression value, List<Literal> options, boolean negated) implements Predicate {}
     record Branch(Expression value, Literal node, boolean negated) implements Predicate {}
@@ -95,6 +96,7 @@ final class IqlSyntax {
             case Comparison c -> List.of(c.left(), c.right());
             case Junction j -> List.of(j.left(), j.right());
             case Not n -> List.of(n.operand());
+            case Truth t -> List.of(t.operand());
             case Test t -> List.of(t.path());
             case TextSearch t -> List.of(t.path());
             case Between b -> List.of(b.value());
@@ -379,6 +381,14 @@ final class IqlSyntax {
     private Expression condition() { return condition(false); }
 
     private Expression condition(boolean aggregates) {
+        var left = disjunction(aggregates);
+        if (!take("=>")) return left;
+        var right = disjunction(aggregates);
+        if (peek().is("=>")) throw peek().error("Parenthesize nested implications");
+        return new Junction(new Not(left), "OR", right);
+    }
+
+    private Expression disjunction(boolean aggregates) {
         Expression value = conjunction(aggregates);
         while (take("OR")) value = new Junction(value, "OR", conjunction(aggregates));
         return value;
@@ -391,10 +401,24 @@ final class IqlSyntax {
     }
 
     private Expression predicate(boolean aggregates) {
+        Expression value = comparison(aggregates);
+        if (!truthTest()) return value;
+        require("IS");
+        boolean negate = take("NOT");
+        return new Truth(value, word().text().toUpperCase(java.util.Locale.ROOT), negate);
+    }
+
+    private boolean truthTest() {
+        if (!peek().is("IS")) return false;
+        Token token = tokens.get(index + (tokens.get(index + 1).is("NOT") ? 2 : 1));
+        return token.is("TRUE") || token.is("FALSE") || token.is("UNKNOWN");
+    }
+
+    private Expression comparison(boolean aggregates) {
         if (++depth > MAX_DEPTH) throw peek().limit("Query is nested too deeply");
         try {
             Expression left = arithmetic(aggregates);
-            if (take("IS")) return stateTest(left);
+            if (!truthTest() && take("IS")) return stateTest(left);
             boolean negated = take("NOT");
             if (take("IN")) return in(left, negated);
             if (take("BETWEEN")) {

@@ -212,8 +212,10 @@ elementFilter = AS name WHERE predicate
 qualifiedName = name {"." name}
 path        = name [selector] {"->" name [selector]}
 selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
-predicate   = conjunction {OR conjunction}
-conjunction = condition {AND condition}
+predicate   = disjunction ["=>" disjunction]
+disjunction = conjunction {OR conjunction}
+conjunction = truth {AND truth}
+truth       = condition [IS [NOT] (TRUE | FALSE | UNKNOWN)]
 condition   = NOT "(" predicate ")" | operand
               | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
               | DEFINED "(" path ")" | path ("==" | "!=" | "<>") UNDEFINED
@@ -235,6 +237,11 @@ condition   = NOT "(" predicate ")" | operand
 spatialTarget = path | BOX "(" x1 "," y1 "," x2 "," y2 ")"
 literal     = text | number | "#true" | "#false" | "#" qualifiedName | ":" name
 ```
+
+Wahrheitstests wie `(count > 0) IS NOT TRUE` ergeben immer wahr oder falsch.
+UNKNOWN erfasst ein unbekanntes boolesches Resultat. `A => B` bedeutet
+`NOT(A) OR B` und bindet schwächer als OR. Weitere Implikationen
+benötigen Klammern.
 
 Gruppenaggregate sind nur in SELECT und HAVING zulässig und können
 arithmetisch kombiniert werden. Sie dürfen keine weiteren Gruppenaggregate

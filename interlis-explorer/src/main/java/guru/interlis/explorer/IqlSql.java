@@ -368,6 +368,8 @@ final class IqlSql {
         }
         return switch (expression) {
             case IqlSyntax.Junction junction -> junction(scope, junction, distinguishUnknown);
+            case IqlSyntax.Truth t -> "(" + predicate(scope, t.operand(), true)
+                    + (t.negated() ? " IS NOT " : " IS ") + (t.value().equals("UNKNOWN") ? "NULL" : t.value()) + ")";
             case IqlSyntax.Not not -> "(NOT " + predicate(scope, not.operand(), true) + ")";
             case IqlSyntax.Duplicate duplicate -> duplicate(scope, duplicate);
             case IqlSyntax.ClassTest test -> paths.identity(scope, test.object()).typeName()
