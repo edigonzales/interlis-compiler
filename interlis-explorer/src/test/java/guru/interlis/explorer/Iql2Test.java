@@ -140,4 +140,32 @@ class Iql2Test {
                 "SELECT CASE WHEN #true THEN count ELSE required END FROM Item", 10));
     }
 
+
+    @Test
+    void multipliesAndDividesWithoutFloatingPointOrPrematureOverflow() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            for (String expression : List.of("1000 * 1000", "-1 / 3", "1 / 6", "-0.000000000000000001 / 2",
+                    "99999999999999999999 / 99999999999999999998", "0.000000000000000001 * 0.5",
+                    "99999999999999999999.999999999999999999 * 1", "2 / -7", "0 * 0")) {
+                var parts = expression.split(" ");
+                var x = new java.math.BigDecimal(parts[0]);
+                var y = new java.math.BigDecimal(parts[2]);
+                var rounding = java.math.RoundingMode.HALF_UP;
+                var expected = parts[1].equals("*") ? x.multiply(y).setScale(18, rounding) : x.divide(y, 18, rounding);
+                try (var row = store.query("SELECT " + expression + " FROM Item",
+                        QueryOptions.defaults(), CancellationToken.none())) {
+                    assertTrue(row.next());
+                    assertEquals(0, expected.compareTo(row.getDecimal(0)), expression);
+                }
+            }
+            assertEquals(List.of(List.of("1", "100")), rows(store,
+                    "SELECT COUNT(*) AS Item, ROUND(100 * COUNT(count) / Item, 2) FROM Item"));
+            assertEquals(List.of(List.of("0")), rows(store, "SELECT COUNT(count / 0) FROM Item"));
+            assertEquals(List.of(List.of("1")), rows(store, "SELECT COUNT(*) FROM Item WHERE 1 + count * 2 == 11"));
+            assertEquals(Iql.Code.PRECISION, assertThrows(Iql.QueryException.class, () ->
+                    store.query("SELECT 1e19 * 10 FROM Item", QueryOptions.defaults(), CancellationToken.none())).code());
+        }
+    }
+
 }

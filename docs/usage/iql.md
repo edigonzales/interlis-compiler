@@ -196,7 +196,8 @@ aggregate   = COUNT "(" ("*" | [DISTINCT] value) ")"
               | (MIN | MAX | SUM | AVG) "(" value ")"
 sort        = value [ASC | DESC]
 value       = predicate
-operand     = term {("+" | "-") term}
+operand     = product {("+" | "-") product}
+product     = term {("*" | "/") term}
 term        = path | aggregate | literal | "(" value ")"
               | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
               | CASE WHEN predicate THEN value {WHEN predicate THEN value} [ELSE value] END
@@ -265,6 +266,13 @@ sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
 verwenden die gemeinsame effektive Modellreihenfolge. Die Aufzählung
 muss ORDERED und nicht zirkulär sein. Unbekannte Lieferwerte ergeben
 UNKNOWN. Für die Darstellung bleibt ENUM_ORDER auch ohne ORDERED möglich.
+
+Multiplikation und Division binden stärker als Addition und Subtraktion.
+IQL rechnet mit DECIMAL(38,18) und rundet halbe Schritte weg von null.
+Eine Division durch null liefert NULL. Die Multiplikation mit einer
+dimensionslosen Zahl und die Division durch eine solche Zahl erhalten
+die Einheit. Der Quotient gleichartiger Grössen ist dimensionslos.
+Weitere zusammengesetzte Einheiten sind ausgeschlossen.
 
 ## Koordinaten und Einheiten
 

@@ -622,9 +622,20 @@ final class IqlSyntax {
     }
 
     private Expression arithmetic(boolean aggregates) {
-        Expression result = primary(aggregates);
+        Expression result = product(aggregates);
         int operations = 0;
         while (peek().is("+") || peek().is("-")) {
+            var operator = tokens.get(index++);
+            if (++operations > MAX_DEPTH) throw operator.limit("Arithmetic expression is too long");
+            result = new Arithmetic(operator, result, product(aggregates), 0);
+        }
+        return result;
+    }
+
+    private Expression product(boolean aggregates) {
+        Expression result = primary(aggregates);
+        int operations = 0;
+        while (peek().is("*") || peek().is("/")) {
             var operator = tokens.get(index++);
             if (++operations > MAX_DEPTH) throw operator.limit("Arithmetic expression is too long");
             result = new Arithmetic(operator, result, primary(aggregates), 0);

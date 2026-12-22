@@ -69,6 +69,10 @@ class IqlTypedComparisonTest {
         Iql.compile(plan, SELECT + "AREA(shape) == area AND DISTANCE(shape, POINT(0,0)) == length", 10);
         assertComparisonError(plan, "AREA(shape) == length", "matching units (m or m²). Left operand [m²], right operand [m]");
         assertComparisonError(plan, "lengthKm == DISTANCE(shape, POINT(0,0))", "matching units");
+        Iql.compile(plan, SELECT + "length * 2 == width AND length / width == 1 AND length / 2 == width", 10);
+        for (String bad : List.of("length * width", "length / duration", "1 / width")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + bad + " FROM Item", 1));
+        }
         assertComparisonError(plan, "length == duration", "matching units");
         Iql.compile(plan, SELECT + "area > 2 [TypedComparison.m2] AND length + 1 [INTERLIS.m] > 2 [m]", 10);
         for (var unit : List.of("km", "INTERLIS.s", "unknown")) {

@@ -46,6 +46,58 @@ final class IqlNumbers {
                 """.formatted(exact);
     }
 
+    // Evaluate each operand once. Singleton list lambdas act as local bindings
+    // even inside an aggregate or a CASE branch, without a correlated subquery.
+    static String calculate(String left, String right, IqlSyntax.Token operator) {
+        String fail = "error('IQL decimal precision exceeded at " + operator.start() + "')";
+        String magnitude = operator.is("*") ? product(fail) : quotient(fail);
+        return """
+                list_transform([{'x': replace((%s)::VARCHAR, '.', '')::HUGEINT,
+                                 'y': replace((%s)::VARCHAR, '.', '')::HUGEINT}], lambda pair:
+                  CASE WHEN pair.x IS NULL OR pair.y IS NULL %s THEN NULL ELSE
+                    list_transform([{'a':abs(pair.x), 'b':abs(pair.y)}], lambda v:
+                      list_transform([(%s)::VARCHAR], lambda digits:
+                        CASE WHEN length(digits) > 38 THEN %s ELSE
+                          CAST(IF((pair.x < 0) <> (pair.y < 0), '-', '') ||
+                               regexp_replace(lpad(digits, greatest(19, length(digits))::INTEGER, '0'),
+                                              '([0-9]{18})$', '.\\1') AS DECIMAL(38,18)) END)[1])[1]
+                  END)[1]
+                """.formatted(left, right, operator.is("/") ? "OR pair.y = 0" : "", magnitude, fail);
+    }
+
+    // Split at 10^18. All terms are non-negative, so an overflowing partial
+    // product cannot contribute to a representable result.
+    private static String product(String fail) {
+        return """
+                list_transform([1000000000000000000::HUGEINT], lambda scale:
+                  CASE WHEN v.a // scale > (scale * scale * 100 - 1) // nullif(v.b, 0)
+                       THEN %s ELSE
+                       (v.a // scale) * v.b + (v.a %% scale) * (v.b // scale)
+                         + ((v.a %% scale) * (v.b %% scale) + scale // 2) // scale END)[1]
+                """.formatted(fail);
+    }
+
+    // Long division. For a large divisor b, multiplying the remainder by ten
+    // could overflow. Determine each digit k by r >= ceil(k*b/10), then
+    // subtract k*(b//10) before multiplying by ten.
+    private static String quotient(String fail) {
+        var digit = new StringBuilder("CASE");
+        for (int k = 9; k > 0; k--) {
+            digit.append(" WHEN acc.r >= ").append(k).append(" * (v.b // 10) + (")
+                    .append(k).append(" * (v.b % 10) + 9) // 10 THEN ").append(k);
+        }
+        digit.append(" ELSE 0 END");
+        return """
+                CASE WHEN v.a // v.b >= 100000000000000000000::HUGEINT THEN %s ELSE
+                  list_transform([list_reduce(
+                    list_transform(range(18), lambda ignored: {'q':0::HUGEINT,'r':0::HUGEINT}),
+                    lambda acc, unused: list_transform([%s], lambda k:
+                        {'q':acc.q*10+k, 'r':(acc.r-k*(v.b//10))*10-k*(v.b%%10)})[1],
+                    {'q':v.a//v.b,'r':v.a%%v.b})],
+                    lambda answer: answer.q + IF(answer.r >= v.b - answer.r, 1, 0))[1] END
+                """.formatted(fail, digit);
+    }
+
     static String key(String expression) {
         return "iql_order_key(" + expression + ")";
     }

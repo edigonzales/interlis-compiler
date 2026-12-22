@@ -29,6 +29,11 @@ final class IqlBinder {
         static Type object(ObjectDescriptor type) { return new Type(Kind.OBJECT, null, type, null, null); }
         static Type computed(Kind kind) { return new Type(kind, null, null, null, null); }
         static Type attribute(TypeDescriptor type) { return new Type(kindOf(type), type, null, null, null); }
+        boolean quantity() {
+            return unit() != null || metric != null || value instanceof NumericType number
+                    && (number.range().referenceSystem().isPresent() || number.range().circular()
+                        || number.range().direction() != NumericDirection.NONE);
+        }
         boolean scalar() { return kind != Kind.GEOMETRY && kind != Kind.OBJECT && kind != Kind.VALUE; }
     }
 
@@ -292,6 +297,7 @@ final class IqlBinder {
             case TextSearch t when having -> new TextSearch(groupedPath(t.path(), resolve), t.text(), t.prefix());
             case Path p -> {
                 if (!having && (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
+                        && (syntax.alias() != null || !scope.implicit().equals(p.name()))
                         || model.member(scope.aliases().get(scope.implicit()).row(), p.name()).isPresent())) yield p;
                 int index = aliasIndex(columns, p);
                 if (index < 0) yield p;
@@ -524,6 +530,16 @@ final class IqlBinder {
             var left = numeric(scope, a.left());
             if (a.right() == null) return left;
             var right = numeric(scope, a.right());
+            if (a.operator().is("*")) {
+                if (left.quantity() && right.quantity()) throw a.operator().error("Cannot multiply two quantities");
+                return left.quantity() ? left : right;
+            }
+            if (a.operator().is("/")) {
+                if (!right.quantity()) return left;
+                if (!left.quantity()) throw a.operator().error("Cannot divide a unitless number by a quantity");
+                validateComparison(left, right, a.operator());
+                return Type.computed(Kind.NUMBER);
+            }
             if (a.left() instanceof Literal l && l.unit() == null) return right;
             if (!(a.right() instanceof Literal l) || l.unit() != null) validateComparison(left, right, a.operator());
             return left;

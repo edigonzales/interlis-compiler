@@ -204,6 +204,10 @@ final class IqlScalars {
             if (a.operator().is("ROUND")) {
                 return "CAST(round(" + left + ", " + a.scale() + ") AS DECIMAL(38,18))";
             }
+            if (a.operator().is("*") || a.operator().is("/")) {
+                sql.decimalOperands.add(a.operator());
+                return IqlNumbers.calculate(left, arithmetic(scope, a.right(), aggregate), a.operator());
+            }
             return "(" + left + " " + a.operator().text() + " " + arithmetic(scope, a.right(), aggregate) + ")";
         }
         var token = anchor(expression);
