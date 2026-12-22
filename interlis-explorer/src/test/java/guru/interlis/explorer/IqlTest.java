@@ -112,7 +112,7 @@ class IqlTest {
             assertEquals(List.of(List.of("0")), execute(queries,
                     "SELECT COUNT_IF(count > 3) FROM Item WHERE #false").rows());
             assertEquals(List.of(List.of("4", "1", "2")), execute(queries, """
-                    SELECT COUNT(*), COUNT_IF(d->label == "first"), COUNT_IF(pos IS DEFINED)
+                    SELECT COUNT(*), COUNT_IF(d->label == "first"), COUNT_IF(DEFINED(pos))
                     FROM Item i LEFT EXPAND i->details AS d AT pos""").rows());
             assertEquals(List.of(List.of("yes", "1")), execute(queries, """
                     SELECT required, COUNT_IF(EXISTS(details[label == "first"])) AS n
@@ -477,8 +477,8 @@ class IqlTest {
         var plan = plan("Reference24");
         var file = loadText(plan, Files.readString(fixture("simple.xtf")).replace("</Data>",
                 "<Item i:tid='missing'/></Data>"));
-        assertEquals(List.of("missing"), values(file, plan, "SELECT TID(Item) FROM Item WHERE count IS NOT DEFINED"));
-        assertEquals(List.of("3"), values(file, plan, "SELECT count FROM Item WHERE count IS DEFINED"));
+        assertEquals(List.of("missing"), values(file, plan, "SELECT TID(Item) FROM Item WHERE NOT(DEFINED(count))"));
+        assertEquals(List.of("3"), values(file, plan, "SELECT count FROM Item WHERE DEFINED(count)"));
         assertEquals(List.of("3"), values(file, plan,
                 "SELECT COALESCE(MAX(count), 0) AS n FROM Item HAVING COALESCE(MAX(count), 0) > 0"));
         assertEquals(List.of("0", "3"), values(file, plan,
@@ -594,8 +594,8 @@ class IqlTest {
                 new Iql.TextEdit(1, 4, "x"), new Iql.TextEdit(2, 3, "y"))));
         assertEquals(List.of("SELECT * FROM Reference24.Data.Item", "SELECT * FROM Reference24.More.Item"),
                 corrected(plan, "SELECT * FROM Item"));
-        assertEquals(List.of("SELECT title, COUNT(*) AS n FROM Parent WHERE title IS DEFINED GROUP BY ALL !! rows\nORDER BY n;"),
-                corrected(plan, "SELECT title, COUNT(*) AS n FROM Parent WHERE title IS DEFINED !! rows\nORDER BY n;"));
+        assertEquals(List.of("SELECT title, COUNT(*) AS n FROM Parent WHERE DEFINED(title) GROUP BY ALL !! rows\nORDER BY n;"),
+                corrected(plan, "SELECT title, COUNT(*) AS n FROM Parent WHERE DEFINED(title) !! rows\nORDER BY n;"));
         assertEquals(List.of("SELECT * FROM Parent WHERE EXISTS(items[THIS->count > 0])"),
                 corrected(plan, "SELECT * FROM Parent WHERE EXISTS(items[THSI->count > 0])"));
     }
@@ -658,14 +658,14 @@ class IqlTest {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
         assertEquals(List.of("1", "2", "4", "5"), values(file, plan, """
-                SELECT ENUM_ORDER(cover) AS rank FROM Item WHERE cover IS DEFINED ORDER BY rank
+                SELECT ENUM_ORDER(cover) AS rank FROM Item WHERE DEFINED(cover) ORDER BY rank
                 """));
         assertEquals(List.of("1", "3"), values(file, plan,
                 "SELECT ENUM_ORDER(node) FROM Item WHERE node IN #road"));
         assertEquals(java.util.Collections.singletonList(null), values(file, plan,
                 "SELECT ENUM_ORDER(cover) FROM Item WHERE cover IS UNDEFINED"));
         assertEquals(List.of("road.main", "road.side.north", "road.bridge", "roads"), values(file, plan, """
-                SELECT cover, COUNT(*) FROM Item WHERE cover IS DEFINED GROUP BY ALL ORDER BY ENUM_ORDER(cover)
+                SELECT cover, COUNT(*) FROM Item WHERE DEFINED(cover) GROUP BY ALL ORDER BY ENUM_ORDER(cover)
                 """));
         String select = "SELECT TID(i) FROM Item i WHERE ";
         assertEquals(List.of("a", "b", "c"), values(file, plan, select + "cover IN #road"));
@@ -778,10 +778,10 @@ class IqlTest {
                 </Data>
                 """));
         assertEquals(List.of("z", "x", "a", "other"), values(file, plan, """
-                SELECT art, COUNT(*) FROM Item WHERE art IS DEFINED GROUP BY ALL ORDER BY ENUM_ORDER(art)
+                SELECT art, COUNT(*) FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY ENUM_ORDER(art)
                 """));
         assertEquals(List.of("a", "x", "z", "other"), values(file, plan, """
-                SELECT DISTINCT art FROM Item WHERE art IS DEFINED ORDER BY ENUM_ORDER(art) DESC
+                SELECT DISTINCT art FROM Item WHERE DEFINED(art) ORDER BY ENUM_ORDER(art) DESC
                 """));
         assertEquals(List.of("2"), values(file, plan, """
                 SELECT COUNT(*) FROM Item WHERE ENUM_ORDER(art) > 10 GROUP BY ENUM_ORDER(art)
@@ -791,7 +791,7 @@ class IqlTest {
                 SELECT ENUM_ORDER(art) AS n FROM Item WHERE ENUM_ORDER(art) > 0 ORDER BY n
                 """));
         assertEquals(List.of("a", "other", "x", "z"), values(file, plan, """
-                SELECT art FROM Item WHERE art IS DEFINED GROUP BY ALL ORDER BY ENUM_NAME(art)
+                SELECT art FROM Item WHERE DEFINED(art) GROUP BY ALL ORDER BY ENUM_NAME(art)
                 """));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
                 "SELECT count FROM Item GROUP BY ALL ORDER BY ENUM_ORDER(art)", 5));
@@ -815,8 +815,8 @@ class IqlTest {
              var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
             store.importTransfer(reader, RUN);
         }
-        assertEquals(List.of("4"), values(file, plan, "SELECT ENUM_ORDER(season) FROM Item WHERE season IS DEFINED"));
-        assertEquals(List.of("1"), values(file, plan, "SELECT ENUM_ORDER(priority) FROM Item WHERE priority IS DEFINED"));
+        assertEquals(List.of("4"), values(file, plan, "SELECT ENUM_ORDER(season) FROM Item WHERE DEFINED(season)"));
+        assertEquals(List.of("1"), values(file, plan, "SELECT ENUM_ORDER(priority) FROM Item WHERE DEFINED(priority)"));
     }
 
     @Test
@@ -1152,7 +1152,7 @@ class IqlTest {
             store.importTransfer(reader, RUN);
         }
         try (var store = DuckDbStore.openReadOnly(file, plan);
-             var rows = store.query("SELECT stamp FROM Item WHERE stamp IS DEFINED", QueryOptions.defaults(), RUN)) {
+             var rows = store.query("SELECT stamp FROM Item WHERE DEFINED(stamp)", QueryOptions.defaults(), RUN)) {
             assertTrue(rows.next());
             assertEquals(java.time.LocalDateTime.parse("2024-02-09T09:03:02.100"), rows.getDateTime(0));
             assertEquals("2024-2-9T09:3:2.1", assertInstanceOf(TransferValue.Text.class, rows.sourceValue(0).orElseThrow()).value());
@@ -1863,7 +1863,7 @@ class IqlTest {
             assertEquals(List.of(List.of("p2")), execute(queries,
                     "SELECT TID(p) FROM Parent p WHERE p->subject IS EMPTY AND p->subject IS NOT MISSING").rows());
             assertEquals(List.of(List.of("p1")), execute(queries,
-                    "SELECT TID(p) FROM Parent p WHERE subject[title IS DEFINED] IS NOT EMPTY").rows());
+                    "SELECT TID(p) FROM Parent p WHERE subject[DEFINED(title)] IS NOT EMPTY").rows());
             assertEquals(List.of(List.of("p2"), List.of("p3")), execute(queries,
                     "SELECT TID(p) FROM Parent p WHERE ALL(p->subject WHERE #false)").rows());
             assertEquals(List.of(List.of("3")), execute(queries, """
@@ -2263,7 +2263,7 @@ class IqlTest {
                     .contains("no native projection"));
             String filtered = """
                     SELECT COUNT(*) FROM Item i LEFT EXPAND i->details[
-                        INTERSECTS(marker, BOX(0, 0, 1, 1)) AND label == "%s"] AS d WHERE d->label IS DEFINED
+                        INTERSECTS(marker, BOX(0, 0, 1, 1)) AND label == "%s"] AS d WHERE DEFINED(d->label)
                     """;
             assertNull(runCheck(connection, Iql.compile(plan, filtered.formatted("first"), 100)));
             assertTrue(runCheck(connection, Iql.compile(plan, filtered.formatted("second"), 100))

@@ -141,8 +141,11 @@ final class IqlSyntax {
     private final Map<String, ?> parameters;
     private final Set<String> used = new HashSet<>();
 
+    private final String input;
+
     private IqlSyntax(String input, Map<String, ?> parameters) {
         this.parameters = Map.copyOf(parameters);
+        this.input = input;
         tokens = scan(input, true);
     }
 
@@ -273,13 +276,13 @@ final class IqlSyntax {
                 boolean geometry = takeCall("GEOMETRY");
                 Expression expression = geometry ? path() : condition(true);
                 if (geometry) require(")");
-                selections.add(new Selection(expression, take("AS") ? word() : null, geometry, false));
+                selections.add(new Selection(expression, take("AS") ? alias() : null, geometry, false));
             } while (take(","));
         }
         require("FROM");
         boolean only = peek().is("ONLY") && tokens.get(index + 1).kind() == Kind.WORD && take("ONLY");
         Path source = qualifiedName();
-        Token alias = take("AS") || hasImplicitSourceAlias() ? word() : null;
+        Token alias = take("AS") || hasImplicitSourceAlias() ? alias() : null;
         var expansions = new ArrayList<Expansion>();
         while (peek().is("EXPAND") || peek().is("LEFT")) {
             boolean optional = take("LEFT");
@@ -355,11 +358,11 @@ final class IqlSyntax {
     private Expansion expansion(boolean optional) {
         Path path = path();
         require("AS");
-        Token alias = word();
+        Token alias = alias();
         Path via = take("VIA") ? qualifiedName() : null;
         if (via != null) require("AS");
-        Token link = via == null ? null : word();
-        return new Expansion(path, alias, take("AT") ? word() : null, optional, via, link);
+        Token link = via == null ? null : alias();
+        return new Expansion(path, alias, take("AT") ? alias() : null, optional, via, link);
     }
 
     static boolean startsExpansion(List<Token> tokens, int index) {
@@ -404,6 +407,13 @@ final class IqlSyntax {
             if (operator.kind() == Kind.SYMBOL && List.of("==", "!=", "<>", "<", "<=", ">", ">=").contains(operator.text())) {
                 index++;
                 if (operator.is("==")) operator = new Token(Kind.SYMBOL, "=", operator.start(), operator.end());
+                if (peek().is("UNDEFINED")) {
+                    if (!(left instanceof Path path) || !List.of("=", "!=", "<>").contains(operator.text())) {
+                        throw peek().error("Compare a path to UNDEFINED with ==, != or <>");
+                    }
+                    index++;
+                    return new Test(path, State.DEFINED, operator.is("="));
+                }
                 return new Comparison(left, operator, arithmetic(aggregates));
             }
             return left;
@@ -423,12 +433,17 @@ final class IqlSyntax {
         if (peek().is("EMPTY") && inHaving) throw peek().error("Use collection tests in WHERE before grouping");
         if (take("EMPTY")) return new Test(path, State.EMPTY, negate);
         if (take("MISSING")) return new Test(path, State.MISSING, negate);
-        if (take("DEFINED")) return new Test(path, State.DEFINED, negate);
+        if (take("DEFINED")) {
+            var start = path.first().start();
+            var end = path.last().end();
+            throw replace(start, tokens.get(index - 1).end(), (negate ? "NOT(" : "")
+                    + "DEFINED(" + input.substring(start, end) + ")" + (negate ? ")" : ""));
+        }
         if (take("UNDEFINED")) return new Test(path, State.UNDEFINED, negate);
         if (take("UNRESOLVED")) return new Test(path, State.UNRESOLVED, negate);
         if (take("INCOMPATIBLE")) return new Test(path, State.INCOMPATIBLE, negate);
         if (take("INVALID")) return new Test(path, State.INVALID, negate);
-        throw peek().error("Expected OF, EMPTY, DEFINED, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
+        throw peek().error("Expected OF, EMPTY, MISSING, UNDEFINED, INVALID, UNRESOLVED or INCOMPATIBLE");
     }
 
     private Expression in(Expression value, boolean negated) {
@@ -456,7 +471,7 @@ final class IqlSyntax {
             boolean only = take("ONLY");
             Path source = qualifiedName();
             take("AS");
-            Token alias = word();
+            Token alias = alias();
             var expansions = new ArrayList<Expansion>();
             while (take("EXPAND")) expansions.add(expansion(false));
             require("WHERE");
@@ -475,7 +490,7 @@ final class IqlSyntax {
         var collection = path();
         int start = index;
         boolean implicit = !take("AS");
-        var alias = implicit ? new Token(Kind.WORD, "THIS", peek().start(), peek().end()) : word();
+        var alias = implicit ? new Token(Kind.WORD, "THIS", peek().start(), peek().end()) : alias();
         if (!take("WHERE")) throw peek().error("ALL requires WHERE followed by an element condition");
         var test = elementFilter(start, alias, implicit);
         require(")");
@@ -487,7 +502,7 @@ final class IqlSyntax {
         int step = path.segments().size() - 1;
         if (path.selectors().containsKey(step)) throw peek().error("Use either a selector or AS ... WHERE");
         int start = index++;
-        Token alias = word();
+        Token alias = alias();
         require("WHERE");
         var selectors = new java.util.HashMap<>(path.selectors());
         selectors.put(step, elementFilter(start, alias, false));
@@ -600,6 +615,11 @@ final class IqlSyntax {
         if (inHaving && (peek().is("ALL") || peek().is("EXISTS") || peek().is("INTERSECTS") || peek().is("DISJOINT")
                 || peek().is("WITHIN") || peek().is("WITHIN_DISTANCE")) && tokens.get(index + 1).is("(")) {
             throw peek().error("Use row predicates in WHERE before grouping");
+        }
+        if (takeCall("DEFINED")) {
+            Path value = path();
+            require(")");
+            return new Test(value, State.DEFINED, false);
         }
         if (takeCall("IS_DUPLICATE")) {
             if (inHaving || inElementFilter) throw tokens.get(index - 2).error("Use IS_DUPLICATE on the outer source");
@@ -817,6 +837,11 @@ final class IqlSyntax {
             }
         }
         return elementFilter(index - 1, new Token(Kind.WORD, "THIS", token.start(), token.end()), true);
+    }
+
+    private Token alias() {
+        if (peek().is("THIS")) throw peek().error("THIS denotes the current object or element");
+        return word();
     }
 
     private Token word() {

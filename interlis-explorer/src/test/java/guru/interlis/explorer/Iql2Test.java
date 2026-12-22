@@ -48,4 +48,18 @@ class Iql2Test {
             assertFalse(error.corrections().isEmpty(), condition);
         }
     }
+
+    @Test
+    void contextualThisAndDefinedFollowTheSelectedOccurrence() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("i1", "true", "false", "true")), rows(store, """
+                    SELECT TID(THIS), DEFINED(THIS->count), count == UNDEFINED, count <> UNDEFINED
+                    FROM Item i EXPAND details AS d
+                    WHERE d->label == "first" AND EXISTS(details AS e WHERE THIS->label == e->label)
+                    """));
+        }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT count FROM Item AS THIS", 10));
+    }
+
 }

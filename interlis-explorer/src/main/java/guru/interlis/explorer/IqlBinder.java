@@ -159,8 +159,8 @@ final class IqlBinder {
         for (var selection : query.selections()) {
             if (selection.wildcard()) {
                 var alias = anchor(selection.expression());
-                var type = scope.aliases().get(alias.text());
-                if (type == null || type.row() == null) throw alias.error("Expected an object or structure alias before .*");
+                var type = scope.aliases().get(alias.is("THIS") ? scope.implicit() : alias.text());
+                if (type == null || type.row() == null) throw alias.error("Expected an object or structure alias before ->*");
                 selections.addAll(star(type.row(), alias, alias));
             } else selections.add(selection);
         }
@@ -363,7 +363,7 @@ final class IqlBinder {
     private Type path(Scope scope, Path path, PathUse use) {
         int expansionIndex = -1;
         BoundFilter filter = null;
-        boolean current = scope.implicit().equals("THIS") && path.first().is("THIS");
+        boolean current = path.first().is("THIS");
         boolean explicit = current || scope.aliases().containsKey(path.first().text());
         if (explicit && path.selectors().containsKey(0)) throw path.first().error("Cannot select elements of an alias");
         var indices = new HashMap<Integer, PathIndex>();
@@ -406,7 +406,7 @@ final class IqlBinder {
                     throw token.error("Use a filtered collection in EXISTS, EXPAND, IS EMPTY or an element aggregate");
                 }
                 var item = element(type, token, use == PathUse.EXISTS && !selector.implicit());
-                predicate(scope.with(selector.alias(), item, selector.implicit() || item.row() != null), selector.condition());
+                predicate(scope.with(selector.alias(), item, true), selector.condition());
                 filter = new BoundFilter(steps.size() - 1, item, selector);
             }
             if (use == PathUse.ELEMENT_AGGREGATE && (type.value() instanceof CollectionType
@@ -571,7 +571,7 @@ final class IqlBinder {
         boolean reverse = outer.aliases().containsKey(relation.other().first().text());
         var left = reverse ? relation.other() : relation.path();
         var right = reverse ? relation.path() : relation.other();
-        if (!outer.aliases().containsKey(left.first().text()) || !inner.aliases().containsKey(right.first().text())) {
+        if (!outer.aliases().containsKey(left.first().text()) || !right.first().is("THIS") && !inner.aliases().containsKey(right.first().text())) {
             throw left.first().error("Qualify one geometry with an outer alias and one with an inner alias");
         }
         geometry(outer, left);

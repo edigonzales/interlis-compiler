@@ -216,9 +216,10 @@ predicate   = conjunction {OR conjunction}
 conjunction = condition {AND condition}
 condition   = NOT "(" predicate ")" | operand
               | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
+              | DEFINED "(" path ")" | path ("==" | "!=" | "<>") UNDEFINED
               | path IS [NOT] EMPTY
               | path IS [NOT] OF [ONLY] qualifiedName
-              | path IS [NOT] (DEFINED | MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
+              | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
               | operand [NOT] IN "(" literal {"," literal} ")"
               | operand [NOT] IN ("#" qualifiedName | ":" name)
               | operand [NOT] BETWEEN literal AND literal
@@ -387,7 +388,7 @@ Aliase. Für das aktuelle Element kann man einen Alias angeben.
 ```sql
 SELECT g->EGID
 FROM Gebaeude g
-WHERE ALL(g->Gebaeudeeingang[Status == "real"] WHERE Hausnummer IS DEFINED)
+WHERE ALL(g->Gebaeudeeingang[Status == "real"] WHERE DEFINED(Hausnummer))
 ```
 
 | Auswahl und Prüfergebnisse | ALL |
@@ -551,9 +552,18 @@ Transfervorkommen. Für die Ursache eines NULL verwende STATE am Originalpfad.
 
 ## Wertzustände
 
-`IS DEFINED` prüft den ganzen Pfad. Ein fehlendes oder explizit undefiniertes
+`THIS` bezeichnet das aktuelle Objekt von FROM, auch nach EXPAND.
+In Elementfiltern, ALL und EXISTS wechselt es zum lokalen Element oder
+zur lokalen Quelle. Äussere Objekte bleiben über ihren Alias erreichbar.
+
+`x == UNDEFINED` entspricht `NOT(DEFINED(x))`, `x != UNDEFINED` und
+`x <> UNDEFINED` entsprechen `DEFINED(x)`. Nur `x IS UNDEFINED` prüft
+den expliziten Transferzustand. Bei fehlendem Slot und leerem Text ist
+diese Prüfung falsch und `NOT(DEFINED(x))` wahr.
+
+`DEFINED(x)` prüft den ganzen Pfad. Ein fehlendes oder explizit undefiniertes
 Glied und ein leerer TEXT ergeben FALSE. Ein fehlerhafter Wert oder ein
-unauflösbarer oder typfremder Verweis ergibt unbekannt. `IS NOT DEFINED`
+unauflösbarer oder typfremder Verweis ergibt unbekannt. `NOT(DEFINED(x))`
 negiert diese Prüfung dreiwertig. Die folgenden fünf Tests beziehen sich
 jeweils auf den letzten Schritt.
 

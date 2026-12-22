@@ -386,6 +386,7 @@ final class IqlCompletion {
                     suggest(scope.alias(), scope.description());
                 }
             }
+            if (kind == FieldKind.ANY) suggest("THIS", "Current object or element");
             effective = visible.getLast().type();
         } else {
             effective = follow(visible, prefix.qualifiers());
@@ -703,6 +704,7 @@ final class IqlCompletion {
     }
 
     private static Source alias(List<Source> visible, String name) {
+        if (name.equalsIgnoreCase("THIS") && !visible.isEmpty()) return visible.getLast();
         for (var source : visible.reversed()) {
             if (source.alias().equals(name)) return source;
         }
@@ -764,7 +766,7 @@ final class IqlCompletion {
             if (is == cursor - 1) suggest("NOT", "Negation");
             if (multiple) suggest("EMPTY", "No matching element");
             if (!multiple || !at(is - 1, "]")) {
-                for (String state : List.of("DEFINED", "MISSING", "UNDEFINED", "INVALID")) suggest(state, "Value state");
+                for (String state : List.of("MISSING", "UNDEFINED", "INVALID")) suggest(state, "Value state");
             }
             if (!multiple && !names.isEmpty() && attributeType(visible, names) instanceof ReferenceType) {
                 suggest("INCOMPATIBLE", "Reference state");
