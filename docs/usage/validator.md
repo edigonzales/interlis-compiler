@@ -85,7 +85,11 @@ dann zu Exitcode 1. Ohne Verletzung bleibt der Lauf unvollständig (Code 5).
 Das [Höhenbeispiel](../../examples/sdk/validation/functions/README.md) enthält
 alle Modelle, ein XTF, die Java-Implementierung und den Bau des Plugins.
 Die CLI registriert `ObjectPool_V1_0.allObjects` und `filter` für die
-Modellversion `2025-06-25`. Das externe [DMAV-Paket](https://github.com/edigonzales/dmav-validation)
+Modellversion `2025-06-25`. Sie registriert auch `Text_V2.substring`,
+`Math_V2_1.add`, `mod`, `toNumeric` und `sum` sowie `Elements_V1_0.coalesceN`,
+`concat` und `valuesOfPathAnyStructure`. Für diese
+[Funktionsversionen und Pfade](../contracts/transfer-and-validation.md#text-math-und-elements)
+genügen die importierten ILI-Modelle. Das externe [DMAV-Paket](https://github.com/edigonzales/dmav-validation)
 liefert die Topologiefunktionen, GWR, Testdaten und Modellprofile. Bei einem
 direkten Aufruf wird die Topologie mit `--plugin dmav-topology.jar` aktiviert.
 

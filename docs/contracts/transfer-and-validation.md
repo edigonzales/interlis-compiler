@@ -451,6 +451,39 @@ und `GeometryEngine` haben Standardimplementierungen. Das gilt auch für
 liefert. Bestehende Lambdas,
 direkte `FunctionBinding`s und Geometrieengines bleiben verwendbar.
 
+### Text, Math und Elements
+
+Die Provider gehören zu `interlis-validation-functions`. Sie binden nur
+die folgenden Modellstände und verwenden dieselben Verträge wie Plugins.
+
+- `Text_V2` vom 2023-05-25 verwendet für `substring` nullbasierte UTF-16-Indizes
+  und ein exklusives Ende. Ein undefiniertes Ende reicht bis zum Textende.
+  Ungültige Grenzen und nicht ganzzahlige Indizes ergeben `UNDEFINED`.
+- `Math_V2_1` vom 2025-05-05 verwendet exakte Dezimalwerte für `toNumeric`,
+  `add`, `mod` und `sum`. Modulo liefert einen nichtnegativen Rest. Ein
+  Nullteiler oder nicht numerischer Text ergibt `UNDEFINED`. Die bestehenden
+  Zahlenlimits bleiben wirksam. Die Summe berücksichtigt alle definierten
+  Vorkommen, auch gleiche Werte. Ohne Summanden ist sie undefiniert.
+- `Elements_V1_0` in Version `20251015` und `20251015-projection.1` unterstützt
+  `coalesceN`, `concat` und `valuesOfPathAnyStructure`. Der Ersatzwert greift
+  ausschliesslich bei fachlichem `UNDEFINED`. Die Verkettung erhält Duplikate
+  und übernimmt bei einem undefinierten Argument das andere. Die Projektion
+  sammelt definierte Strukturwerte und ergibt ohne Treffer `UNDEFINED`.
+  Die lokale Version gibt eine deklarierte Struktur mit einem Koordinatenfeld
+  zurück. Die Laufzeit liest Typ und Feld aus dem Schema. Die Originalfassung
+  erlaubt keine rohen Koordinaten als Strukturelemente.
+
+`FunctionPath.bind` bindet effektive Attribute und einen optionalen
+Rollenübergang einer binären Assoziation an denselben Schema-Snapshot.
+`sum` und die Projektion parsen dazu literale Textpfade wie
+`THIS->items->amount` in der Planung. Einfache Projektionen beginnen beim
+ursprünglichen Basisobjekt. Dynamische Pfade, Indizes und mehrdeutige
+Rollen bleiben ungeprüft. `FunctionContext.forEachValue` liest über
+den Beziehungsindex. Ungeordnete Rollen der Kardinalität 0..* werden
+direkt mit einem Cursor durchlaufen. Unvollständige Daten, offene
+Populationen und nicht auflösbare Beziehungen ergeben keine Nullsumme.
+Die API-Erweiterung ist additiv und lässt die SDK-Version 0.23 unverändert.
+
 ### ObjectPool und Geometriedienste
 
 Der [ObjectPool-Provider](../usage/sdk.md#mitgelieferte-funktionsbibliothek)
@@ -635,7 +668,8 @@ Flächen bleiben prüfbar. Der Grenzwert begrenzt nur diesen Cache.
 Basketweite SET-Regeln, explizite Objektmengen und andere View-Formen sind
 für diese View-Prüfung noch offen. Die Coverage zählt die Mengenprüfung
 einmal. `category = warning` ergibt bei einer falschen SET-Bedingung eine
-Warnung für die Menge. Sie zählt als Diagnose und erhöht die Fehlerzahl nicht.
+Warnung für die Menge und bei einem falschen MANDATORY CONSTRAINT eine
+Warnung für das betroffene Objekt. Sie zählt als Diagnose und erhöht die Fehlerzahl nicht.
 Prozentbedingungen verwenden einen exakten Vergleich.
 Bei `EXISTENCE`-Pfaden durch Struktursammlungen bleibt die Prüfung
 vorhandener Sammlungseinträge als ungeklärt ausgewiesen.

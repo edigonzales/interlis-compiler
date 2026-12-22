@@ -16,15 +16,33 @@ def requireMainSnapshot = { String snapshotVersion ->
     }
 }
 
+def sdkProjects = ['model', 'compiler', 'workspace', 'transfer', 'xtf', 'repository',
+                   'validation', 'validation-host', 'validation-functions', 'validation-jts',
+                   'validation-mvstore'].collect { project(":interlis-${it}") }
+def validatorBundle = project(':interlis-validator-bindist')
+configure(sdkProjects + [validatorBundle]) { library ->
+    library.apply plugin: 'maven-publish'
+}
+def verifiedValidator = providers.gradleProperty('verifiedValidatorDir').map { directory ->
+    file("${directory}/interlis-validator-bindist-${version}.zip")
+}
+evaluationDependsOn(validatorBundle.path)
 configure([project(':interlis-model'), project(':interlis-compiler')]) { library ->
     library.tasks.named('jar', Jar) {
         entryCompression = ZipEntryCompression.STORED
     }
-
-    library.apply plugin: 'maven-publish'
+}
+configure(sdkProjects + [validatorBundle]) { library ->
     library.publishing {
         publications {
-            mavenJava(MavenPublication) { from library.components.java }
+            mavenJava(MavenPublication) {
+                if (library == validatorBundle) {
+                    if (verifiedValidator.isPresent()) artifact(verifiedValidator.get())
+                    else artifact(library.tasks.named('validatorZip'))
+                } else {
+                    from library.components.java
+                }
+            }
         }
         repositories {
             maven(configureSnapshotRepository)
@@ -33,6 +51,18 @@ configure([project(':interlis-model'), project(':interlis-compiler')]) { library
     library.tasks.named('publishMavenJavaPublicationToJvmSnapshotsRepository') {
         doFirst { requireMainSnapshot(library.version.toString()) }
     }
+}
+
+// Publish dependencies first and the complete CLI archive last.
+def sdkUploads = (sdkProjects + [validatorBundle]).collect {
+    it.tasks.named('publishMavenJavaPublicationToJvmSnapshotsRepository')
+}
+sdkUploads.eachWithIndex { publication, index ->
+    if (index > 0) publication.configure { mustRunAfter sdkUploads[index - 1] }
+}
+tasks.register('publishValidatorSnapshot') {
+    group = 'publishing'
+    dependsOn sdkUploads
 }
 
 def revision = providers.exec {
@@ -89,8 +119,12 @@ def checksumLine = { File zip ->
 def verifyChecksum = { File zip ->
     def sums = new File(zip.parentFile, 'SHA256SUMS')
     if (!zip.isFile() || !sums.isFile() || sums.getText('US-ASCII').trim() != checksumLine(zip)) {
-        throw new GradleException("Missing or mismatched compiler snapshot: ${zip}")
+        throw new GradleException("Missing or mismatched snapshot: ${zip}")
     }
+}
+
+validatorBundle.tasks.named('publishMavenJavaPublicationToJvmSnapshotsRepository') {
+    doFirst { verifyChecksum(verifiedValidator.get()) }
 }
 
 evaluationDependsOn(':interlis-validator-cli')

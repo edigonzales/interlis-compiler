@@ -57,7 +57,7 @@ und die portablen Backends löst die Veröffentlichung aus. Fehlt ein Runner,
 wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
 ohne Veröffentlichung.
 
-Der Publish-Job übernimmt die ZIPs desselben Workflow-Laufs ohne Neubau.
+Der Publish-Job übernimmt die Compiler- und LSP-ZIPs desselben Workflow-Laufs ohne Neubau.
 Vor dem ersten Upload prüfen `verifyCompilerCliZips` und `verifyCompilerGuiZips`
 die Dateinamen und SHA-256-Prüfsummen der drei CLI-ZIPs, der drei GUI-ZIPs
 und der GUI-Bindist. Der Job veröffentlicht
@@ -76,7 +76,7 @@ Danach veröffentlicht Gradle mit
 [Compiler-CLI mit Laufzeit](../usage/compiler.md#starten) unter
 `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`. Eine Maven-Publikation
 enthält ein gemeinsames POM und je ein ZIP für `linux-x64`, `win32-x64`
-und `darwin-arm64`. Die Validator-ZIPs bleiben Workflow-Artefakte.
+und `darwin-arm64`. Die Validator-ZIPs mit Laufzeit bleiben Workflow-Artefakte.
 
 Die [Compiler-GUI](../usage/desktop.md) folgt mit zwei Maven-Publikationen.
 
@@ -98,11 +98,15 @@ Das plattformunabhängige LSP-ZIP wird aus demselben Workflow unter
 Der Workflow vergleicht auch dieses heruntergeladene ZIP mit dem geprüften Input.
 Die Editor-Protokoll- und Diagrammversionen stehen im Wire-Inhalt.
 
-Der Publish-Job veröffentlicht ausserdem die Java-25-JARs
-`guru.interlis:interlis-model:0.2.0-SNAPSHOT` und
-`guru.interlis:interlis-compiler:0.2.0-SNAPSHOT` in dieser Reihenfolge mit
-ihren Maven-Abhängigkeitsmetadaten. Die [SDK-Anleitung](../usage/sdk.md#compiler)
-zeigt die Compiler-Abhängigkeit für Verbraucher.
+`publishValidatorSnapshot` veröffentlicht Java-25-JARs mit POM,
+Gradle-Modulmetadaten und Quellen unter `guru.interlis`. Auf die Module
+`interlis-model` und `interlis-compiler` folgen Workspace, Transfer, XTF,
+Repository und die fünf Validierungsmodule. Abschliessend folgt
+`guru.interlis:interlis-validator-bindist:0.2.0-SNAPSHOT@zip` ohne Laufzeit.
+Die Linux-Prüfung startet den entpackten Validator. Der Publish-Job
+übernimmt dieses ZIP über `-PverifiedValidatorDir=publication/validator`
+und prüft seine SHA-256-Prüfsumme vor und nach dem Upload. Die
+[SDK-Anleitung](../usage/sdk.md#validator) zeigt die Einbindung.
 
 Für einen lokalen LSP-Producer-/Consumer-Test verwende ein leeres temporäres
 Maven-Dateirepository.

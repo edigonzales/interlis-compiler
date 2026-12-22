@@ -104,7 +104,12 @@ public final class FunctionContext {
         if (!plan.snapshotId().equals(attribute.snapshot()) || !plan.snapshotId().equals(object.type().snapshot())) {
             throw new IllegalArgumentException("Attribute and object must belong to this schema");
         }
-        var result = ExpressionEvaluator.attribute(objectFrame(object), object, attribute.symbol());
+        return readAttribute(objectFrame(object), object, attribute.symbol());
+    }
+
+    static TransferValue readAttribute(EvaluationFrame frame, TransferValue.Structured object,
+                                       guru.interlis.model.SymbolId attribute) {
+        var result = ExpressionEvaluator.attribute(frame, object, attribute);
         return switch (result) {
             case EvaluationResult.Known known -> known.value();
             case EvaluationResult.KnownNumber number -> number.value().asValue();
@@ -123,6 +128,29 @@ public final class FunctionContext {
      */
     public void forEachObject(SymbolRef type, Consumer<TransferValue.Structured> visitor) {
         visitObjects(type, occurrence -> visitor.accept(occurrence.data()));
+    }
+
+    /**
+     * Visits the current object’s bound values synchronously, including repeated occurrences.
+     * A projection uses its single base. Empty roles yield no items. Missing context interrupts
+     * the call. Declare dataset and relation access before traversing a role.
+     * @throws IllegalArgumentException if the path belongs to another revision
+     * @throws IllegalStateException for undeclared relation access
+     */
+    public void forEachValue(FunctionPath path, Consumer<TransferValue> visitor) {
+        checkpoint();
+        path.visit(frame, true, call.dataset() && call.requiresRelations(), java.util.Objects.requireNonNull(visitor));
+    }
+
+    /** Like {@link #forEachValue(FunctionPath, Consumer)}, starting at a population member.
+     * Role traversal requires the original occurrence returned by {@link #population}.
+     */
+    public void forEachValue(TransferValue.Structured object, FunctionPath path, Consumer<TransferValue> visitor) {
+        checkpoint();
+        if (!frame.plan().snapshotId().equals(object.type().snapshot())) {
+            throw new IllegalArgumentException("Unrelated object revision");
+        }
+        path.visit(objectFrame(object), false, call.dataset() && call.requiresRelations(), java.util.Objects.requireNonNull(visitor));
     }
 
     /** Collects a BAG of the complete population, tracking original occurrences for indexed role access

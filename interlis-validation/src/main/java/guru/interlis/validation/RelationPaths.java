@@ -28,6 +28,20 @@ final class RelationPaths {
         table.put(key, ByteBuffer.allocate(Long.BYTES + order.length).putLong(target.ordinal()).put(order).array());
     }
 
+    // For an unordered {0..*} aggregation the cursor itself is the selection.
+    // No target list, order keys, sorting or second traversal are needed.
+    void visitUnordered(ObjectHandle from, SymbolId sourceRole, SymbolId targetRole,
+                        java.util.function.Consumer<ObjectHandle> visitor) {
+        var prefix = prefix(from, sourceRole, targetRole);
+        var upper = prefix.clone();
+        upper[upper.length - 1] = 1;
+        try (var cursor = table.scan(prefix, Optional.of(upper))) {
+            for (var item = cursor.next(); item.isPresent(); item = cursor.next()) {
+                visitor.accept(new ObjectHandle(ByteBuffer.wrap(item.orElseThrow().value()).getLong()));
+            }
+        }
+    }
+
     List<ObjectHandle> targets(ObjectHandle from, SymbolId sourceRole, SymbolId targetRole, Runnable visit) {
         var prefix = prefix(from, sourceRole, targetRole);
         var upper = prefix.clone();

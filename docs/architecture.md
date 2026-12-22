@@ -22,7 +22,7 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-transfer` | model | Formatunabhängige Transferpläne, Objektwerte und Streaming-Protokoll |
 | `interlis-validation` | transfer | Revisionsgebundener Regelplan sowie lokale und datensatzweite Validierung neutraler Transferereignisse |
 | `interlis-validation-host` | validation, repository, compiler, transfer, xtf | INI, bedingte Modellauswahl, Scope, Meldungen und lokale Referenzdaten |
-| `interlis-validation-functions` | validation, compiler | Öffentlicher Provider für ObjectPool, INTERLIS-Fragmentparser für Filter |
+| `interlis-validation-functions` | validation, compiler | Provider für ObjectPool, Text, Math und Elements, INTERLIS-Fragmentparser für Filter und Pfade |
 | `interlis-validation-jts` | validation, JTS | Optionales JVM-Modul für analytische Geometrieoperationen |
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |

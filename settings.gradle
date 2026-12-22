@@ -40,7 +40,8 @@ dependencyResolutionManagement {
 rootProject.name = 'interlis-java'
 include('interlis-wasm-teavm', 'interlis-wasm-webimage')
 
-include 'interlis-compiler',
+include 'interlis-validator-bindist',
+        'interlis-compiler',
         'interlis-compiler-cli',
         'interlis-compiler-gui',
         'interlis-explorer',

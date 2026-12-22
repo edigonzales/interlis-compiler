@@ -43,7 +43,7 @@ test('bindist and LSP require a single unclassified ZIP', () => {
     assert.throws(() => publishedVersion(zip() + zip(), version, ['']), /duplicate ZIP/);
 });
 
-for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'interlis-compiler-gui-bindist']) {
+for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'interlis-compiler-gui-bindist', 'interlis-validator-bindist']) {
     test(artifact + ' verifies local and downloaded bytes before reporting links', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compiler-snapshot-'));
         t.after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -87,7 +87,7 @@ for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'inter
         fs.writeFileSync(path.join(bundle, targets[0], 'SHA256SUMS'), 'invalid');
         const mismatch = verify();
         assert.equal(mismatch.status, 1);
-        assert.match(mismatch.stderr, /Compiler ZIP checksum mismatch/);
+        assert.match(mismatch.stderr, /Local ZIP checksum mismatch/);
         assert(!fs.existsSync(summary));
     });
 }

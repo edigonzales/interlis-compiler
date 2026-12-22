@@ -131,9 +131,30 @@ Referenzen kombinieren. Die Mengengleichheit von Flächen hat einen
 eigenen Distanzbegriff.
 
 Bei `pointInPoints` gilt numerische Gleichheit der beiden Lagekoordinaten
-ohne Abstandsgrenze. Ein importiertes Modell ohne gelieferten Basket
+ohne Abstandsgrenze. Für Linien sowie Aussen- und Innenringe zählen die
+Start- und Endpunkte der Originalsegmente. Der Hilfspunkt eines Kreisbogens
+beschreibt die Krümmung. Die
+[Referenzfunktion](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/src/main/java/ch/interlis/iox_j/validator/functions/DmavtymTopologie.java#L518-L572)
+prüft ihn ebenfalls nicht als Vermessungspunkt.
+Ein importiertes Modell ohne gelieferten Basket
 belegt keine leere Referenzmenge. Diese Festlegungen betreffen die
 externen DMAV-Funktionen, die INTERLIS-Sprachregeln bleiben unverändert.
+
+## Funktionsresultate im Grundstücksmodell
+
+Das [Validierungsmodell](https://github.com/geostandards-ch/DMAV-Validierungsmodell/blob/dc99b2ae1995aed8b53794df31d386ee72a85351/models/DMAV_Grundstuecke_Validierung_V1_1.ili#L49-L51)
+vergleicht ein Flächenmass in m² mit dem Ergebnis einer Funktion mit
+unbeschränktem Rückgabetyp `NUMERIC`. Im Validator darf ein so deklariertes,
+gebundenes externes Ergebnis als Zahlenwert in der Vergleichseinheit dienen.
+Das ist keine Einheitenumrechnung. Zwei verschiedene explizite Einheiten
+und abweichende Referenzsysteme bleiben getrennt. Die Typprüfung des
+Compilers bleibt unverändert.
+
+Die lokale [Elements-Variante](https://github.com/edigonzales/dmav-validation/blob/main/models/local/Elements_V1_0.ili)
+verpackt jede projizierte Koordinate als `ProjectedCoord2`. Damit behält
+`BAG OF ANYSTRUCTURE` seine Struktursemantik. Der Sonderfall eines
+undefinierten Referenzattributs in `pointInPoints` betrifft ausschliesslich
+den Provider. Die Originaldeklarationen bleiben im Profil `original`.
 
 ## Leere Struktursammlungen zählen
 

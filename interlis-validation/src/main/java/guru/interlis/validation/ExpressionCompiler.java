@@ -304,8 +304,17 @@ final class ExpressionCompiler {
         private boolean compatibleNumbers(TypedExpression left, TypedExpression right) {
             var lhs = (NumericType) effective(left.typeId()).orElseThrow();
             var rhs = (NumericType) effective(right.typeId()).orElseThrow();
-            return compatible(lhs.range().unit(), rhs.range().unit(), left, right)
+            // External NUMERIC results may carry the magnitude in the comparison unit.
+            // Never convert two explicit units or infer a coordinate reference system.
+            return (compatible(lhs.range().unit(), rhs.range().unit(), left, right)
+                    || contextualNumber(left, lhs) || contextualNumber(right, rhs))
                     && compatible(lhs.range().referenceSystem(), rhs.range().referenceSystem(), left, right);
+        }
+
+        private boolean contextualNumber(TypedExpression expression, NumericType type) {
+            return expression instanceof FunctionCallExpression call
+                    && type.range().equals(guru.interlis.model.NumericRange.unbounded())
+                    && call.targetFunction().map(hostFunction).isPresent();
         }
 
         private static boolean compatible(Optional<?> left, Optional<?> right, TypedExpression lhs, TypedExpression rhs) {

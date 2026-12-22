@@ -1,9 +1,8 @@
 # Java SDK
 
 Verwende für eingebettete JVM-Anwendungen ein Java-25-JDK. Die CI veröffentlicht
-die Compiler-Bibliothek sowie die Compiler- und LSP-Distributions-ZIPs.
-Das SDK-ZIP und die Bibliotheken für die Validator-Einbettung kannst du lokal
-mit Gradle bauen.
+die Compiler- und Validator-Bibliotheken sowie die Distributions-ZIPs
+für Compiler, Validator und LSP. Das SDK-ZIP kannst du lokal mit Gradle bauen.
 
 Für lokale Abfragen gibt es eine eigene [Anleitung zum Object Explorer](explorer-sdk.md).
 
@@ -57,6 +56,26 @@ Diagramme und Dokumentation stammen aus [Projektionen](../contracts/projection.m
 Die Javadoc der jeweiligen Module beschreibt Signaturen und Packageexports.
 
 ## Validator
+
+Für eigene Plugins genügt `compileOnlyApi 'guru.interlis:interlis-validation:0.2.0-SNAPSHOT'`
+im Gradle-Projekt mit `java-library`. Der Validator stellt die API zur Laufzeit
+bereit. Ein eigener Host bindet die benötigten Bibliotheken mit dem
+[oben konfigurierten Repository](#compiler) ein.
+
+```groovy
+dependencies {
+    implementation 'guru.interlis:interlis-validation:0.2.0-SNAPSHOT'
+    implementation 'guru.interlis:interlis-validation-host:0.2.0-SNAPSHOT'
+    implementation 'guru.interlis:interlis-validation-functions:0.2.0-SNAPSHOT'
+    implementation 'guru.interlis:interlis-validation-jts:0.2.0-SNAPSHOT'
+    implementation 'guru.interlis:interlis-xtf:0.2.0-SNAPSHOT'
+}
+```
+
+Für die CLI mit eigener Java-25-Laufzeit steht
+`guru.interlis:interlis-validator-bindist:0.2.0-SNAPSHOT@zip` bereit.
+Bei lokaler Entwicklung ersetzt `./gradlew --include-build ../interlis-java build`
+im Verbraucher die Module und das ZIP durch ihre lokalen Gradle-Projekte.
 
 Das [Validatorbeispiel](../../examples/sdk/validation/README.md) läuft mit
 den gebauten Bibliotheken aus der Validator-Installation. Sein Ablauf gilt
@@ -193,14 +212,32 @@ Beide Bibliotheken liegen in der Validator-Installation.
 ```java
 var registry = new FunctionRegistry(schema);
 new ObjectPoolFunctions().register(registry);
+new TextFunctions().register(registry);
+new MathFunctions().register(registry);
+new ElementsFunctions().register(registry);
 var bindings = registry.bindings().withGeometry(JtsGeometryEngine.standard());
 ```
 
-Der mitgelieferte Provider liegt im Paket `guru.interlis.validation.functions`.
+Die mitgelieferten Provider liegen im Paket `guru.interlis.validation.functions`.
 Für die [DMAV-Topologie](https://github.com/edigonzales/dmav-validation)
 ergänzt der Host das externe Modul `guru.interlis.dmav.topology` und registriert
 `guru.interlis.dmav.topology.DmavTopologyFunctions` vor `registry.bindings()`.
 Referenzdaten benötigen eigene Transferwurzeln und `InputRole.REFERENCE`.
+
+Ein Provider kann in `prepare` einen bereits zerlegten Attributpfad binden.
+Der optionale Präfix `THIS->` wird vorab entfernt.
+
+```java
+var path = FunctionPath.bind(schema, List.of("items", "amount"));
+```
+
+Mit `requiresDataset()` und `requiresRelations()` besucht die vorbereitete
+Funktion über `context.forEachValue(path, visitor)` die Zielwerte der
+aktuellen Zeile. `context.forEachValue(object, path, visitor)` beginnt
+bei einem Objekt aus `context.population(type)`. Die Reihenfolge einer
+geordneten Rolle bleibt erhalten. Für eine Summe ist der Pfad wiederverwendbar,
+der Wert hängt von der aktuellen Zeile ab. Deshalb bleibt
+`deterministic()` in diesem Fall auf `false`.
 
 Die CLI-Option `--parameter Model.Name=VALUE` belegt einen Modellparameter.
 Im SDK übernimmt dies `RuntimeBindings.parameters()` mit revisionsgebundenen

@@ -4,6 +4,9 @@ import guru.interlis.model.CompiledSchema;
 import guru.interlis.validation.FunctionRegistry;
 import guru.interlis.validation.RuntimeBindings;
 import guru.interlis.validation.ValidationFunctionProvider;
+import guru.interlis.validation.functions.MathFunctions;
+import guru.interlis.validation.functions.TextFunctions;
+import guru.interlis.validation.functions.ElementsFunctions;
 import guru.interlis.validation.functions.ObjectPoolFunctions;
 
 import java.io.IOException;
@@ -22,6 +25,9 @@ final class FunctionPlugins {
     static RuntimeBindings load(CompiledSchema schema, List<Path> jars, Path cwd, Consumer<Path> protect)
             throws IOException {
         var registry = new FunctionRegistry(schema);
+        new MathFunctions().register(registry);
+        new TextFunctions().register(registry);
+        new ElementsFunctions().register(registry);
         new ObjectPoolFunctions().register(registry);
         for (var jar : jars) {
             var path = cwd.resolve(jar).normalize().toAbsolutePath();
