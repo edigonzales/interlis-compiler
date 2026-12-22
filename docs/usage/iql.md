@@ -321,7 +321,7 @@ genau einen Sammlungsschritt unterschiedliche Skalarwerte ohne NULL.
   ORDER BY hat Vorrang, Nullwerte kommen in beiden Richtungen zuletzt.
   Ein SELECT-Alias darf als Sortierschlüssel dienen.
 
-`alias.*` wählt alle übertragbaren Slots des Alias in effektiver Reihenfolge.
+`alias->*` wählt alle übertragbaren Slots des Alias in effektiver Reihenfolge.
 Die Kurzform lässt sich mit anderen Spalten kombinieren. Auch hier erscheint
 bei Geometrien eine Zusammenfassung. Identitätsfunktionen auf einwertigen
 Rollen oder Referenzen liefern die Identität des aufgelösten Zielobjekts.
@@ -578,8 +578,11 @@ ORDER BY Differenz DESC
 
 Im äusseren WHERE dürfen skalare Ausdrücke eindeutige SELECT-Aliase verwenden.
 Objektaliase und Modellpfade haben Vorrang. Die Auflösung geschieht einmal.
-Aliase anderer SELECT-Spalten sind im SELECT selbst unsichtbar. Gruppenaggregate
-werden erst in HAVING verfügbar. Ein Alias erzeugt kein neues Modellattribut.
+In SELECT sind frühere Spaltenaliase sichtbar, auch aggregierte Ausdrücke.
+Gruppenaggregate können in HAVING geprüft werden. Sie dürfen weder
+verschachtelt noch in WHERE oder GROUP BY verwendet werden. In HAVING
+und ORDER BY haben Ergebnisaliase Vorrang. Elementfilter behalten ihren
+lokalen Kontext. Ein Alias erzeugt kein neues Modellattribut.
 
 `COALESCE(count, 0)` liefert den ersten von SQL-NULL verschiedenen Skalar.
 Mindestens zwei Argumente müssen typkompatibel sein. Es gelten die

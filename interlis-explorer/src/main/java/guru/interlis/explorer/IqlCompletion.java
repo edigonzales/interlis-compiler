@@ -362,7 +362,7 @@ final class IqlCompletion {
     }
 
     private void selectAliasSuggestions(Root root) {
-        boolean aliases = false;
+        boolean aliases = cursor < root.from();
         boolean grouping = false;
         int depth = 0;
         for (int i = root.next(); i < cursor; i++) {
@@ -388,7 +388,7 @@ final class IqlCompletion {
             }
             if (at(i, "(")) depth++;
             else if (at(i, ")")) depth--;
-            else if (depth == 0 && at(i, "AS") && i + 1 < root.from() && wordAt(i + 1)) {
+            else if (depth == 0 && at(i, "AS") && i + 1 < Math.min(cursor, root.from()) && wordAt(i + 1)) {
                 if (!grouping || !aggregate) suggest(tokens.get(i + 1).text(), "SELECT alias");
             }
         }

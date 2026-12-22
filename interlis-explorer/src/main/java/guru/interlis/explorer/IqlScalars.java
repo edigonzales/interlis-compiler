@@ -197,6 +197,8 @@ final class IqlScalars {
 
     String arithmetic(Scope scope, IqlSyntax.Expression expression, boolean aggregate) {
         if (expression instanceof IqlSyntax.Arithmetic a) {
+            var prior = scope.calculations.get(expression);
+            if (prior != null) return "CAST(" + prior.sql() + " AS DECIMAL(38,18))";
             var left = arithmetic(scope, a.left(), aggregate);
             if (a.operator().is("ABS")) return "abs(" + left + ")";
             if (a.operator().is("ROUND")) {

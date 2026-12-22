@@ -102,4 +102,25 @@ class Iql2Test {
         }
     }
 
+
+    @Test
+    void bindsPriorColumnsOnceAndPreservesOnlyDirectOrigins() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            try (var cursor = store.query("""
+                    SELECT count AS original, original AS copy, original + 1 AS n, n + n AS twice
+                    FROM Item WHERE twice > 10
+                    """, QueryOptions.defaults(), CancellationToken.none())) {
+                assertTrue(cursor.next());
+                assertEquals(cursor.sourceValue(0).orElseThrow(), cursor.sourceValue(1).orElseThrow());
+                assertTrue(cursor.sourceValue(2).isEmpty());
+                assertEquals(12, cursor.getDecimal(3).intValueExact());
+            }
+            assertEquals(1, rows(store, "SELECT COUNT(*) AS n, n + 1 AS total FROM Item HAVING total == 2").size());
+        }
+        for (String columns : List.of("x AS x", "x, count AS x", "COUNT(*) AS n, SUM(n)")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + columns + " FROM Item", 1));
+        }
+    }
+
 }

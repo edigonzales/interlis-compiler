@@ -96,6 +96,7 @@ final class IqlSql {
         final Map<Occurrence, String> projectedScalars = new HashMap<>();
         final Map<Occurrence, String> projectedGeometries = new HashMap<>();
         final Map<String, Map<guru.interlis.model.TypeId, String>> enumerationOrders = new HashMap<>();
+        final Map<IqlSyntax.Expression, Computed> calculations = new java.util.IdentityHashMap<>();
         final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
@@ -344,12 +345,26 @@ final class IqlSql {
             case IqlSyntax.Call call -> scalars.call(scope, call);
             case IqlSyntax.Function function -> scalars.function(scope, function);
             case IqlSyntax.Measurement measurement -> spatial.measurement(scope, measurement);
-            case IqlSyntax.Arithmetic a -> new Computed(Kind.NUMBER, IqlNumbers.canonical(scalars.arithmetic(scope, a,
-                    IqlSyntax.containsAggregate(a))));
+            case IqlSyntax.Arithmetic a -> calculation(scope, a);
             case IqlSyntax.AggregateCall call -> scalars.aggregate(scope, call);
             case IqlSyntax.Predicate p -> new Computed(Kind.BOOLEAN, predicate(scope, p, true));
             case IqlSyntax.Literal l -> new Computed(Kind.BOOLEAN, predicate(scope, l, true));
         };
+    }
+
+    private Computed calculation(Scope scope, IqlSyntax.Arithmetic expression) {
+        var existing = scope.calculations.get(expression);
+        if (existing != null) return existing;
+        var decimal = scalars.arithmetic(scope, expression, IqlSyntax.containsAggregate(expression));
+        var result = new Computed(Kind.NUMBER, IqlNumbers.canonical(decimal));
+        if (!bound.aggregate() && !bound.query().distinct() && bound.columns().stream()
+                .anyMatch(column -> column.value().expression() == expression && column.selection().alias() != null)) {
+            var table = alias();
+            scope.joins.add(" CROSS JOIN LATERAL (SELECT " + result.sql() + " AS result) " + table);
+            result = new Computed(Kind.NUMBER, table + ".result");
+            scope.calculations.put(expression, result);
+        }
+        return result;
     }
 
     static String structureName(Value value) {
