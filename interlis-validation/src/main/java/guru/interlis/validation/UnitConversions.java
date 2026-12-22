@@ -3,7 +3,7 @@ package guru.interlis.validation;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.UnitSymbol;
 
-import guru.interlis.model.internal.UnitScales;
+import guru.interlis.model.calculation.UnitScales;
 
 import java.util.Optional;
 

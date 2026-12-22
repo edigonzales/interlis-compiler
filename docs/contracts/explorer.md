@@ -22,6 +22,13 @@ für Parser, Bindung und Vorschläge beschrieben. Die Textlänge verwendet
 die Unicode-Gewichte des Modells. Die SQL-Auswertung benötigt weder eine
 registrierte Java-Funktion noch zusätzliche Tabellen im Store.
 
+Die Bindung löst Einheitenfaktoren über dieselbe Modellfunktion wie
+Compiler und Validator auf. Umgerechnete Werte tragen einen synthetischen
+numerischen Typ mit der Zieleinheit und ohne erfundene Modellgrenzen.
+Klassenwerte bleiben innerhalb der IQL typisiert und erscheinen im Cursor
+als voll qualifizierter Name. Die Java-Schnittstelle und die physischen
+Projektionen bleiben unverändert.
+
 ## Profile
 
 | Eingang | Import und Abfrage | Export |

@@ -513,7 +513,7 @@ Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
 `sourceValue()` liefert die vollständige Originalkoordinate.
 Numerische Literale und Parameter erlauben eine Einheit, etwa
 `Flaechenmass > :minimum [Units.m2]`. Ein Kurzname muss eindeutig sein.
-IQL rechnet keine Einheiten um. Der Radius von WITHIN_DISTANCE verwendet
+Der Radius von WITHIN_DISTANCE verwendet
 Meter. Positionen, LIMIT und Rundungsstellen bleiben einheitenlos.
 
 Zahlen werden dezimal und unabhängig vom Modellbereich verglichen,
@@ -523,6 +523,28 @@ Originallexem bleibt im Store. Die normalisierte Darstellung ist auf
 Zwei Zahlenattribute brauchen dieselbe Einheit, denselben Bezugsrahmen
 einschliesslich Achse, dieselbe Richtung und Zirkularität. Es gibt keine
 automatische Einheitenumrechnung. Literale stehen in der Einheit des Feldes.
+
+### Einheiten explizit umrechnen
+
+```sql
+SELECT Nummer, CONVERT_UNIT(Gesamtflaechenmass, Units.ha) AS Hektaren
+FROM Grundstueck
+WHERE INTERLIS.convertUnit(Gesamtflaechenmass) > 1 [Units.ha]
+```
+
+`INTERLIS.convertUnit(x)` übernimmt die Einheit des direkten Gegenübers
+im Vergleich, auf beiden Seiten des Operators. Ein Zahlenliteral ohne
+Einheit belässt die Einheit von x. Zwei kontextabhängige Operanden
+liefern kein Ziel. Mit `CONVERT_UNIT(x, Einheit)` gibst du es direkt an,
+auch für Berechnungen wie `ROUND(CONVERT_UNIT(SUM(AREA(Geometrie)), Units.ha), 2)`.
+Das Ergebnis trägt die Zieleinheit. Meter und Quadratmeter der
+Geometriemessungen folgen denselben Regeln.
+
+Die Umrechnung benötigt konkrete, numerisch definierte Einheiten gleicher
+Dimension. Funktionale Einheiten, Richtungen und Achsen mit Bezugssystem
+sind ausgeschlossen. Die Umrechnung kürzt die Faktoren vor der Rechnung.
+Die Dezimalgrenzen gelten auch für Faktoren und Zwischenergebnisse.
+Fehlende Werte bleiben NULL.
 
 ### Rechnen mit Einheiten
 

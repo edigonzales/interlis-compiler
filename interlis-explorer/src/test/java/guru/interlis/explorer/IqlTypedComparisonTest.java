@@ -88,6 +88,17 @@ class IqlTypedComparisonTest {
     }
 
     @Test
+    void requiresExplicitConversionAndCompatibleUnits() {
+        var plan = plan();
+        for (var expression : List.of("INTERLIS.convertUnit(length)", "CONVERT_UNIT(length, INTERLIS.s)",
+                "CONVERT_UNIT(unitless, km)", "CONVERT_UNIT(length, missing)",
+                "INTERLIS.convertUnit(length) == INTERLIS.convertUnit(width)", "CONVERT_UNIT(width, km) == length")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + expression + " FROM Item", 5));
+        }
+        assertTrue(IqlTest.completionTexts(plan, "SELECT CONVERT_UNIT(length, TypedComparison.k|) FROM Item").contains("km"));
+    }
+
+    @Test
     void checksElementUnitsInsideAndAfterFiltering() {
         var plan = plan();
         Iql.compile(plan, SELECT + "ELEMENT_SUM(distances[THIS + Item->width > Item->length]) == width", 10);
@@ -127,6 +138,19 @@ class IqlTypedComparisonTest {
         }
         try (var store = DuckDbStore.openReadOnly(database, plan)) {
             var queries = new ExplorerQueries(store);
+            try (var cursor = store.query("""
+                    SELECT CONVERT_UNIT(length, TypedComparison.km) AS km, CONVERT_UNIT(km, INTERLIS.m)
+                    FROM Item WHERE INTERLIS.convertUnit(length) == 0.005 [km]
+                    AND 5 [INTERLIS.m] == INTERLIS.convertUnit(km) AND INTERLIS.convertUnit(width) > 0
+                    """, QueryOptions.defaults(), RUN)) {
+                assertTrue(cursor.next());
+                assertEquals(new java.math.BigDecimal("0.005"), cursor.getDecimal(0));
+                assertEquals(new java.math.BigDecimal("5"), cursor.getDecimal(1));
+                var result = assertInstanceOf(guru.interlis.model.NumericType.class, cursor.columns().getFirst().modelType().orElseThrow());
+                assertTrue(result.range().unit().isPresent());
+            }
+            assertEquals(List.of(List.of("0.01")), queries.execute(ExplorerQueries.Mode.IQL,
+                    "SELECT ROUND(CONVERT_UNIT(SUM(length), km), 3) FROM Item", new ExplorerQueries.Cancellation()).rows());
             var numeric = queries.execute(ExplorerQueries.Mode.IQL, SELECT + "length == width AND length > 4.5 AND 5 == length",
                     new ExplorerQueries.Cancellation());
             assertEquals(List.of(List.of("1")), numeric.rows());

@@ -163,18 +163,18 @@ final class IqlCompletion {
             }
         }
         if (catalogSource()) return List.copyOf(matches.values());
-        if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
-            for (var builtin : IqlBuiltin.values()) suggest(builtin.spelling, builtin.description);
-            return List.copyOf(matches.values());
-        }
         if (at(cursor - 2, "ELEMENT_COUNT") && at(cursor - 1, "(")) suggest("DISTINCT", "Distinct scalar values");
         int unit = cursor;
         while (unit >= 2 && at(unit - 1, ".") && wordAt(unit - 2)) unit -= 2;
-        if (at(unit - 1, "[") && unit >= 2 && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
+        if (at(unit - 1, ",") && openCall("CONVERT_UNIT") >= 0 || at(unit - 1, "[") && unit >= 2 && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
             String qualifier = unit == cursor ? "" : tokens.get(unit).text() + ".";
             for (var name : model.units().keySet()) {
                 if (name.startsWith(qualifier)) suggest(name.substring(qualifier.length()), "Unit");
             }
+            return List.copyOf(matches.values());
+        }
+        if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
+            for (var builtin : IqlBuiltin.values()) suggest(builtin.spelling, builtin.description);
             return List.copyOf(matches.values());
         }
         Prefix prefix = prefix();
@@ -326,6 +326,7 @@ final class IqlCompletion {
 
     private void suggestFunction(String name) {
         suggest(name, switch (name) {
+            case "CONVERT_UNIT" -> "Convert a quantity to the specified model unit.";
             case "ELEMENT_COUNT" -> "Count reachable occurrences, including duplicates.";
             case "STATE" -> "Inspect the transfer state of an original attribute or role.";
             case "ENUM_ORDER" -> "One-based position in the effective enumeration.";
@@ -423,6 +424,7 @@ final class IqlCompletion {
                 return Argument.CALENDAR;
             }
             if (IqlSyntax.ENUM_FUNCTIONS.stream().anyMatch(name -> at(function, name))) return Argument.ENUMERATION;
+            if (at(function, "CONVERT_UNIT")) return Argument.NUMBER;
             if (at(function, "AREA")) return Argument.SURFACE;
             if (at(function, "LENGTH")) return Argument.LINE;
             if (at(function, "DISTANCE")) return Argument.GEOMETRY;

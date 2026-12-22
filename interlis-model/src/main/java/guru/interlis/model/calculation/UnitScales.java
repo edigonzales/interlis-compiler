@@ -1,4 +1,6 @@
-package guru.interlis.model.internal;
+package guru.interlis.model.calculation;
+
+import guru.interlis.model.internal.DecimalMath;
 
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.UnitSymbol;

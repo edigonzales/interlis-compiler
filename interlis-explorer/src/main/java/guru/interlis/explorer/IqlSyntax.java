@@ -48,7 +48,8 @@ final class IqlSyntax {
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
     }
 
-    record Call(Token name, List<Expression> arguments, int level) implements Expression {
+    record Call(Token name, List<Expression> arguments, int level, Path unit) implements Expression {
+        Call(Token name, List<Expression> arguments, int level) { this(name, arguments, level, null); }
         Call(Token name, List<Expression> arguments) { this(name, arguments, 0); }
         boolean enumeration() { return ENUM_FUNCTIONS.stream().anyMatch(name::is); }
         Call { arguments = List.copyOf(arguments); }
@@ -143,7 +144,7 @@ final class IqlSyntax {
                  int groupOffset, List<Expression> group, Token groupAll, Having having, List<Order> order, int limit, boolean distinct, boolean only, Catalog catalog) implements Body {}
 
     static final List<String> ENUM_FUNCTIONS = List.of("ENUM_ROOT", "ENUM_PARENT", "ENUM_NAME", "ENUM_DEPTH", "ENUM_LEVEL", "ENUM_ORDER");
-    static final List<String> VALUE_FUNCTIONS = java.util.stream.Stream.concat(ENUM_FUNCTIONS.stream(), java.util.stream.Stream.of("COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
+    static final List<String> VALUE_FUNCTIONS = java.util.stream.Stream.concat(ENUM_FUNCTIONS.stream(), java.util.stream.Stream.of("CONVERT_UNIT", "COALESCE", "YEAR", "MONTH", "DAY", "DATE", "ABS", "ROUND", "TID", "OID", "BID", "ELEMENT_COUNT",
             "ELEMENT_SUM", "ELEMENT_AVG", "ELEMENT_MIN", "ELEMENT_MAX", "CLASSNAME", "STATE", "AREA", "LENGTH", "DISTANCE")).toList();
 
     private static final Pattern NUMBER = Pattern.compile("(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
@@ -730,6 +731,13 @@ final class IqlSyntax {
             do { arguments.add(condition(aggregates)); } while (take(","));
             require(")");
             return new Call(name, arguments);
+        }
+        if (takeCall("CONVERT_UNIT")) {
+            var input = condition(aggregates);
+            require(",");
+            var unit = qualifiedName();
+            require(")");
+            return new Call(name, List.of(input), 0, unit);
         }
         if (takeCall("ABS") || takeCall("ROUND")) {
             if (++depth > MAX_DEPTH) throw name.limit("Query is nested too deeply");

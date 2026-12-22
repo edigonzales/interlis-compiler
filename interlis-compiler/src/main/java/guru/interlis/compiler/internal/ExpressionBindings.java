@@ -46,7 +46,7 @@ import guru.interlis.model.TypeId;
 import guru.interlis.model.TypedExpression;
 import guru.interlis.model.internal.DecimalMath;
 import guru.interlis.model.internal.TextValueRules;
-import guru.interlis.model.internal.UnitScales;
+import guru.interlis.model.calculation.UnitScales;
 import guru.interlis.source.SourceId;
 import guru.interlis.source.SourceRange;
 import guru.interlis.syntax.BinaryExpressionSyntax;

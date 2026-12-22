@@ -297,7 +297,20 @@ final class IqlScalars {
         return new Computed(Kind.BOOLEAN, test.append(" END").toString());
     }
 
+    private String scaled(String input, java.math.BigDecimal factor, String operation, IqlSyntax.Token at) {
+        if (factor.compareTo(java.math.BigDecimal.ONE) == 0) return input;
+        var token = new IqlSyntax.Token(IqlSyntax.Kind.SYMBOL, operation, at.start(), at.end());
+        sql.decimalOperands.add(token);
+        return IqlNumbers.calculate(input, "CAST('" + factor.toPlainString() + "' AS DECIMAL(38,18))", token);
+    }
+
     Computed call(Scope scope, IqlSyntax.Call call) {
+        var conversion = sql.bound.conversions().get(call);
+        if (conversion != null) {
+            var input = arithmetic(scope, call.arguments().getFirst(), IqlSyntax.containsAggregate(call));
+            var product = scaled(input, conversion.multiplier(), "*", call.name());
+            return new Computed(Kind.NUMBER, IqlNumbers.canonical(scaled(product, conversion.divisor(), "/", call.name())));
+        }
         var builtin = IqlBuiltin.qualified(call.name());
         if (builtin == IqlBuiltin.MY_CLASS || builtin == IqlBuiltin.IS_OF_CLASS || builtin == IqlBuiltin.IS_SUB_CLASS) {
             return classFunction(scope, call, builtin);

@@ -112,7 +112,7 @@ final class IqlBinder {
                        String operation, Expression local) {}
     record Bound(Query query, IqlCatalogSql.Relation catalog, ObjectDescriptor source, Token alias, List<Projection> columns,
                  Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
-                 Map<Expression, EnumerationType> orderings,
+                 Map<Expression, EnumerationType> orderings, Map<Call, IqlConversion> conversions,
                  Map<Literal, List<String>> branches,
                  Map<ClassTest, List<ObjectDescriptor>> classes,
                  Map<SpatialExists, Correlation> correlations,
@@ -122,6 +122,7 @@ final class IqlBinder {
             paths = Map.copyOf(paths);
             literals = Map.copyOf(literals);
             orderings = Map.copyOf(orderings);
+            conversions = Map.copyOf(conversions);
             branches = Map.copyOf(branches);
             classes = Map.copyOf(classes);
             correlations = Map.copyOf(correlations);
@@ -140,6 +141,7 @@ final class IqlBinder {
 
     private final Map<SpatialExists, Correlation> correlations = new HashMap<>();
     private final Map<ClassTest, List<ObjectDescriptor>> classes = new HashMap<>();
+    private final Map<Call, IqlConversion> conversions = new HashMap<>();
     private final Map<Expression, EnumerationType> orderings = new HashMap<>();
     private final Map<Literal, List<String>> branches = new HashMap<>();
     private final Map<Literal, LiteralValue> literals = new HashMap<>();
@@ -325,7 +327,7 @@ final class IqlBinder {
             order.add(new Ordering(expression, match, sort.descending(),
                     type.value() instanceof EnumerationType enumeration ? enumeration : null));
         }
-        return new Bound(query, catalog, source, root, columns, paths, literals, orderings, branches, classes, correlations, List.copyOf(groups.values()), having, order,
+        return new Bound(query, catalog, source, root, columns, paths, literals, orderings, conversions, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
@@ -358,7 +360,7 @@ final class IqlBinder {
                         throw anchor(c.arguments().getFirst()).error(c.name().text() + " requires an enumeration value");
                     }
                 }
-                yield new Call(c.name(), arguments, c.level());
+                yield new Call(c.name(), arguments, c.level(), c.unit());
             }
             case TextSearch t -> new TextSearch(resolve.apply(t.value()), t.text(), t.prefix());
             case Defined d -> new Defined(resolve.apply(d.value()));
@@ -454,7 +456,8 @@ final class IqlBinder {
 
     static Key key(Expression expression, Map<Path, BoundPath> paths) {
         if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
-        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT) + (c.level() == 0 ? "" : ":" + c.level()), null,
+        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT) + (c.level() == 0 ? "" : ":" + c.level())
+                + (c.unit() == null ? "" : ":" + c.unit().name()), null,
                 c.arguments().stream().map(arg -> key(arg, paths)).toList());
         if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value() instanceof Path path ? path.name() : l.value(), l.unit() == null ? "" : l.unit().name()));
         if (expression instanceof Arithmetic a) {
@@ -663,7 +666,34 @@ final class IqlBinder {
         return builtin == IqlBuiltin.MY_CLASS ? CLASS_TYPE : Type.computed(Kind.BOOLEAN);
     }
 
+    private static boolean contextual(Expression expression) {
+        return expression instanceof Call c && IqlBuiltin.qualified(c.name()) == IqlBuiltin.CONVERT_UNIT;
+    }
+
+    private Type convert(Scope scope, Call call, Type target) {
+        var input = numeric(scope, call.arguments().getFirst());
+        if (target == null) target = input;
+        if (target.kind() != Kind.NUMBER) throw call.name().error("Expected a numeric comparison operand");
+        conversions.put(call, IqlConversion.bind(model, input, target, call.unit() == null ? call.name() : call.unit().last()));
+        return target.unit() == null ? target : IqlConversion.target(target.unit());
+    }
+
+    private Type comparisonOperand(Scope scope, Expression operand) {
+        if (contextual(operand) || operand instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS) return null;
+        return checkScalar(scope, operand);
+    }
+
+    private Type conversionTarget(Expression operand, Type bound) {
+        if (contextual(operand)) throw anchor(operand).error("Specify a target unit with CONVERT_UNIT");
+        if (!(operand instanceof Literal l)) return bound;
+        if (l.kind() != IqlSyntax.LiteralKind.NUMBER) throw l.token().error("Expected a number");
+        return l.unit() == null ? null : literalType(l);
+    }
+
     private Type builtin(Scope scope, Call call, IqlBuiltin builtin) {
+        if (builtin == IqlBuiltin.CONVERT_UNIT) {
+            throw call.name().error("INTERLIS.convertUnit needs a comparison. Use CONVERT_UNIT(value, unit) here");
+        }
         if (builtin == IqlBuiltin.MY_CLASS || builtin == IqlBuiltin.IS_OF_CLASS || builtin == IqlBuiltin.IS_SUB_CLASS) {
             return classFunction(scope, call, builtin);
         }
@@ -694,6 +724,7 @@ final class IqlBinder {
             return Type.computed(Kind.BOOLEAN);
         }
         if (expression instanceof Call c) {
+            if (c.unit() != null) return convert(scope, c, IqlConversion.target(model.unit(c.unit())));
             var builtin = IqlBuiltin.qualified(c.name());
             if (builtin != null) return builtin(scope, c, builtin);
             if (c.enumeration()) {
@@ -939,8 +970,10 @@ final class IqlBinder {
                 if (c.left() instanceof Literal x && c.right() instanceof Literal y && x.unit() != null && y.unit() != null) {
                     validateComparison(literalType(x), literalType(y), c.operator());
                 }
-                Type left = c.left() instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS ? null : checkScalar(scope, c.left());
-                Type right = c.right() instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS ? null : checkScalar(scope, c.right());
+                Type left = comparisonOperand(scope, c.left());
+                Type right = comparisonOperand(scope, c.right());
+                if (contextual(c.left())) left = convert(scope, (Call) c.left(), conversionTarget(c.right(), right));
+                if (contextual(c.right())) right = convert(scope, (Call) c.right(), conversionTarget(c.left(), left));
                 if (left != null && right != null) validateComparison(left, right, c.operator());
                 var a = c.left() instanceof Literal l ? bindLiteral(l, right) : left.kind();
                 var b = c.right() instanceof Literal l ? bindLiteral(l, left, c.operator()) : right.kind();
