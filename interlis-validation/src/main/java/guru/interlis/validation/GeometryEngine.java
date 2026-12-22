@@ -76,6 +76,18 @@ public interface GeometryEngine {
         Check spatiallyEquals(SurfaceUnion other, BigDecimal tolerance, Control control);
     }
 
+    /** Session-confined coarse lookup. Add all surfaces before querying. Candidate ordinals
+     * are unique and in insertion order. Exact containment remains the caller's responsibility. */
+    interface SurfaceCandidates {
+        /** Adds one surface or multisurface. False means a conservative bound is unavailable. */
+        boolean add(int ordinal, TransferGeometry value, Runnable checkpoint);
+        /** Candidate ordinals for XY, including boundary points. */
+        List<Integer> query(TransferGeometry.Coordinate point, Runnable checkpoint);
+    }
+
+    /** Creates a fresh, empty spatial index if supported. */
+    default Optional<SurfaceCandidates> surfaceCandidates() { return Optional.empty(); }
+
     /** A session-confined index in the source coordinate system. */
     @FunctionalInterface
     interface SurfaceIndex {

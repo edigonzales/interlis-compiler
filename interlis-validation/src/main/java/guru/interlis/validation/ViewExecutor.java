@@ -158,8 +158,8 @@ final class ViewExecutor {
                     arguments.add(Long.toString(group.subjectRow()));
                     arguments.add(Long.toString(group.witnessRow()));
                 }
-                report.datasetViolation(declaration, ValidationCode.DATASET_UNIQUE_DUPLICATE,
-                        first.location(List.of()), arguments);
+                report.constraintViolation(declaration, ValidationCode.DATASET_UNIQUE_DUPLICATE,
+                        first.location(List.of()), arguments, Optional.empty());
             }
         }
     }

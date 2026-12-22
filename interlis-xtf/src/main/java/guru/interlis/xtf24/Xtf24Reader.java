@@ -56,6 +56,26 @@ public final class Xtf24Reader extends TransferReader {
     private Set<SymbolRef> coveredModels = Set.of();
     private Set<SymbolRef> structureTypes = Set.of();
     private BasketContext basket;
+    private boolean allowAdditionalNames;
+    private List<String> headerNames = List.of();
+    private Set<String> unresolvedNames = Set.of();
+    private Optional<String> missingBasketModel = Optional.empty();
+
+    /** Before reading, permit extra valid model names outside the fixed plan. Only resolved
+     * models enter StartTransfer. Actual topics and objects still require declarations. */
+    public void allowAdditionalHeaderModels() {
+        if (position != Position.BEFORE_TRANSFER) throw new IllegalStateException("Transfer already started");
+        allowAdditionalNames = true;
+    }
+
+    /** All wire model names in declaration order, immutable, empty before reading the header. */
+    public List<String> headerModelNames() { return headerNames; }
+
+    /** Unresolved header model identified by an actual basket in the default XTF namespace, if any. */
+    public Optional<String> missingBasketModel() { return missingBasketModel; }
+
+    /** Header names outside the fixed plan, empty for a strict reader. */
+    public Set<String> unresolvedHeaderModels() { return unresolvedNames; }
 
     /** Creates a reader with default limits, without reading the nonnull input. */
     public Xtf24Reader(TransferPlan plan, InputStream input) {
@@ -169,7 +189,23 @@ public final class Xtf24Reader extends TransferReader {
     }
 
     private StartTransfer startTransfer() throws XMLStreamException {
-        var header = modelNames(input, limits);
+        headerNames = modelNames(input, limits);
+        var header = headerNames;
+        if (allowAdditionalNames) {
+            var known = new HashSet<String>();
+            for (var model : plan.models()) {
+                known.add(names.modelName(model));
+                known.add(model.name().declared().last());
+            }
+            var extra = new HashSet<String>();
+            for (var name : headerNames) {
+                if (known.contains(name)) continue;
+                if (!name.matches("[a-zA-Z][a-zA-Z0-9_]*")) throw input.error(INVALID_WIRE, "Invalid model name");
+                extra.add(name);
+            }
+            unresolvedNames = Set.copyOf(extra);
+            header = headerNames.stream().filter(known::contains).toList();
+        }
         List<ModelDeclaration> models = new ArrayList<>();
         Set<SymbolRef> declared = new HashSet<>();
         for (var model : names.models(header)) {
@@ -213,6 +249,14 @@ public final class Xtf24Reader extends TransferReader {
         }
         if (input.cursor().getEventType() != START_ELEMENT) {
             throw input.error(INVALID_WIRE, "Expected an XTF basket");
+        }
+        if (!unresolvedNames.isEmpty()) {
+            var namespace = input.cursor().getNamespaceURI();
+            String prefix = "http://www.interlis.ch/xtf/2.4/";
+            if (namespace != null && namespace.startsWith(prefix) && unresolvedNames.contains(namespace.substring(prefix.length()))) {
+                missingBasketModel = Optional.of(namespace.substring(prefix.length()));
+                throw input.error(CONFIGURATION, "Missing basket model " + namespace.substring(prefix.length()));
+            }
         }
         var topic = names.topic(input.cursor().getName(), coveredModels);
         if (topic.abstractTopic()) {

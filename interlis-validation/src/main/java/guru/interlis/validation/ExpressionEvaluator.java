@@ -205,6 +205,20 @@ final class ExpressionEvaluator {
         var args = new ArrayList<TransferValue>(call.children().size());
         RuntimeObjectSet[] sets = null;
         for (var child : call.children()) {
+            if (supplied && invoker.population(args.size()) != null) {
+                if (frame.session().isEmpty()) return MissingContext.POPULATION;
+                var type = invoker.population(args.size());
+                if (sets == null) sets = new RuntimeObjectSet[call.children().size()];
+                var context = new FunctionContext(frame, invoker);
+                sets[args.size()] = new RuntimeObjectSet() {
+                    @Override public java.util.OptionalLong count() { return java.util.OptionalLong.empty(); }
+                    @Override public void forEach(java.util.function.Consumer<EvaluationFrame> visitor) {
+                        context.visitObjects(type, row -> visitor.accept(frame.session().orElseThrow().frame(row)));
+                    }
+                };
+                args.add(null);
+                continue;
+            }
             if (supplied && program.nodes().get(child) instanceof ObjectSetExpression set) {
                 var type = (ObjectArgumentType) plan.effectiveType(set.typeId()).orElseThrow();
                 var selection = frame.population(type, set.explicitSelection());

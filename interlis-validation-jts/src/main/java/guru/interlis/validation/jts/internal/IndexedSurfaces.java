@@ -17,7 +17,9 @@ import static guru.interlis.validation.jts.internal.CurvePointLocation.Position.
 
 /** One shared local coordinate origin and conservative bounds for all candidate surfaces. */
 public final class IndexedSurfaces implements GeometryEngine.SurfaceIndex {
-    private final STRtree tree = new STRtree();
+    // Correlated filters commonly return just one surface. Avoid a tree per point.
+    private STRtree tree;
+    private SurfaceLocator single;
     private final Position origin;
     private BigDecimal lastLimit;
     private double radius;
@@ -44,11 +46,15 @@ public final class IndexedSurfaces implements GeometryEngine.SurfaceIndex {
                 var locator = new SurfaceLocator(surface);
                 var bounds = locator.bounds(visit);
                 if (bounds == null || bounds.isNull()) return Optional.empty();
-                index.tree.insert(bounds, locator);
+                if (surfaces.size() == 1 && value.surfaces().size() == 1) index.single = locator;
+                else {
+                    if (index.tree == null) index.tree = new STRtree();
+                    index.tree.insert(bounds, locator);
+                }
             }
         }
         visit.run();
-        index.tree.build();
+        if (index.tree != null) index.tree.build();
         return Optional.of(index);
     }
 
@@ -69,7 +75,8 @@ public final class IndexedSurfaces implements GeometryEngine.SurfaceIndex {
                 Math.nextUp(Math.nextUp(point.x()) + radius), Math.nextDown(Math.nextDown(point.y()) - radius),
                 Math.nextUp(Math.nextUp(point.y()) + radius));
         boolean uncertain = false;
-        for (var hit : tree.query(box)) {
+        if (tree == null && (single == null || !single.bounds(visit).intersects(box))) return Optional.of(false);
+        for (var hit : tree == null ? List.of(single) : tree.query(box)) {
             visit.run();
             var surface = (SurfaceLocator) hit;
             var location = surface.locate(point, visit);

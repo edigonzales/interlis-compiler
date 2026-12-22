@@ -24,6 +24,7 @@ class LibraryFunctionsTest {
                   FUNCTION toNumeric(a: TEXT): NUMERIC;
                 END Math_V2_1.
                 TYPE MODEL Text_V2 AT "https://example.org" VERSION "2023-05-25" =
+                  FUNCTION matches(value: TEXT; regex: TEXT): BOOLEAN;
                   FUNCTION substring(a: TEXT; b: NUMERIC; c: NUMERIC): TEXT;
                 END Text_V2.
                 MODEL Elements_V1_0 AT "https://example.org" VERSION "20251015" =
@@ -82,6 +83,22 @@ class LibraryFunctionsTest {
                   END Review;
                 END Checks.
                 """.formatted(rules));
+    }
+
+    @Test void correlatedFilterRetainsDuplicatesAndUsesEachOuterValue() throws Exception {
+        checks("""
+                MANDATORY CONSTRAINT Lookup:
+                    (total == 5) == (INTERLIS.elementCount(ObjectPool_V1_0.filter(
+                        ObjectPool_V1_0.allObjects(>Data.Survey.Item), "amount=={total}")) == 1);
+                MANDATORY CONSTRAINT FullMatch: Text_V2.matches("01", "[0-9]{2}")
+                    AND NOT(Text_V2.matches("101", "[0-9]{2}"));
+                """);
+        assertChecked(2);
+        var data = dir.resolve("data.xtf");
+        Files.writeString(data, Files.readString(data).replace("<total>14", "<total>7"));
+        assertChecked(2);
+        checks("MANDATORY CONSTRAINT Invalid: Text_V2.matches(\"X\", \"[\");");
+        run(dir, 5, "--validation-model", "Checks", "data.xtf");
     }
 
     @Test void sumsByOriginAndPreservesDuplicatesAndEmptyRoles() throws Exception {

@@ -165,6 +165,19 @@ class ConfigurationTest {
                 .get("unmatchedTopics").toString());
     }
 
+    @Test void extraHeaderNamesAreMetadataWithExplicitModelsOrLateReferences() throws Exception {
+        points();
+        var xml = Files.readString(dir.resolve("points.xtf")).replace("</i:models>",
+                "<i:model>Unused</i:model></i:models>");
+        write("extra.xtf", xml);
+        run(0, "--model", "Points", "extra.xtf");
+        run(3, "extra.xtf");
+        write("mapping.xtf", mapping(entry("<topic>Points.Survey</topic><refdata>file:extra.xtf</refdata>")));
+        run(0, "--refmapping", "mapping.xtf", "points.xtf");
+        write("extra.xtf", xml.replace(">Unused<", ">not valid<"));
+        run(1, "--model", "Points", "extra.xtf");
+    }
+
     @Test void unexpectedReferenceModelRequiresExplicitRootAndCannotTriggerAnotherMapping() throws Exception {
         points();
         write("Other.ili", Files.readString(dir.resolve("Points.ili")).replace("Points", "Other"));

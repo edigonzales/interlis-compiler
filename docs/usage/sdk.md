@@ -239,6 +239,17 @@ geordneten Rolle bleibt erhalten. Für eine Summe ist der Pfad wiederverwendbar,
 der Wert hängt von der aktuellen Zeile ab. Deshalb bleibt
 `deterministic()` in diesem Fall auf `false`.
 
+Ein `ValidationFunction.WithObjectSets`-Provider kann mit
+`acceptsPopulation(index)` den direkten Besuch einer `ClassPopulation`
+aktivieren. Mit `args.coveringObjects(index, field, point, context)`
+erhält er die passenden Objekte in Lieferreihenfolge aus einer solchen
+Population oder einem BAG. `context.uniqueReference(hits)` liefert einer
+Funktion mit deklariertem Referenzrückgabewert das eindeutige Ziel.
+Die Java-Implementierung braucht dafür keinen Zugriff auf interne
+Objektspeicher. Bei Filtern mit einem Bezug zur aktuellen Zeile muss die
+vorbereitete Funktion `dependsOnCurrentRow()` melden, auch wenn die
+Filterzeichenkette ein Literal ist.
+
 Die CLI-Option `--parameter Model.Name=VALUE` belegt einen Modellparameter.
 Im SDK übernimmt dies `RuntimeBindings.parameters()` mit revisionsgebundenen
 Symbolen und typisierten Werten. Ein Plan friert die Parameter ein. Ein

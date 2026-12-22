@@ -32,6 +32,18 @@ public final class FunctionArguments {
         return values.get(index);
     }
 
+    /** Returns the original objects whose surface covers the point (including boundary), in
+     * traversal order. Accepts a streamed class population or a materialized structure BAG.
+     * Constant arguments share a session index. Missing data or unsupported geometry leaves
+     * the evaluation open. No prepared geometry survives the dataset. */
+    public TransferValue coveringObjects(int index, guru.interlis.model.SymbolRef field,
+                                         guru.interlis.transfer.TransferGeometry.Coordinate point,
+                                         FunctionContext context) {
+        var selection = context.prepareArgument(index, field, SpatialSelection.class,
+                () -> new SpatialSelection(this, index, field, context));
+        return selection.matches(point, context);
+    }
+
     /** Visits selected rows synchronously in population order with their original context.
      * Read bound fields with {@link FunctionContext#attribute(guru.interlis.model.SymbolRef)}.
      * Neither rows nor their contexts may be retained. Throws for a value argument.

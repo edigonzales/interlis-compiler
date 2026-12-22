@@ -353,6 +353,22 @@ trägt weiterhin `ili:bid`. Der Validator prüft weiterhin, ob der
 Behälterwechsel zulässig ist. Eine fehlende Ziel-BID beanstandet er
 nur in XTF 2.3.
 
+## Zusätzliche Modellnamen im XTF-2.4-Vorspann
+
+[Abschnitt 4.3.4, S. 103][norm24] verlangt die Hauptmodelle, zu denen
+Objekte im Transfer vorkommen können. Daraus folgt keine Mindestzahl an
+Objekten je deklariertem Modell. Der Vorspann kann auch Hilfsmodelle
+nennen. Bei vorgegebenem Transferplan darf der Host unbenutzte zusätzliche
+Namen als Metadaten lesen. Der Reader erhält die Namensliste und bindet
+nur bekannte Deklarationen. Eine fehlende Hauptdeklaration, unbekannte
+Baskets, Objekte und doppelte Einträge bleiben Fehler.
+
+Gegenprobe mit ilivalidator 1.15.1 und iox-ili 1.24.6. Bei automatischer
+Modellwahl scheitert ein erfundener Zusatzname bereits bei der Auflösung.
+Mit `--models` akzeptiert ilivalidator auch einen fehlenden Hauptnamen.
+Diese letzte Lockerung übernehmen wir nicht. Das Profil betrifft allein
+XTF 2.4. Die Typprüfung des Compilers bleibt unverändert.
+
 ## Reihenfolge der Kreisbogenkoordinaten in XTF 2.4
 
 <a id="xtf-decision-39"></a>**XTF 39. In `geom:arc` steht der Endpunkt vor dem Zwischenpunkt.**

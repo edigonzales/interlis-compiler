@@ -56,6 +56,13 @@ die im XTF-2.3-Header gelieferte Version gegen das ausgewählte Modell.
 Ein Primärbasket ausserhalb
 der gewählten Topics wird abgelehnt. `--` beendet die Optionserkennung.
 
+Bei `--model` und nachträglich über ein Mapping gewählten XTF-2.4-Dateien
+dürfen weitere, unbenutzte Modelle im Header stehen. Für einen tatsächlich
+übertragenen Referenzbasket ausserhalb des Plans ist `--ref-model NAME`
+erforderlich. Automatisch ermittelte Primärmodelle und direkt über
+`--refdata` gelieferte Header werden weiterhin vorab aufgelöst.
+Die Referenzobjekte liefern Vergleichswerte und sind keine Prüfsubjekte.
+
 ## Validierungsmodelle und Plugins
 
 `--validation-model NAME` aktiviert die virtuellen Sichten aus den `VIEW TOPIC`s

@@ -29,6 +29,7 @@ import guru.interlis.syntax.SyntaxServices;
 import guru.interlis.transfer.TransferValue;
 import guru.interlis.validation.FunctionContext;
 import guru.interlis.validation.FunctionRegistry;
+import guru.interlis.validation.FunctionPath;
 import guru.interlis.validation.ValidationFunction;
 import guru.interlis.validation.ValidationFunctionProvider;
 
@@ -56,7 +57,7 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
                 "guru.interlis.objectpool", "1", new Filter(schema, null));
     }
 
-    private record Population(CompiledSchema schema) implements ValidationFunction {
+    private record Population(CompiledSchema schema) implements ValidationFunction.ClassPopulation {
         @Override public boolean requiresDataset() { return true; }
         @Override public boolean deterministic() { return true; }
 
@@ -77,7 +78,9 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
         @Override public ValidationFunction prepare(CompiledSchema schema, FunctionCallExpression call) {
             var text = schema.semanticGraph().expression(call.children().getLast()).orElseThrow();
             if (text instanceof LiteralExpression literal && literal.textValue().isPresent()) {
-                var condition = parse(literal.textValue().orElseThrow(), CancellationToken.none());
+                var source = literal.textValue().orElseThrow();
+                if (source.contains("{")) return correlated(schema, source);
+                var condition = parse(source, CancellationToken.none());
                 if (condition == null) return (args, context, token) -> context.unsupported();
                 return new Filter(schema, condition);
             }
@@ -99,6 +102,90 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
                 if (predicate.apply(row) == Truth.TRUE) selected.add(row);
             }
             return new TransferValue.Repeated(CollectionKind.BAG, selected);
+        }
+    }
+
+    // Accept one direct equality with an outer field in a conjunction. Never substitute data into code.
+    private static ValidationFunction correlated(CompiledSchema schema, String source) {
+        var terms = source.split("(?i)\\s+AND\\s+", -1);
+        var equality = java.util.regex.Pattern.compile(
+                "\\s*([A-Za-z][A-Za-z0-9_]*)\\s*==\\s*\\{([A-Za-z][A-Za-z0-9_]*)}\\s*");
+        var fixed = new ArrayList<String>();
+        String inner = null, outer = null;
+        ValidationFunction unsupported = (args, context, token) -> context.unsupported();
+        for (var term : terms) {
+            var match = equality.matcher(term);
+            if (!match.matches()) fixed.add(term);
+            else if (inner == null) {
+                inner = match.group(1);
+                outer = match.group(2);
+            } else return unsupported;
+        }
+        if (inner == null) return unsupported;
+        var condition = fixed.isEmpty() ? null : parse(String.join(" AND ", fixed), CancellationToken.none());
+        if (!fixed.isEmpty() && condition == null) return unsupported;
+        return new Lookup(schema, condition, inner, FunctionPath.bind(schema, List.of(outer)));
+    }
+
+    private record IndexKey(Condition condition, String field) {}
+    private record Index(HashMap<Object, ArrayList<TransferValue>> rows, Class<?> keyType) {}
+    private record Lookup(CompiledSchema schema, Condition condition, String field, FunctionPath outer)
+            implements ValidationFunction {
+        @Override public boolean requiresDataset() { return true; }
+        @Override public boolean dependsOnCurrentRow() { return true; }
+        @Override public boolean requiresRelations() { return condition != null && condition.roles(); }
+
+        @Override public TransferValue evaluate(List<TransferValue> args, FunctionContext context, CancellationToken token) {
+            if (!(args.getFirst() instanceof TransferValue.Repeated objects)) return TransferValue.Undefined.INSTANCE;
+            var value = new TransferValue[1];
+            context.forEachValue(outer, item -> value[0] = item);
+            var key = key(value[0], context);
+            if (key == null) return TransferValue.Undefined.INSTANCE;
+            var index = context.prepareArgument(0, new IndexKey(condition, field), Index.class, () -> build(objects, context));
+            if (index.keyType() != null && index.keyType() != key.getClass())
+                return context.unsupported();
+            var hits = index.rows().get(key);
+            return new TransferValue.Repeated(CollectionKind.BAG, hits == null ? List.of() : hits);
+        }
+
+        private Index build(TransferValue.Repeated objects, FunctionContext context) {
+            var rows = new HashMap<Object, ArrayList<TransferValue>>();
+            Class<?> keyType = null;
+            var predicates = new HashMap<SymbolRef, Test>();
+            var fields = new HashMap<SymbolRef, SymbolRef>();
+            for (var item : objects.values()) {
+                context.checkpoint();
+                if (!(item instanceof TransferValue.Structured row)) {
+                    context.unsupported();
+                    continue;
+                }
+                var slot = fields.computeIfAbsent(row.type(), type -> {
+                    var attr = attribute(schema, type, field);
+                    if (attr == null) context.unsupported();
+                    return new SymbolRef(schema.snapshotId(), attr.id());
+                });
+                if (condition != null) {
+                    var test = predicates.computeIfAbsent(row.type(), type -> condition.bind(schema, context, type));
+                    if (test == null) context.unsupported();
+                    if (test.apply(row) != Truth.TRUE) continue;
+                }
+                var key = key(context.attribute(row, slot), context);
+                if (key != null) {
+                    if (keyType != null && keyType != key.getClass()) context.unsupported();
+                    keyType = key.getClass();
+                    rows.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
+                }
+            }
+            return new Index(rows, keyType);
+        }
+
+        private static Object key(TransferValue value, FunctionContext context) {
+            return switch (value) {
+                case TransferValue.NumberValue n -> n.exactValue().stripTrailingZeros();
+                case TransferValue.Text t -> t.value();
+                case TransferValue.Undefined ignored -> null;
+                default -> context.unsupported();
+            };
         }
     }
 

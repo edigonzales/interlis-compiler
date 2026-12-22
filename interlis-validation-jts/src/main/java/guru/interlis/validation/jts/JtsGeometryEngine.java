@@ -16,6 +16,10 @@ public final class JtsGeometryEngine implements GeometryEngine {
         return STANDARD;
     }
 
+    @Override public Optional<SurfaceCandidates> surfaceCandidates() {
+        return Optional.of(new SurfaceEnvelopes());
+    }
+
     @Override public Optional<SurfaceIndex> prepareSurfaces(List<Input> surfaces, Runnable checkpoint) {
         return guru.interlis.validation.jts.internal.IndexedSurfaces.prepare(surfaces, checkpoint);
     }

@@ -14,7 +14,7 @@ import java.util.stream.Collectors;
 
 /** Read-only, synchronous services for a single function evaluation. Do not retain this context. */
 public final class FunctionContext {
-    private final EvaluationFrame frame;
+    final EvaluationFrame frame;
     private final FunctionInvoker call;
     GeometryEvidence evidence;
     private RolePredicate roles;
@@ -40,6 +40,35 @@ public final class FunctionContext {
         if (key == null) return java.util.Objects.requireNonNull(factory.get());
         return frame.session().orElseThrow().functions.prepare(call.canonical(), key,
                 java.util.Objects.requireNonNull(qualifier), type, factory);
+    }
+
+    TransferValue.Reference reference;
+    DatasetPathContext referenceOrigin;
+
+    /** Returns a typed reference to exactly one population member in this dataset. Missing or
+     * ambiguous selections leave the rule open. The transfer-local identity remains scoped to
+     * the member's own input. Return the result directly from a reference-valued function. */
+    public TransferValue uniqueReference(TransferValue candidates) {
+        checkpoint();
+        if (!call.dataset() || !(call.resultType() instanceof guru.interlis.model.ReferenceType type))
+            throw new IllegalStateException("Expected a dataset function returning a reference");
+        if (!(candidates instanceof TransferValue.Repeated items) || items.values().isEmpty())
+            throw new Unavailable(EvaluationResult.MissingContext.DATASET_REFERENCE);
+        if (items.values().size() > 1) return unsupported();
+        var dataset = frame.session().orElseThrow();
+        var row = dataset.functions.origins.get(items.values().getFirst());
+        if (row == null || row.embeddedLink() != null
+                || !ModelValueRules.specializes(frame.plan(), frame.plan().transferPlan().object(row.data().type()).orElseThrow(),
+                        type.targetRoots())) return unsupported();
+        var identity = row.object().identity();
+        if (!type.external() && !row.stored().context().handle().equals(
+                frame.dataset().orElseThrow().occurrence().stored().context().handle())) return unsupported();
+        var key = identity.tid().<guru.interlis.transfer.TransferIdentity.ObjectKey>map(t -> t)
+                .or(() -> identity.oid().map(o -> o));
+        if (key.isEmpty()) throw new Unavailable(EvaluationResult.MissingContext.DATASET_REFERENCE);
+        reference = new TransferValue.Reference(key.get(), Optional.of(identity.currentBasket()), type.external(), Optional.empty());
+        referenceOrigin = new DatasetPathContext(dataset, row);
+        return reference;
     }
 
     /** Attaches a spatial witness to a false Boolean result of this call. */
@@ -165,7 +194,7 @@ public final class FunctionContext {
         return new TransferValue.Repeated(guru.interlis.model.CollectionKind.BAG, objects);
     }
 
-    private void visitObjects(SymbolRef type, Consumer<DatasetRuleContext.Occurrence> visitor) {
+    void visitObjects(SymbolRef type, Consumer<DatasetRuleContext.Occurrence> visitor) {
         checkpoint();
         if (!call.dataset()) throw new IllegalStateException("Function must declare requiresDataset()");
         if (!frame.plan().snapshotId().equals(type.snapshot())
@@ -181,6 +210,10 @@ public final class FunctionContext {
             if (occurrence.partial()) throw new Unavailable(EvaluationResult.MissingContext.POPULATION);
             visitor.accept(occurrence);
         });
+    }
+
+    FunctionContext forOccurrence(DatasetRuleContext.Occurrence member) {
+        return new FunctionContext(frame.session().orElseThrow().frame(member), call);
     }
 
     private EvaluationFrame objectFrame(TransferValue.Structured object) {

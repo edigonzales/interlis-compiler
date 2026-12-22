@@ -46,7 +46,7 @@ final class ActiveCoverage {
 
             void accept(TransferEvent event, CancellationToken token) {
                 if (event instanceof TransferEvent.StartTransfer transfer) {
-                    if (!matchesHeader(input.header(), plan, transfer)) {
+                    if (!matchesHeader(input.header(), plan, transfer, reader)) {
                         throw new IllegalStateException("Transfer model declarations differ from the prepared header");
                     }
                     if (requirePrimary && transfer.models().stream()
@@ -67,9 +67,13 @@ final class ActiveCoverage {
     }
 
     private static boolean matchesHeader(XtfHeaderProbe.Header header, TransferPlan plan,
-                                         TransferEvent.StartTransfer transfer) {
+                                         TransferEvent.StartTransfer transfer, TransferReader reader) {
         var expected = header.models();
         var unmatched = new HashSet<>(expected.keySet());
+        if (reader instanceof guru.interlis.xtf24.Xtf24Reader xtf) {
+            if (!unmatched.equals(Set.copyOf(xtf.headerModelNames()))) return false;
+            unmatched.removeAll(xtf.unresolvedHeaderModels());
+        }
         for (var actual : transfer.models()) {
             var model = plan.model(actual.model()).orElseThrow();
             var name = model.name().declared().last();

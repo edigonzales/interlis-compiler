@@ -35,6 +35,7 @@ final class FunctionInvoker {
     private final Object[] argumentKeys;
     private final Object[] checkKeys;
     private final Object resultKey;
+    private final SymbolRef[] streamed;
 
     record ConstantCall(SymbolId function, List<Object> arguments) { }
     private record Literal(LiteralKind kind, String spelling) { }
@@ -64,7 +65,10 @@ final class FunctionInvoker {
         this.dataset = binding.implementation().requiresDataset();
         argumentKeys = new Object[sequences.length];
         checkKeys = new Object[sequences.length];
-        boolean constant = dataset && binding.implementation().deterministic() && call.argumentPaths().isEmpty();
+        streamed = new SymbolRef[sequences.length];
+        this.implementation = java.util.Objects.requireNonNull(binding.implementation().prepare(schema, call));
+        boolean constant = dataset && binding.implementation().deterministic()
+                && !implementation.dependsOnCurrentRow() && call.argumentPaths().isEmpty();
         for (int i = 0; i < sequences.length; i++) {
             var argument = graph.expression(call.children().get(i)).orElseThrow();
             // Only literal, declaration and already proven constant function inputs are shareable.
@@ -74,6 +78,14 @@ final class FunctionInvoker {
                 case SymbolValueExpression symbol -> symbol.target();
                 case FunctionCallExpression nested -> {
                     var child = bind(plan, nested, bound, constants);
+                    if (child != null && child.implementation instanceof ValidationFunction.ClassPopulation
+                            && child.resultKey != null && nested.children().size() == 1
+                            && implementation instanceof ValidationFunction.WithObjectSets consumer
+                            && consumer.acceptsPopulation(i)
+                            && graph.expression(nested.children().getFirst()).orElseThrow() instanceof SymbolValueExpression literal
+                            && graph.symbol(literal.target()).orElseThrow() instanceof guru.interlis.model.ClassSymbol) {
+                        streamed[i] = plan.ref(literal.target());
+                    }
                     yield child == null ? null : child.resultKey;
                 }
                 default -> null;
@@ -91,12 +103,13 @@ final class FunctionInvoker {
         }
         resultKey = constant ? constants.computeIfAbsent(
                 new ConstantCall(function.id(), List.of(argumentKeys)), ignored -> new Object()) : null;
-        this.implementation = java.util.Objects.requireNonNull(binding.implementation().prepare(schema, call));
     }
 
     SymbolRef canonical() { return canonical; }
     boolean dataset() { return dataset; }
     Object argumentKey(int index) { return argumentKeys[index]; }
+    SymbolRef population(int index) { return streamed[index]; }
+    TypeDescriptor resultType() { return resultType; }
     Object resultKey() { return resultKey; }
 
     FunctionSymbol declaration() {
@@ -120,6 +133,7 @@ final class FunctionInvoker {
             if (state != null && state.checked.contains(checkKeys[i])) continue;
             var formal = function.parameters().get(i);
             if (sets != null && sets[i] != null) {
+                if (streamed[i] != null) continue;
                 if (formalTypes[i].kind() != guru.interlis.model.TypeKind.OBJECT_SET
                         || !(implementation instanceof ValidationFunction.WithObjectSets)) return Unsupported.INSTANCE;
                 continue;
@@ -177,6 +191,9 @@ final class FunctionInvoker {
         }
         if (context.evidence != null && value instanceof TransferValue.BooleanValue truth && !truth.value()) {
             return ExpressionEvaluator.bool(false, java.util.Optional.of(context.evidence));
+        }
+        if (value instanceof TransferValue.Reference && value == context.reference) {
+            return new Known(value, java.util.Optional.of(context.referenceOrigin));
         }
         return ExpressionEvaluator.value(value, false);
     }

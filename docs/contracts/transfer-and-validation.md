@@ -459,6 +459,9 @@ die folgenden Modellstände und verwenden dieselben Verträge wie Plugins.
 - `Text_V2` vom 2023-05-25 verwendet für `substring` nullbasierte UTF-16-Indizes
   und ein exklusives Ende. Ein undefiniertes Ende reicht bis zum Textende.
   Ungültige Grenzen und nicht ganzzahlige Indizes ergeben `UNDEFINED`.
+  `matches` prüft den ganzen Text mit Java Pattern. Literale Muster werden
+  im Plan kompiliert. Muster über 1 024 UTF-16-Einheiten oder Syntaxfehler
+  lassen die Regel offen. Zeichenabfragen belasten das Besuchsbudget.
 - `Math_V2_1` vom 2025-05-05 verwendet exakte Dezimalwerte für `toNumeric`,
   `add`, `mod` und `sum`. Modulo liefert einen nichtnegativen Rest. Ein
   Nullteiler oder nicht numerischer Text ergibt `UNDEFINED`. Die bestehenden
@@ -499,7 +502,30 @@ eindeutige, einwertige Rollenpfade binärer Assoziationen. `requiresRelations()`
 fordert die Beziehungsindizes an. `definedRoles` prüft die Zielidentitäten
 und Vollständigkeit über Objektköpfe. Fehlende optionale Rollen sind
 undefiniert. Nicht auflösbare Ziele verhindern eine abschliessende Auswahl.
-Platzhalter und virtuelle Views als Quelle für `allObjects` bleiben offen.
+Ein literaler Filter kann eine Gleichheit `Feld == {Aussenfeld}` als
+eigenständigen Term einer AND-Verknüpfung enthalten. Beide Felder sind
+direkte Text- oder Zahlenattribute. Das Aussenfeld stammt aus der aktuellen
+Zeile einer einfachen Projektion oder dem aktuellen Objekt. Ein undefiniertes
+Aussenfeld ergibt UNDEFINED. Alle übrigen Terme bilden die statische Auswahl.
+Für einen konstanten Quellbestand entsteht pro Sitzung ein Hashindex mit
+allen Vorkommen je Schlüssel. Zahlen vergleichen den exakten Wert ohne
+nachgestellte Nullen. `dependsOnCurrentRow()` verhindert die Wiederverwendung
+des Gesamtergebnisses. Virtuelle Views als Quelle für `allObjects` bleiben offen.
+
+`ValidationFunction.ClassPopulation` kennzeichnet den vollständigen Bestand
+zu einem Klassenliteral. Eine Funktion mit `WithObjectSets` kann für einzelne
+Argumente `acceptsPopulation` aktivieren. Dann besucht sie die Quellobjekte
+über den Datensatzcursor. Materialisierte BAGs bleiben für andere Aufrufe
+verfügbar. `FunctionArguments.coveringObjects` indiziert im ersten Durchlauf
+Objekt-Handles und XY-Hüllrechtecke. Die JTS-Engine berücksichtigt bei Bögen
+im Aussenring das gesamte Objekt als Kandidat. Die exakte Prüfung umfasst
+auch den Rand. Die letzten 32 vorbereiteten Geometrien bleiben je Auswahl
+im Speicher. Getroffene Objekte behalten ihre Herkunft für die anschliessende
+Navigation. `uniqueReference` verlangt genau ein kompatibles Objekt aus
+dieser Sitzung und behält bei temporären IDs die Eingabedatei bei.
+Leere Treffer führen zu MISSING_RUNTIME_CONTEXT, Mehrfachtreffer zu
+UNSUPPORTED_VALUE. Die zusätzlichen Methoden und optionalen Dienste
+erhalten die bestehenden Aufrufe der SDK-Version 0.23.
 
 An den Plan gebundene Modellparameter gelten für `prepareArgument` als
 konstante Eingaben. Die vorbereiteten Ergebnisse bleiben auf die jeweilige
@@ -571,7 +597,11 @@ Der Host prüft die Mapping-Transfers mit einem eigenen Schema für
 `IliVRefData_V1_0` (2025-10-01). Das gemeinsame Fachschema umfasst die
 Primärmodelle, explizite Referenzmodelle, direkte Referenzheader und
 Prüfmodelle. Importierte Modelle mit Datentopics sind für nachträglich
-ausgewählte Referenzen verfügbar. Eine fehlende Wurzel erfordert
+ausgewählte Referenzen verfügbar. Zusätzliche unbenutzte XTF-2.4-Headernamen
+bei später Auswahl bleiben über `Xtf24Reader.headerModelNames()` erhalten.
+Der Standardreader verlangt weiterhin auflösbare Namen. Der Host aktiviert
+`allowAdditionalHeaderModels()` vor dem ersten Ereignis bei expliziter
+Primärwahl oder Referenzeingaben. Eine tatsächlich benötigte fehlende Wurzel erfordert
 `--ref-model`. Es gibt keine Neukompilation während der Sitzung.
 
 Nach der Headerprüfung durchläuft der Reader jeden Primärtransfer einmal.
@@ -669,7 +699,9 @@ Basketweite SET-Regeln, explizite Objektmengen und andere View-Formen sind
 für diese View-Prüfung noch offen. Die Coverage zählt die Mengenprüfung
 einmal. `category = warning` ergibt bei einer falschen SET-Bedingung eine
 Warnung für die Menge und bei einem falschen MANDATORY CONSTRAINT eine
-Warnung für das betroffene Objekt. Sie zählt als Diagnose und erhöht die Fehlerzahl nicht.
+Warnung für das betroffene Objekt. Auch Dubletten einer View-UNIQUE-Regel
+mit dieser Kategorie ergeben eine Warnung. Sie zählt als Diagnose und
+erhöht die Fehlerzahl nicht.
 Prozentbedingungen verwenden einen exakten Vergleich.
 Bei `EXISTENCE`-Pfaden durch Struktursammlungen bleibt die Prüfung
 vorhandener Sammlungseinträge als ungeklärt ausgewiesen.

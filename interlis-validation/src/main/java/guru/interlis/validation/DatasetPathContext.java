@@ -26,6 +26,7 @@ record DatasetPathContext(DatasetRuleContext dataset, DatasetRuleContext.Occurre
     }
 
     DatasetPathContext target(ObjectHandle handle) {
+        if (handle.equals(occurrence.handle()) && embeddedLink == null && payload == occurrence.data()) return this;
         return new DatasetPathContext(dataset, dataset.occurrence(handle));
     }
 }

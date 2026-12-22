@@ -77,6 +77,29 @@ class Xtf24EnvelopeTest {
     }
 
     @Test
+    void fixedPlanPreservesExtraNamesButRejectsAnActualUnplannedBasket() {
+        var plan = plan(SOURCE, "Main");
+        var xml = document("", "<m:U i:bid=\"1\"/><o:O i:bid=\"2\"/>")
+                .replace("</i:models>", "<i:model>Unknown</i:model></i:models>")
+                .replace("/2.4/Other", "/2.4/Unknown");
+        try (var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            reader.allowAdditionalHeaderModels();
+            assertTrue(reader.headerModelNames().isEmpty());
+            var start = assertInstanceOf(StartTransfer.class, reader.readNext(TOKEN).orElseThrow());
+            assertEquals(List.of("Main", "Unknown"), reader.headerModelNames());
+            assertEquals(java.util.Set.of("Unknown"), reader.unresolvedHeaderModels());
+            assertEquals(1, start.models().size());
+            assertThrows(IllegalStateException.class, reader::allowAdditionalHeaderModels);
+            assertInstanceOf(StartBasket.class, reader.readNext(TOKEN).orElseThrow());
+            assertInstanceOf(EndBasket.class, reader.readNext(TOKEN).orElseThrow());
+            assertTrue(reader.missingBasketModel().isEmpty());
+            var error = assertThrows(Xtf24Exception.class, () -> reader.readNext(TOKEN));
+            assertEquals(Xtf24Exception.Reason.CONFIGURATION, error.reason());
+            assertEquals(Optional.of("Unknown"), reader.missingBasketModel());
+        }
+    }
+
+    @Test
     void rejectsUnrepresentableHeaderMetadataBeforeWritingBytes() {
         var plan = plan(SOURCE, "Main");
         var start = (StartTransfer) read(plan, document("", "")).getFirst();

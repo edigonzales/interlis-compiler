@@ -227,7 +227,7 @@ final class ValidatorCommand {
             if (output.logs != null) output.logs.protect(path);
             probe(List.of(path), InputRole.REFERENCE, cwd, paths, output, token);
             for (var name : output.inputs.getLast().header().models().keySet()) {
-                if (!accepted.contains(name)) throw new Failure(2, "reference selection",
+                if (output.inputs.getLast().header().xtf23() && !accepted.contains(name)) throw new Failure(2, "reference selection",
                         "Unexpected model " + name + " in " + path + ". Use --ref-model " + name);
             }
         }
@@ -263,14 +263,26 @@ final class ValidatorCommand {
 
     private static void read(ValidationInput input, TransferPlan transfer, DatasetValidationSession run,
                              ActiveCoverage coverage, boolean explicitPrimary,
-                             CancellationToken token) throws IOException {
+                             CancellationToken token) throws IOException, Failure {
         var source = new SourceId(input.path().toUri().toString());
         try (var stream = Files.newInputStream(input.path());
              var reader = input.header().xtf23()
                      ? new Xtf23Reader(transfer, stream, Optional.of(source))
                      : new Xtf24Reader(transfer, stream, Optional.of(source))) {
+            if (reader instanceof Xtf24Reader xtf && (explicitPrimary || input.role() == InputRole.REFERENCE)) {
+                xtf.allowAdditionalHeaderModels();
+            }
             coverage.observe(reader, input, explicitPrimary);
-            run.readInput(new InputDescriptor(new InputId(source.value()), input.role()), reader, token);
+            try {
+                run.readInput(new InputDescriptor(new InputId(source.value()), input.role()), reader, token);
+            } catch (Xtf24Exception failure) {
+                if (input.role() == InputRole.REFERENCE && failure.reason() == Xtf24Exception.Reason.CONFIGURATION
+                        && reader instanceof Xtf24Reader xtf && xtf.missingBasketModel().isPresent()) {
+                    throw new Failure(2, "reference selection", failure.getMessage() + " in " + input.path()
+                            + ". Use --ref-model " + xtf.missingBasketModel().orElseThrow());
+                }
+                throw failure;
+            }
         }
     }
 

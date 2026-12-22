@@ -262,7 +262,8 @@ public final class ValidationSession implements AutoCloseable {
     private void constraintViolation(ConstraintSymbol declaration, ValidationCode code, Supplier<DataLocation> location,
                                      List<String> arguments, Optional<GeometryEvidence> geometryEvidence) {
         var category = declaration.header().metaAttributes().values().get("category");
-        var severity = (code == ValidationCode.SET_CONSTRAINT_FALSE || code == ValidationCode.MANDATORY_CONSTRAINT_FALSE)
+        var severity = (code == ValidationCode.SET_CONSTRAINT_FALSE || code == ValidationCode.MANDATORY_CONSTRAINT_FALSE
+                || code == ValidationCode.DATASET_UNIQUE_DUPLICATE)
                 && category != null && category.text().equals("warning")
                 ? Severity.WARNING : Severity.ERROR;
         if (needsDiagnostic(severity)) {
