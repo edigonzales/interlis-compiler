@@ -58,15 +58,15 @@ final class ModelPreparation {
 
     private ModelPreparation() { }
 
-    record Prepared(CompiledSchema schema, List<String> primaryModels) { }
+    record Prepared(CompiledSchema schema, List<String> primaryModels, Set<String> transferModels) { }
 
     static Prepared prepare(ValidatorOptions options, List<ValidationInput> inputs, Path cwd,
                             CancellationToken token) throws ValidatorCommand.Failure {
-        return prepare(options, inputs, cwd, token, ignored -> { });
+        return prepare(options, inputs, cwd, token, ignored -> { }, List.of());
     }
 
     static Prepared prepare(ValidatorOptions options, List<ValidationInput> inputs, Path cwd,
-                            CancellationToken token, Consumer<Path> protect) throws ValidatorCommand.Failure {
+                            CancellationToken token, Consumer<Path> protect, List<String> referenceModels) throws ValidatorCommand.Failure {
         var declarations = new LinkedHashMap<String, Optional<String>>();
         var primary = new LinkedHashSet<>(options.models());
         var directories = new LinkedHashSet<String>();
@@ -88,6 +88,9 @@ final class ModelPreparation {
         for (var input : inputs) {
             if (input.role() == InputRole.REFERENCE) closureNames.addAll(input.header().models().keySet());
         }
+        closureNames.addAll(referenceModels);
+        var transferModels = Set.copyOf(closureNames);
+        closureNames.addAll(options.validationModels());
         List<ModelSelector> roots = closureNames.stream()
                 .<ModelSelector>map(name -> new ModelSelector.ByName(name,
                         options.models().contains(name) ? Optional.empty() : declarations.getOrDefault(name, Optional.empty()),
@@ -119,7 +122,7 @@ final class ModelPreparation {
                         throw new ValidatorCommand.Failure(3, "model resolution", "Model sources changed during resolution");
             }
             return switch (workspace.compile(new WorkspaceCompileRequest(workspace.currentRevision(), roots), token)) {
-                case CompilationOutcome.Succeeded compiled -> new Prepared(compiled.schema(), List.copyOf(primary));
+                case CompilationOutcome.Succeeded compiled -> new Prepared(compiled.schema(), List.copyOf(primary), transferModels);
                 case CompilationOutcome.Cancelled cancelled -> throw new OperationCancelledException(cancelled.reason());
                 case CompilationOutcome.Failed failed -> throw new ValidatorCommand.Failure(3, "compilation",
                         failed.error().code().value() + " " + failed.failureId().value());

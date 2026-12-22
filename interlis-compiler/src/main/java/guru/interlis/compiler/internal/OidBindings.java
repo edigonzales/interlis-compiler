@@ -136,7 +136,8 @@ final class OidBindings {
             Optional<SymbolId> domain = Optional.empty();
             if (rule.domain().isPresent()) {
                 var name = rule.domain().orElseThrow();
-                domain=names.bindTarget(decl,name,Set.of(SymbolKind.DOMAIN),ReferenceUsage.TYPE_USE,new ArrayList<>());
+                domain = names.bindEarlierTarget(decl, name, Set.of(SymbolKind.DOMAIN),
+                        ReferenceUsage.TYPE_USE, new ArrayList<>());
                 if (domain.isEmpty()) continue;
                 if (!(typeBindings.get().effectiveDescriptor(state.declaredType(domain.orElseThrow())) instanceof guru.interlis.model.OidType)) {
                     diagnostics.emitRule(decl, "OID AS must bind an OID domain", "OID_DOMAIN"); continue;

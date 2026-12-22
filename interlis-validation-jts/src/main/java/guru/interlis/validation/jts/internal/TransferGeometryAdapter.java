@@ -80,13 +80,14 @@ final class TransferGeometryAdapter {
         }
     }
 
-    record Segment(CurveSegment curve, List<GeometryComponent> path, Edge edge, Optional<XtfBoundary> xtfBoundary) {
+    record Segment(CurveSegment curve, List<GeometryComponent> path, Edge edge, Optional<XtfBoundary> xtfBoundary,
+                   Position arcSupport) {
         Segment(CurveSegment curve, List<GeometryComponent> path, Edge edge) {
-            this(curve, path, edge, Optional.empty());
+            this(curve, path, edge, Optional.empty(), null);
         }
 
         Segment reversed() {
-            return new Segment(curve.reversed(), path, edge.reversed(), xtfBoundary.map(XtfBoundary::reversed));
+            return new Segment(curve.reversed(), path, edge.reversed(), xtfBoundary.map(XtfBoundary::reversed), arcSupport);
         }
 
         /** Compares the transferred values of an already matched geometric edge. */
@@ -256,7 +257,7 @@ final class TransferGeometryAdapter {
                     switch (segment) {
                         case TransferGeometry.Straight ignored ->
                             segments.add(new Segment(new CurveSegment.Straight(previous, end), segmentPath,
-                                    new Edge(previousExact, endExact, null, 0), xtfBoundary));
+                                    new Edge(previousExact, endExact, null, 0), xtfBoundary, null));
                         case TransferGeometry.Arc arc ->
                             arc(previousExact, endExact, previous, end, arc, segmentPath, xtfBoundary, segments);
                     }
@@ -295,7 +296,7 @@ final class TransferGeometryAdapter {
             case CircularArc.Construction.Built built -> {
                 var arc = built.arc();
                 segments.add(new Segment(arc, path, new Edge(startExact, endExact, arc.definition(), -arc.arcSide()),
-                        xtfBoundary));
+                        xtfBoundary, supportExact));
             }
             case CircularArc.Construction.Invalid error ->
                 invalid(path, ValidationCode.GEOMETRY_INVALID_ARC, error.detail(),

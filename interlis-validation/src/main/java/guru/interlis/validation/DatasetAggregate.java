@@ -107,12 +107,22 @@ final class DatasetAggregate {
         var result = condition.evaluate(new EvaluationFrame(context.plan, TransferValue.Undefined.INSTANCE,
                 !complete(population), context::visit,
                 condition.requirements().populationRequired() ? count : OptionalLong.empty(), context.cancellation())
-                .withPopulations((type, explicit) -> new RuntimeObjectSet() {
+                .withPopulations(context, (type, explicit) -> new RuntimeObjectSet() {
                     private final List<guru.interlis.model.SymbolId> roots =
                             type.restrictions().isEmpty() ? type.base().stream().toList() : type.restrictions();
 
                     @Override public OptionalLong count() {
                         return explicit ? context.countPopulation(ordinal, type) : count;
+                    }
+
+                    @Override public void forEach(java.util.function.Consumer<EvaluationFrame> visitor) {
+                        if (count().isEmpty()) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
+                        var availability = new GeometrySelection.Availability();
+                        context.forObjects(this::acceptsGeometry, occurrence -> {
+                            if (occurrence.partial()) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
+                            if (whereMatches(occurrence, availability)) visitor.accept(context.frame(occurrence));
+                        });
+                        if (availability.missing) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
                     }
 
                     @Override public java.util.Optional<GeometryEngine.Source> geometries(

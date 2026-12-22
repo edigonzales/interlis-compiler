@@ -88,6 +88,23 @@ Die [LGPL 2.1](../../testdata/conformance/metamodel/LICENSE.lgpl) liegt bei der 
 Der Test prüft die Bindung von `BASKET OID AS` an die Modelldomäne und
 die Rollen der gleichnamigen Topic-Assoziation.
 
+### DatasetIdx16
+
+Der [Compiler-Test](../../interlis-compiler/src/test/java/guru/interlis/compiler/ScopeNamespaceContractTest.java)
+liest dieselben unveränderten Ressourcen wie der Katalogleser.
+Die Modellversionen sind unabhängig von der Version des Datensatzes.
+
+| Version | Quelle | SHA-256 |
+|---|---|---|
+| [2018-11-21](../../interlis-repository/src/main/resources/guru/interlis/repository/2018-11-21/DatasetIdx16.ili) | [ili2c, Stand 0c442db](https://github.com/claeis/ili2c/blob/0c442db37e4cf3979ea1eb415de33dd91c05721e/standard/DatasetIdx16.ili) | `aa1fd3c72a2a94cdb2b64275b9092c2409023c21ccfa7152fa64167c96866388` |
+| [2022-10-10](../../interlis-repository/src/main/resources/guru/interlis/repository/2022-10-10/DatasetIdx16.ili) | [INTERLIS-Modellrepository](https://models.interlis.ch/core/DatasetIdx16.ili) | `6669a63a45eb217f363d9003ba9904b7793906844d732530a1f679eeecd17569` |
+
+Die [Katalogtests](../../interlis-repository/src/test/java/guru/interlis/repository/DatasetIndexTest.java)
+prüfen Versionsauswahl, wiederverwendete Pläne, isolierte Indexstände,
+Reihenfolge der Dateien und fehlerhafte Transfers.
+
+### Weitere Integrationsprüfungen
+
 Workspace- und Editorprüfungen vergleichen frische und wiederverwendete
 Analyse, späte Abhängigkeiten, Unicode-Deltas, Abbruch, stale Resultate,
 Cachegrenzen und dokumentübergreifende Edits. Projektionsprüfungen kontrollieren

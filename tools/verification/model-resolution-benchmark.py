@@ -17,9 +17,6 @@ import time
 import xml.etree.ElementTree as ET
 
 ARP = "SO_ARP_SEin_Konfiguration_20250115.ili"
-ARP_ERRORS = ((73, "Thema"), (84, "Gruppe"), (92, "Gemeinde"),
-              (115, "Gemeinde"), (121, "Gruppe"), (127, "Objektinfo"), (131, "Thema"))
-ARP_CODE = "ILI-SEM-0010"
 VERBOSE_VARIANTS = {"B3v": "B3", "B7v": "B7", "replayv": "replay"}
 DIAGNOSTIC_VARIANTS = {"B4context": "B4", "B4json": "B4"}
 ARP_CACHE_FILES = (
@@ -166,27 +163,10 @@ def run(command, env, output):
             "peakRssBytes": usage.ru_maxrss * rss_multiplier, "exit": child.returncode}
 
 
-def arp_messages():
-    return [f"{line}:5: The local type name '{name}' conflicts with a name in the enclosing namespace."
-            for line, name in ARP_ERRORS]
-
-
 def check_arp_json(payload, source):
     response = json.loads(payload)
-    diagnostics = response["diagnostics"]
-    utf16 = source.read_bytes().decode("utf-8").encode("utf-16-le")
-    positions = []
-    for diagnostic in diagnostics:
-        span = diagnostic["range"]
-        if (diagnostic["code"] != ARP_CODE or diagnostic["severity"] != "ERROR"
-                or span["source"] != source.as_uri() or not 0 <= span["startOffset"] < span["endOffset"] <= len(utf16) // 2):
-            raise ValueError(f"Unexpected structured ARP diagnostic: {diagnostic}")
-        prefix = utf16[:span["startOffset"] * 2].decode("utf-16-le").replace("\r\n", "\n").replace("\r", "\n")
-        line = prefix.count("\n") + 1
-        column = len(prefix.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2 + 1
-        positions.append(f"{line}:{column}: {diagnostic['message']}")
-    if positions != arp_messages():
-        raise ValueError(f"Unexpected structured ARP diagnostics: {positions}")
+    if response["status"] != "ok" or response["diagnostics"]:
+        raise ValueError(f"Unexpected ARP result for {source}: {response}")
     return response
 
 
@@ -330,28 +310,18 @@ def main():
             row["stderrBytes"] = log.stat().st_size
             row["infoLines"] = sum(line.startswith(("INFO ", "Info: ")) for line in stderr.splitlines())
             errors = [line for line in stderr.splitlines() if line.startswith(("ERROR ", "Error: "))]
-            diagnostics = [line.split(ARP, 1)[1].removeprefix(">").removeprefix(":").removesuffix(f" [{ARP_CODE}]")
-                           for line in errors if ARP + ">:" in line or ARP + ":" in line]
-            if diagnostics:
-                row["diagnostics"] = diagnostics
             raw.write(json.dumps(row) + "\n")
             if scenario == "B7" or (case == "B3" and warmup and trial == 1):
                 if sorted(row["http"]) != sorted(("GET", path) for path in content):
                     raise ValueError(f"Unexpected cold-cache HTTP requests: {row}")
             elif row["http"]:
                 raise ValueError(f"Warm command accessed network: {row}")
-            expected = 1 if is_arp and compiler != "ili2c" else 0
-            if row["exit"] != expected:
+            if row["exit"] != 0:
                 raise ValueError(f"Unexpected exit: {row}\n{stdout}{stderr}")
             if compiler == "ili2c" and "compiler run done" not in stdout + stderr:
                 raise ValueError(f"Incomplete ili2c run: {row}\n{stdout}{stderr}")
-            if expected == 0 and errors:
+            if errors:
                 raise ValueError(f"Successful run emitted errors: {row}")
-            if expected == 1 and case != "B4json":
-                footers = sum(line.startswith(("ERROR ...compiler run failed ", "ERROR Compiler run failed. ", "Error: ...compiler run failed "))
-                              for line in errors)
-                if diagnostics != arp_messages() or len(errors) != len(diagnostics) + footers:
-                    raise ValueError(f"Unexpected ARP diagnostics: {row}\n{stderr}")
             if case == "B4json":
                 check_arp_json(stdout, cases[case])
                 if stderr:
@@ -378,7 +348,7 @@ def main():
                 sequence = names[offset:] + names[:offset]
                 for compiler in sequence:
                     row = measure(case, compiler, index + 1, warmup)
-                    if case.startswith(("B4", "B5")) and row["exit"] == 1:
+                    if case.startswith(("B4", "B5")) and compiler != "ili2c" and case != "B4json":
                         text_controls.setdefault((input_file, compiler), row["command"])
                     if not warmup:
                         rows[compiler].append(row)
@@ -401,7 +371,7 @@ def main():
             pos = len(requests)
             checked = subprocess.run([*command, "--json", str(source)], env=env,
                                      capture_output=True, text=True, timeout=120)
-            if checked.returncode != 1 or checked.stderr or requests[pos:]:
+            if checked.returncode != 0 or checked.stderr or requests[pos:]:
                 raise ValueError(f"Unexpected ARP JSON control result: {checked}")
             payload = check_arp_json(checked.stdout, source)
             (work / compiler / f"arp-{source.parent.name}.json").write_text(checked.stdout)

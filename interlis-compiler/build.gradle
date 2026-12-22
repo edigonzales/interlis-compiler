@@ -20,6 +20,9 @@ javaModuleTesting.whitebox(testing.suites.test) {
 }
 
 tasks.named('test') {
+    inputs.files(rootProject.fileTree('interlis-repository/src/main/resources') {
+        include '**/DatasetIdx16.ili'
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
     // The deep domain and cycle regressions retain several large analysis graphs.
     maxHeapSize = '1536m'
 }

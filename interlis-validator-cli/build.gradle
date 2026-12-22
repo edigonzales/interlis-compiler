@@ -14,6 +14,8 @@ dependencies {
     implementation project(':interlis-transfer')
     implementation project(':interlis-xtf')
     implementation project(':interlis-validation')
+    implementation project(':interlis-validation-host')
+    implementation project(':interlis-validation-functions')
     implementation project(':interlis-validation-jts')
     implementation project(':interlis-validation-mvstore')
     implementation 'com.google.code.gson:gson:2.14.0'
@@ -47,4 +49,12 @@ tasks.named('startScripts') {
     windowsStartScriptGenerator = { details, writer ->
         writer.write(template.getText('UTF-8'))
     } as org.gradle.jvm.application.scripts.ScriptGenerator
+}
+
+javaModuleTesting.whitebox(testing.suites.test) {
+    requires.add('org.junit.jupiter.params')
+}
+
+tasks.named('test') {
+    inputs.dir(rootProject.file('examples/sdk/validation/functions')).withPathSensitivity(PathSensitivity.RELATIVE)
 }

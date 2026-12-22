@@ -1,0 +1,174 @@
+package guru.interlis.repository;
+
+import guru.interlis.execution.CancellationToken;
+import guru.interlis.model.SymbolRef;
+import guru.interlis.repository.header.XtfHeaderProbe;
+import guru.interlis.transfer.TransferEvent;
+import guru.interlis.transfer.TransferProtocolException;
+import guru.interlis.transfer.TransferValue;
+import guru.interlis.xtf23.Xtf23Exception;
+import guru.interlis.xtf23.Xtf23Reader;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.channels.Channels;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+/** Local DatasetIdx16 catalogue snapshot. No repository discovery or network access. */
+public final class DatasetIndex {
+    /** Expected representation of a dataset. */
+    public enum Format { INI, XTF }
+
+    private record Part(String format, List<String> paths) { }
+    private record Entry(Path base, String id, String version, String previous,
+                         List<Part> parts) { }
+    private final Map<String, List<Entry>> entries = new LinkedHashMap<>();
+    private final List<Path> sources;
+
+    /**
+     * Reads each distinct local ilidata.xml in search order. The immutable transfer plan
+     * is prepared lazily per bundled model version and shared across indexes. File content,
+     * readers and dataset selections are local to this snapshot. An empty list needs no plan.
+     * @throws IOException for missing files, I/O errors and resource limits
+     * @throws IllegalArgumentException for malformed transfers or unsupported model versions
+     */
+    public DatasetIndex(List<Path> directories, CancellationToken token) throws IOException {
+        var paths = new LinkedHashSet<Path>();
+        for (var dir : directories) {
+            token.throwIfCancellationRequested();
+            var base = dir.toRealPath();
+            var path = confined(base, "ilidata.xml");
+            if (paths.add(path)) parse(path, base, token);
+        }
+        sources = List.copyOf(paths);
+    }
+
+    /** Canonical catalogue paths in search order. */
+    public List<Path> sources() { return sources; }
+
+    /** Resolves a dataset or published basket ID to the unique current representation, in file order. */
+    public List<Path> resolve(String id, Format format) throws IOException {
+        var candidates = entries.get(id);
+        if (candidates == null) throw new IllegalArgumentException("Unknown local dataset ilidata:" + id);
+        var versions = new HashMap<String, Entry>();
+        var previous = new HashSet<String>();
+        for (var entry : candidates) {
+            if (!entry.id.equals(candidates.getFirst().id) || versions.put(entry.version, entry) != null)
+                throw ambiguous(id);
+            if (!entry.previous.isEmpty()) previous.add(entry.previous);
+        }
+        var current = candidates.stream().filter(e -> !previous.contains(e.version)).toList();
+        if (current.size() != 1) throw ambiguous(id);
+        var latest = current.getFirst();
+        for (var e = latest; e != null; e = e.previous.isEmpty() ? null : versions.get(e.previous)) {
+            versions.remove(e.version);
+            if (e.version.equals(e.previous) && !e.version.isEmpty()) throw ambiguous(id);
+        }
+        if (!versions.isEmpty()) throw ambiguous(id);
+        var parts = latest.parts.stream().filter(p -> switch (format) {
+            case INI -> p.format.equals("text/plain") || p.format.equals("application/x-ini");
+            case XTF -> p.format.equals("application/interlis+xml") || p.format.equals("application/xml")
+                    || p.format.equals("text/xml");
+        }).toList();
+        if (parts.size() != 1 || parts.getFirst().paths.isEmpty()
+                || format == Format.INI && parts.getFirst().paths.size() != 1)
+            throw new IllegalArgumentException("Expected one " + format + " representation for ilidata:" + id);
+        var files = new ArrayList<Path>();
+        for (var path : parts.getFirst().paths) files.add(confined(latest.base, path));
+        return List.copyOf(files);
+    }
+
+    private static IllegalArgumentException ambiguous(String id) {
+        return new IllegalArgumentException("Ambiguous dataset or version chain for ilidata:" + id);
+    }
+
+    private static Path confined(Path base, String value) throws IOException {
+        var uri = URI.create(value.replace(" ", "%20"));
+        if (uri.isAbsolute() || uri.getRawAuthority() != null || uri.getQuery() != null || uri.getFragment() != null
+                || uri.getPath().startsWith("/") || uri.getPath().contains("\\"))
+            throw new IllegalArgumentException("Expected a local repository path: " + value);
+        var path = base.resolve(uri.getPath()).normalize();
+        if (!path.startsWith(base) || !path.toRealPath().startsWith(base))
+            throw new IllegalArgumentException("Path outside dataset repository: " + value);
+        if (!Files.isRegularFile(path)) throw new IOException("Not a regular file: " + path);
+        return path.toRealPath();
+    }
+
+    private void parse(Path path, Path base, CancellationToken token) throws IOException {
+        try (var channel = Files.newByteChannel(path)) {
+            if (channel.size() > 32L * 1024 * 1024) throw new IOException("Catalogue exceeds 32 MiB: " + path);
+            var input = Channels.newInputStream(channel);
+            var header = XtfHeaderProbe.inspect(input, token);
+            if (!header.xtf23() || header.models().size() != 1 || !header.models().containsKey("DatasetIdx16"))
+                throw new IllegalArgumentException("Expected a DatasetIdx16 XTF 2.3 catalogue");
+            var fields = DatasetIndexPlan.forVersion(header.models().get("DatasetIdx16").orElseThrow(), token);
+            channel.position(0);
+            try (var reader = new Xtf23Reader(fields.transfer(), input)) {
+                boolean basket = false;
+                for (var event = reader.readNext(token); event.isPresent(); event = reader.readNext(token)) {
+                    switch (event.orElseThrow()) {
+                        case TransferEvent.StartBasket start -> basket |= start.topic().equals(fields.topic());
+                        case TransferEvent.ObjectEvent object -> {
+                            if (object.object().type().equals(fields.dataset()))
+                                add(base, object.object().data(), fields, token);
+                        }
+                        default -> { }
+                    }
+                }
+                if (!basket) throw new IllegalArgumentException("Missing DatasetIdx16.DataIndex");
+            }
+        } catch (Xtf23Exception invalid) {
+            switch (invalid.reason()) {
+                case IO, LIMIT_EXCEEDED, CONFIGURATION -> throw new IOException(path + ": " + invalid.getMessage(), invalid);
+                default -> throw new IllegalArgumentException(path + ": " + invalid.getMessage(), invalid);
+            }
+        } catch (XtfHeaderProbe.InvalidHeader | TransferProtocolException | IllegalArgumentException invalid) {
+            throw new IllegalArgumentException(path + ": " + invalid.getMessage(), invalid);
+        }
+    }
+
+    private void add(Path base, TransferValue.Structured data, DatasetIndexPlan fields, CancellationToken token) {
+        var id = text(data, fields.id());
+        var version = text(data, fields.version());
+        if (id.isEmpty() || version.isEmpty()) throw new IllegalArgumentException("Missing DatasetMetadata.id or version");
+        var baskets = new LinkedHashSet<String>();
+        for (var basket : collection(data, fields.baskets())) {
+            token.throwIfCancellationRequested();
+            var published = text((TransferValue.Structured) basket, fields.id());
+            if (!published.isEmpty() && !published.equals(id)) baskets.add(published);
+        }
+        var parts = new ArrayList<Part>();
+        for (var value : collection(data, fields.files())) {
+            token.throwIfCancellationRequested();
+            var part = (TransferValue.Structured) value;
+            var format = text(part, fields.format());
+            int separator = format.indexOf(';');
+            if (separator >= 0) format = format.substring(0, separator).strip();
+            var files = new ArrayList<String>();
+            for (var file : collection(part, fields.file())) {
+                token.throwIfCancellationRequested();
+                var location = text((TransferValue.Structured) file, fields.path());
+                if (location.isEmpty()) throw new IllegalArgumentException("Missing File.path for " + id);
+                files.add(location);
+            }
+            parts.add(new Part(format.toLowerCase(Locale.ROOT), List.copyOf(files)));
+        }
+        var entry = new Entry(base, id, version, text(data, fields.previous()), List.copyOf(parts));
+        entries.computeIfAbsent(id, ignored -> new ArrayList<>()).add(entry);
+        for (var basket : baskets) entries.computeIfAbsent(basket, ignored -> new ArrayList<>()).add(entry);
+    }
+
+    private static List<TransferValue> collection(TransferValue.Structured data, SymbolRef slot) {
+        var value = data.values().get(slot);
+        return value == null ? List.of() : ((TransferValue.Repeated) value).values();
+    }
+
+    private static String text(TransferValue.Structured data, SymbolRef slot) {
+        var value = data.values().get(slot);
+        if (value == null) return "";
+        if (value instanceof TransferValue.Text text) return text.value().strip();
+        throw new IllegalArgumentException("Invalid DatasetIdx16 text field");
+    }
+}

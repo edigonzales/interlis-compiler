@@ -737,8 +737,15 @@ final class ViewBuilder {
         if (!seen.add(id)) return;
         work.checkpoint(); var expression = state.expression(id);
         if (expression instanceof PathExpression path) for (var step : path.path().steps()) {
-            if (step instanceof PathStep.AttributeStep attribute && state.symbol(attribute.target()).header().has(Modifier.ABSTRACT))
+            if (!(step instanceof PathStep.AttributeStep attribute)) continue;
+            // A role path can reach a declared member before its owning class is built.
+            // Generated ALL OF attributes, on the other hand, only exist in the graph.
+            var member = state.symbol(attribute.target());
+            boolean isAbstract = member != null ? member.header().has(Modifier.ABSTRACT)
+                    : index.byId(attribute.target()).orElseThrow().modifiers().contains(Modifier.ABSTRACT);
+            if (isAbstract) {
                 diagnostics.emitRule(owner, "concrete view refers to an abstract attribute", "VIEW_ABSTRACT_ATTRIBUTE");
+            }
         }
         if(expression instanceof FunctionCallExpression call)call.argumentPaths().values().forEach(p->p.binding().ifPresent(binding->validateConcreteExpression(owner,binding,seen)));
         expression.children().forEach(child -> validateConcreteExpression(owner, child, seen));

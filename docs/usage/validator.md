@@ -56,6 +56,173 @@ die im XTF-2.3-Header gelieferte Version gegen das ausgewählte Modell.
 Ein Primärbasket ausserhalb
 der gewählten Topics wird abgelehnt. `--` beendet die Optionserkennung.
 
+## Validierungsmodelle und Plugins
+
+`--validation-model NAME` aktiviert die virtuellen Sichten aus den `VIEW TOPIC`s
+eines zusätzlichen Modells. Die Modellauflösung verwendet dieselben Quellen
+wie für die Fachmodelle. Prüfdaten und Referenzdaten behalten ihre eigenen
+Transferwurzeln. Im XTF genügt der Header mit den tatsächlichen Fachmodellen.
+Mehrere Prüfmodelle lassen sich durch Wiederholen der Option kombinieren.
+
+```sh
+interlis-validator --model Points --validation-model HeightChecks points.xtf
+interlis-validator --validation-model JavaHeightChecks --plugin ./heights.jar points.xtf
+```
+
+`--plugin FILE` lädt pro Angabe genau ein explizit ausgewähltes modulares
+Java-25-JAR. Das Modul stellt `guru.interlis.validation.ValidationFunctionProvider`
+über `provides` bereit. Lokale Abhängigkeiten liegen in `lib/` neben dem
+JAR und werden über die Modulabhängigkeiten aufgelöst. Für jedes Plugin
+entsteht eine eigene `ModuleLayer`. Plugins laufen mit den Rechten des
+Validatorprozesses. Verwende nur vertrauenswürdigen Code. Es gibt weder
+einen automatischen Plugin-Download noch eine Suche im Arbeitsverzeichnis.
+
+Unpassende Registrierungen und doppelte Implementierungen führen zu Exitcode 3.
+Fehlt eine benötigte Implementierung, nennt `unchecked` die offene Regel
+und die zugehörigen Funktionsnamen. Eine nachgewiesene Verletzung führt auch
+dann zu Exitcode 1. Ohne Verletzung bleibt der Lauf unvollständig (Code 5).
+
+Das [Höhenbeispiel](../../examples/sdk/validation/functions/README.md) enthält
+alle Modelle, ein XTF, die Java-Implementierung und den Bau des Plugins.
+Die CLI registriert `ObjectPool_V1_0.allObjects` und `filter` für die
+Modellversion `2025-06-25`. Das externe [DMAV-Paket](https://github.com/edigonzales/dmav-validation)
+liefert die Topologiefunktionen, GWR, Testdaten und Modellprofile. Bei einem
+direkten Aufruf wird die Topologie mit `--plugin dmav-topology.jar` aktiviert.
+
+`--parameter Modell.Name=Wert` ist wiederholbar. Die Deklaration im kompilierten
+Modell bestimmt den Typ. Die CLI akzeptiert Text, dezimale Zahlen ohne Exponent
+und die booleschen Werte `true` und `false`. Der Wert darf weitere Gleichheitszeichen
+enthalten. Unbekannte und doppelte Parameter sowie unpassende Werte sind
+Optionsfehler (Exitcode 2). Unbelegte Modellparameter lassen betroffene Prüfungen
+mit `MISSING_RUNTIME_CONTEXT` offen. Das SDK verwendet `RuntimeBindings`.
+
+## INI-Konfiguration
+
+`--config` wählt eine einzige UTF-8-Datei oder eine lokale `ilidata:`-Kennung.
+Regeln und Verweise dürfen gemeinsam in jeder Datei stehen. Für die
+[Beispielmodelle](../../examples/sdk/validation/functions) genügt diese Datei
+`checks.ini` im Beispielverzeichnis.
+
+```ini
+["PARAMETER"]
+additionalModels="HeightChecks"
+
+["HeightChecks.Checks.Measured.NonZero"]
+message_de="Die Höhe darf nicht null sein."
+message_fr="La hauteur ne doit pas être nulle."
+```
+
+```sh
+interlis-validator --config checks.ini --explain-config --json
+interlis-validator --offline --config checks.ini --language fr points.xtf
+```
+
+Mit `--explain-config` zeigt die CLI die wirksamen Werte, die beteiligten
+Dateien, die Herkunft und überschriebene Werte. Ohne Primärdateien und
+`--model` bleiben Modellbedingungen offen. Mit Dateien werden nur die
+Primärheader geprüft. Die CLI prüft vorhandene Mapping-Dateien, führt keine
+Fachregeln aus und lädt keine Plugins. Die Bindung an die Deklarationen
+und die Auswahl tatsächlicher Referenzen erfolgen im Validierungslauf.
+
+### Allgemeine und bedingte Zusatzmodelle
+
+`["PARAMETER"]` gilt für die ganze Lieferung. Wer dieselbe INI für mehrere
+Fachmodelle einsetzt, kann Prüfmodelle gezielt zuordnen. Eine Datei
+`regional.ini` kann beispielsweise eine gemeinsame Basiskonfiguration und
+eine eigene Meldungsdatei einbinden.
+
+```ini
+[CONFIGURATION]
+baseConfig=file:base.ini
+org.interlis2.validator.config=file:messages.ini
+
+[interlis.validator.model.Points]
+additionalModels="HeightChecks"
+
+[interlis.validator]
+language=fr
+scope=449
+refmapping=file:mapping.xtf
+```
+
+`HeightChecks` wird hier nur für das gewählte Primärmodell `Points` aktiviert.
+Die View definiert die fachliche Auswahl. `--validation-for NAME` begrenzt die
+bedingte Aktivierung auf angegebene Primärmodelle. Globale und explizite
+`--validation-model`-Angaben bleiben aktiv.
+
+| Abschnitt | Unterstützte Einstellungen |
+|---|---|
+| `[CONFIGURATION]` | `baseConfig`, `org.interlis2.validator.config`, `ch.interlis.referenceData` |
+| `[ch.ehi.ilivalidator]` | `config`, `models`, `refmapping`, `allObjectsAccessible=true` |
+| `["PARAMETER"]` | `additionalModels`, `validation="on"` |
+| `[interlis.validator]` | `scope`, `language`, `refModels`, `refdata`, `refmapping` |
+| `[interlis.validator.model.NAME]` | `additionalModels` |
+| Vollständiger Constraintname in eckigen Klammern | `message` und `message_Sprachcode` |
+
+Die letzten beiden Modellformen und `[interlis.validator]` gehören zum
+Konfigurationsformat dieses Validators. Die unterstützten ilivalidator-Schlüssel
+sind eine Teilmenge. `allObjectsAccessible=true` bestätigt die Vorgabe
+`supplied-dataset`. Eine explizite CLI-Option `--partial` hat Vorrang.
+Unbekannte Optionen, `skipBaskets`, `degeneratedArcValidation=off`,
+Attributplatzhalter in INI-Meldungen sowie Abschalten oder Umstufen von
+Constraints führen zu Code 2. Eine INI kann keine Plugins laden.
+
+Die CLI hat Vorrang vor der aktuellen Datei, deren `config`-Verweisen,
+`baseConfig` und Standardwerten. `config` und
+`org.interlis2.validator.config` bezeichnen denselben Schlüssel. Bei mehreren
+durch Semikolon getrennten Basen gewinnt für Einzelwerte die erste.
+`models` ersetzt die geerbte Primärmodellauswahl. `additionalModels`,
+`refModels`, `refmapping` und `refdata` ergänzen die geerbten Listen in
+Anwendungsreihenfolge. Gleiche Einträge erscheinen nur einmal. Ein eigenes
+`NULL` entfernt die geerbte Einstellung oder leert die betreffende Liste.
+Zyklische Verweise und doppelte Schlüssel in derselben Datei sind Fehler.
+Kommentare beginnen auf einer eigenen Zeile mit `;`, `#` oder `!!`.
+
+`--language` wählt einen zwei- oder dreistelligen Kleinbuchstabencode, Vorgabe
+`de`. Vorrang haben die sprachspezifische und dann die allgemeine INI-Meldung.
+Danach folgen die entsprechenden Modellmetadaten und der Standardtext.
+Die Ausgabe verwendet denselben Text auf der Konsole, in JSON und in beiden Logs.
+
+### Lokale Referenzdaten und Scope
+
+```sh
+interlis-validator --offline --repository ./models --data-repository ./data \
+  --config ilidata:regional.validation --scope 449 \
+  --refmapping file:./mapping.xtf --ref-model ExtraCatalog input.xtf
+```
+
+`--data-repository` erwartet ein lokales Verzeichnis mit `ilidata.xml`.
+Der Katalog muss ein XTF-2.3-FULL-Transfer mit `DatasetIdx16` in der Version
+`2018-11-21` oder `2022-10-10` sein. Die Modellversion im Header wählt den
+Leseplan. Das Attribut `version` des Datensatzes steuert zusammen mit
+`precursorVersion` die Auswahl der Daten. Unbekannte Modellversionen und
+fehlerhafte Transferstrukturen ergeben einen Konfigurationsfehler.
+`--repository` bestimmt weiterhin die Modellquellen. `--config`, `--refmapping`
+und `--refdata` akzeptieren Dateipfade, lokale `file:`-URIs und
+`ilidata:`-Kennungen aus den angegebenen Katalogen. `--data-repository`,
+`--refmapping`, `--ref-model` und `--refdata` sind wiederholbar.
+Pfade gelten relativ zur deklarierenden INI, zur Mapping-XTF, zum Katalog
+oder auf der Kommandozeile zum Arbeitsverzeichnis. Im URI-Feld einer
+Mapping-XTF ist beispielsweise `file:../data/catalog.xtf` zulässig.
+`./catalog.xtf` allein ist dort ungültig.
+
+Der fachliche `--scope` ist Text und erhält führende Nullen. Der Wert bindet
+`IliVRuntime_V1_0.Scope`, sofern deklariert. Ohne explizites `--scope` dient
+`--parameter IliVRuntime_V1_0.Scope=…` als CLI-Wert.
+`--scope-parameter Modell.Name` bindet denselben Wert zusätzlich nach dem
+deklarierten Parametertyp. Der JSON-Bericht trennt `validationScope` vom
+Prüfumfang `scope`.
+
+Der Host kombiniert alle passenden Einträge des
+[Mapping-Modells](http://models.ilitools.ch/contrib/IliVRefData_V1_0.ili).
+Er berücksichtigt Topic und Scope gemeinsam, nur Scope sowie nur Topic.
+Ohne Scope greifen nur scopelose Topic-Einträge. Ignorierte Einträge
+bleiben inaktiv. Ein ausdrücklich konfiguriertes Mapping ohne jeden Treffer
+führt zu Code 5 und `completed: false`, auch bei direkten Referenzen.
+Die Felder `primaryTopics`, `unmatchedTopics` und `mappedReferences`
+beschreiben die Auswahl. Weitere Regeln stehen im
+[Hostvertrag](../contracts/transfer-and-validation.md#lokale-referenzdatenauswahl).
+
 ## Prüfumfang und Speicher
 
 Die CLI verwendet eine JTS-Geometrieengine. Sie prüft unter anderem
@@ -179,7 +346,7 @@ auch bei gekürzten Beispielen sichtbar. `--help`, `--version` und
 
 | Code | JSON-Status | Bedeutung |
 |---|---|---|
-| 0 | `passed` | Prüfung im gewählten Umfang abgeschlossen und ohne Befund |
+| 0 | `passed` | Prüfung im gewählten Umfang abgeschlossen und ohne Fehler, Warnungen sind möglich |
 | 1 | `rejected` | Fachliche Ablehnung eines Modells, Transfers oder Datensatzes |
 | 2 | `usage-error` | Bedienfehler |
 | 3 | `operational-error` | Betriebs-, Ressourcen-, interner oder Ausgabefehler |
@@ -200,6 +367,12 @@ die Assoziation, gegebenenfalls die Rolle, die Anzahl offener Anwendungen
 und den Grund für das erste Beispiel. Die verfügbaren Angaben zu Quelle,
 Basket und Objekt helfen beim Auffinden. Textlog und IliVErrors-Log
 enthalten dieselbe gruppierte Meldung.
+
+Bei ausgewerteten View-Constraints enthält JSON zusätzlich `viewConstraints`.
+Jeder Eintrag nennt `view`, `constraint`, `status` und `occurrences`.
+`CHECKED` zählt auch Auswertungen mit einer Verletzung. `UNDEFINED_BY_DATA`
+kennzeichnet fachlich undefinierte Werte und bleibt von einer fehlenden
+Implementierung unterscheidbar.
 
 Nach abgeschlossenem Datenlauf folgen `objects` (geprüfte Primärobjekte), `violations`, `diagnosticsTruncated`,
 `diagnostics` und `unchecked`. `violations` zählt nur Fehler. Hinweise

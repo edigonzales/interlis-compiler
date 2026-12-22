@@ -27,6 +27,9 @@ Für Vergleiche mit ili2c übergib `--reference /abs/ili2c.jar` statt
 `--arp-modern` mit dem Compiler-Cache und `--arp-reference` mit dem
 ili2c-Cache. Das Skript vergleicht die Eingabebytes in beiden Cacheformaten
 und leitet ARP-Netzwerkversuche während der Messung nicht weiter.
+B4 und B5 erwarten gemäss [Entscheidung 09](../contracts/norm-decisions.md#decision-09)
+eine erfolgreiche Kompilation ohne Diagnosen. Beide Installationen müssen
+diese Auslegung unterstützen.
 
 Standard sind drei Warmups und zehn Messprozesse pro Fall und Launcher in
 rotierender Reihenfolge. Warme HTTP-, Pin-, Offline- und Replay-Fälle
@@ -116,6 +119,34 @@ java -cp "$classes:$libs/*" guru.interlis.validation.ValidatorLocalAllocationPro
 java -cp "$classes:$libs/*" guru.interlis.validation.PhaseMemoryProbe phase 2 0 \
   build/validator-storage-temp --offline --storage mvstore "$fixture/matching-elevations.xtf"
 ```
+
+`ValidatorViewProbe` vergleicht auf derselben Datengrundlage den Lauf ohne
+View mit einer Projektionssicht und derselben Sicht mit Java-Funktion.
+Er verwendet die [Beispielbibliothek](../../examples/sdk/validation/functions/README.md)
+direkt über die Registry. Im Speicher wird das Textfeld für die Messung auf
+512 Zeichen erweitert und mit 256 Zeichen belegt. Die direkte Vergleichsregel
+prüft die Höhe mit `height <> 0.00`.
+
+```sh
+libs=interlis-validator-cli/build/install/interlis-validator/lib
+classes=build/validator-view-probe
+javac -cp "$libs/*" -d "$classes" examples/sdk/validation/functions/HeightFunctions.java \
+  tools/verification/ValidatorViewProbe.java
+java -cp "$classes:$libs/*" ValidatorViewProbe
+```
+
+Die Sonde prüft je 10 000 Punkte und die Anzahl tatsächlich geprüfter
+Bedingungen. Sie rotiert die Reihenfolge der Varianten, wärmt jede dreimal
+auf und gibt den Median von sieben Messungen aus. Gemessen wird vom Aufbau
+des In-Memory-Speichers, Readers und der Sitzung bis einschliesslich `finish`.
+Kompilation, Planung und Erzeugung des XTF liegen ausserhalb des Zeitfensters.
+`allocated` bezeichnet die kumulierten Allokationen im aufrufenden Thread,
+`stored` die logische Grösse der gespeicherten Daten. Beide Werte unterscheiden
+sich vom maximalen Heapverbrauch. `scans` zählt Durchläufe über Objektköpfe
+und `payload loads` die Zugriffe auf gespeicherte Nutzlasten.
+
+Die Messungen mit Einzelobjekten, Perimetern und Bodenbedeckung stehen bei
+[dmav-validation](https://github.com/edigonzales/dmav-validation/tree/main/benchmarks).
 
 Für gepaarte lokale Geometrieoperationen auf identischen Ringen verwende
 `python3 tools/verification/validator-benchmark/straight_neighbour_pairs.py OUTPUT BASELINE_TREE CANDIDATE_TREE`.

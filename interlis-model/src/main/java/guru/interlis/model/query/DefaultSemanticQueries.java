@@ -25,6 +25,7 @@ import guru.interlis.model.TypeDescriptor;
 import guru.interlis.model.TypeRef;
 import guru.interlis.model.TypedExpression;
 import guru.interlis.model.UnresolvedReason;
+import guru.interlis.model.internal.DeclarationNamespaces;
 
 import java.util.Comparator;
 import java.util.List;
@@ -240,8 +241,8 @@ public final class DefaultSemanticQueries implements SemanticQueries {
     }
 
     private static String namespace(SymbolKind kind) {
+        if (DeclarationNamespaces.TYPE_KINDS.contains(kind)) return "TYPE";
         return switch (kind) {
-            case CLASS, STRUCTURE, ASSOCIATION, DOMAIN, VIEW -> "TYPE";
             case ATTRIBUTE, ROLE -> "MEMBER";
             default -> kind.name();
         };

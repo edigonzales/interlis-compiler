@@ -30,11 +30,24 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
     private BufferedWriter text;
     private IliVErrorsWriter xtf;
     private SemanticGraph graph;
+    private boolean discarded;
+    java.util.function.Function<ValidationDiagnostic,String> messages = ValidationDiagnostic::message;
+
+    void discardFindings(ValidatorOptions options, Path cwd, DatasetScope scope) throws IOException {
+        close();
+        discarded = true;
+        targets.clear();
+        text = null;
+        xtf = null;
+        open(options, cwd, scope);
+    }
 
     void open(ValidatorOptions options, Path cwd, DatasetScope scope) {
         try {
             options.primary().forEach(path -> protect(cwd.resolve(path).normalize()));
-            options.reference().forEach(path -> protect(cwd.resolve(path).normalize()));
+            options.plugins().forEach(path -> protect(cwd.resolve(path).normalize()));
+            options.configuration().source().filter(name -> !name.contains(":")).ifPresent(name -> protect(cwd.resolve(name)));
+            options.configuration().catalogs().forEach(dir -> protect(cwd.resolve(dir).resolve("ilidata.xml")));
             if (options.log().isPresent()) text = stage(cwd.resolve(options.log().get()));
             if (options.xtfLog().isPresent()) xtf = new IliVErrorsWriter(stage(cwd.resolve(options.xtfLog().get())));
             checkTargets();
@@ -45,7 +58,6 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
                 + " scope=" + scope + " storage=" + options.storage()
                 + " strictCharset=" + options.has("--strict-charset"), null, new JsonObject());
         options.primary().forEach(path -> input("PRIMARY", cwd.resolve(path).normalize()));
-        options.reference().forEach(path -> input("REFERENCE", cwd.resolve(path).normalize()));
         options.models().forEach(name -> info("Requested model " + name));
     }
 
@@ -56,7 +68,7 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
         var target = parent.resolve(absolute.getFileName());
         // A header error can stop the run before the repository loader even opens the model.
         var name = target.getFileName().toString().toLowerCase(Locale.ROOT);
-        if ((name.endsWith(".ili") || name.equals("ilimodels.xml")) && Files.exists(target)) {
+        if ((name.endsWith(".ili") || name.equals("ilimodels.xml") || name.endsWith(".ini") || name.equals("ilidata.xml")) && Files.exists(target)) {
             throw new IOException("Cannot overwrite a model or repository index: " + target);
         }
         var temporary = Files.createTempFile(parent, ".interlis-validator-", ".tmp");
@@ -100,6 +112,8 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
     }
 
     void header(ValidationInput input) {
+        protect(input.path());
+        if (input.role() == guru.interlis.validation.InputRole.REFERENCE) input("REFERENCE", input.path());
         input.header().models().forEach((name, version) -> event("DetailInfo",
                 input.format() + " model " + name + version.map(v -> " " + v).orElse(""), input.path(), new JsonObject()));
     }
@@ -117,8 +131,9 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
     @Override
     public void accept(ValidationDiagnostic diagnostic) {
         try {
-            if (text != null) line(ValidationOutput.textDiagnostic(diagnostic, graph));
-            if (xtf != null) xtf.diagnostic(diagnostic, graph);
+            String message = messages.apply(diagnostic);
+            if (text != null) line(ValidationOutput.textDiagnostic(diagnostic, graph, message));
+            if (xtf != null) xtf.diagnostic(diagnostic, graph, message);
         } catch (IOException | XMLStreamException failure) {
             throw new WriteFailure(failure);
         }
@@ -147,14 +162,14 @@ final class ValidationLogs implements ValidationDiagnosticSink, AutoCloseable {
         var summary = result.deepCopy();
         // Each input already has its own record. Keep the final record independent of input count.
         summary.remove("inputs");
-        summary.addProperty("violations", violations);
+        if (!discarded) summary.addProperty("violations", violations);
         if (objects != null) summary.addProperty("objects", objects);
         if (unchecked != null) summary.addProperty("uncheckedCount", unchecked);
         long elapsed = (System.nanoTime() - start) / 1_000_000;
         summary.addProperty("durationMs", elapsed);
         String state = objects == null ? "Interrupted" : unchecked > 0 ? "Incomplete checks" : "Completed";
         event("Info", state + " status=" + result.get("status").getAsString() + " exitCode=" + result.get("exitCode")
-                + " phase=" + result.get("phase").getAsString() + " violations=" + violations
+                + " phase=" + result.get("phase").getAsString() + (discarded ? "" : " violations=" + violations)
                 + (objects == null ? "" : " objects=" + objects + " unchecked=" + unchecked)
                 + " durationMs=" + elapsed, null, summary);
         try {

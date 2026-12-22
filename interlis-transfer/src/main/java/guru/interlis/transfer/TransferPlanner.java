@@ -61,7 +61,33 @@ public final class TransferPlanner {
      * Issues are reported in deterministic model and member order. A result with issues
      * carries no partial plan. Neither the schema nor its graph is modified. */
     public static TransferPlanningResult plan(CompiledSchema schema, Names names) {
-        return new Projection(schema.queries(), Objects.requireNonNull(names, "names")).project(schema);
+        return new Projection(schema.queries(), Objects.requireNonNull(names, "names"))
+                .project(schema, schema.rootModels(), schema.models());
+    }
+
+    /**
+     * Projects only the selected transfer models, their imports and translation sources,
+     * in schema order. Other models remain available to validation through the same schema.
+     * @throws IllegalArgumentException for empty roots or a root outside this checked schema
+     */
+    public static TransferPlanningResult plan(CompiledSchema schema, Names names, List<SymbolRef> roots) {
+        var selected = new LinkedHashSet<>(List.copyOf(roots));
+        if (selected.isEmpty() || !schema.models().containsAll(selected)) {
+            throw new IllegalArgumentException("Expected transfer roots from this schema");
+        }
+        var closure = new LinkedHashSet<SymbolId>();
+        var pending = new java.util.ArrayDeque<SymbolId>();
+        selected.forEach(root -> pending.add(root.symbol()));
+        while (!pending.isEmpty()) {
+            var id = pending.removeFirst();
+            if (!closure.add(id)) continue;
+            var model = (ModelSymbol) schema.semanticGraph().symbol(id).orElseThrow();
+            model.imports().forEach(i -> i.targetModel().ifPresent(pending::add));
+            model.translation().flatMap(tr -> tr.sourceTarget()).ifPresent(pending::add);
+        }
+        return new Projection(schema.queries(), Objects.requireNonNull(names, "names")).project(schema,
+                schema.models().stream().filter(selected::contains).toList(),
+                schema.models().stream().filter(ref -> closure.contains(ref.symbol())).toList());
     }
 
     private static final class Projection {
@@ -81,9 +107,9 @@ public final class TransferPlanner {
                     ids.forEach(id -> qualifiedNames.put(id, name)));
         }
 
-        TransferPlanningResult project(CompiledSchema schema) {
+        TransferPlanningResult project(CompiledSchema schema, List<SymbolRef> roots, List<SymbolRef> included) {
             try {
-                var declarations = schema.models().stream().map(ref -> {
+                var declarations = included.stream().map(ref -> {
                     var path = QualifiedName.of(ref.symbol().value());
                     if (known(queries.symbol(ref), path) instanceof ModelSymbol model) {
                         return model;
@@ -99,7 +125,7 @@ public final class TransferPlanner {
             if (!issues.isEmpty()) {
                 return new TransferPlanningResult.Unsupported(List.copyOf(issues));
             }
-            return new TransferPlanningResult.Ready(new TransferPlan(schema, models, topics, objects, originals));
+            return new TransferPlanningResult.Ready(new TransferPlan(schema, roots, models, topics, objects, originals));
         }
 
         private void indexTranslations(ModelSymbol model) {

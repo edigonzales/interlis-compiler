@@ -2,6 +2,7 @@ package guru.interlis.compiler.internal;
 
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.SymbolKind;
+import guru.interlis.model.internal.DeclarationNamespaces;
 import guru.interlis.source.SourceRange;
 import guru.interlis.syntax.NameSyntax;
 import guru.interlis.syntax.TopicSyntax;
@@ -58,10 +59,21 @@ final class NameResolver {
             for (SymbolId scope = owner; scope != null; ) {
                 var declaration = index.byId(scope).orElse(null);
                 if (declaration == null) break;
-                var candidates = declaration.kind() == SymbolKind.TOPIC && !expected.contains(SymbolKind.TOPIC)
-                        ? topicMembers(scope, simple, expected, model, cutoff)
-                        : members(scope, simple, expected, model, cutoff);
-                if (!candidates.isEmpty()) return resolution(candidates);
+                if (declaration.kind() == SymbolKind.TOPIC && !expected.contains(SymbolKind.TOPIC)) {
+                    // Choose the nearest type namespace before checking the required
+                    // kind. A local class also hides an outer domain of the same name.
+                    var kinds = DeclarationNamespaces.TYPE_KINDS.containsAll(expected)
+                            ? DeclarationNamespaces.TYPE_KINDS : expected;
+                    var candidates = topicMembers(scope, simple, kinds, model, cutoff);
+                    if (!candidates.isEmpty()) {
+                        if (candidates.size() == 1 && !expected.contains(index.byId(candidates.getFirst()).orElseThrow().kind()))
+                            return new Resolution(Status.WRONG_KIND, Optional.empty(), candidates);
+                        return resolution(candidates);
+                    }
+                } else {
+                    var candidates = members(scope, simple, expected, model, cutoff);
+                    if (!candidates.isEmpty()) return resolution(candidates);
+                }
                 scope = declaration.owner().orElse(null);
             }
             var candidates = new LinkedHashSet<SymbolId>();
@@ -168,6 +180,7 @@ final class NameResolver {
     enum Status {
         BOUND,
         UNRESOLVED,
+        WRONG_KIND,
         AMBIGUOUS
     }
 

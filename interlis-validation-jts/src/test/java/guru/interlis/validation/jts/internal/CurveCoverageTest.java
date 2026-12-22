@@ -36,6 +36,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CurveCoverageTest {
     @Test
+    void indexedCoverageIncludesEdgesAndRespectsHolesAndSquaredTolerance() {
+        var engine = JtsGeometryEngine.standard();
+        var zone = input("zone", rectangle("10", "10", "20", "20"), rectangle("12", "12", "16", "16"));
+        var remote = input("remote", rectangle("0", "0", "1", "1"));
+        var index = engine.prepareSurfaces(List.of(remote, zone), () -> { }).orElseThrow();
+        var limit = new BigDecimal("0.0000005");
+        for (var p : List.of(point("11", "11"), point("12", "14"), point("10", "15"),
+                point("12.0007", "14"), point("9.9995", "9.9995"))) {
+            assertEquals(Optional.of(true), index.covers(p, limit, () -> { }));
+        }
+        for (var p : List.of(point("14", "14"), point("12.0008", "14"),
+                point("9.99949", "9.9995"), point("5", "5"))) {
+            assertEquals(Optional.of(false), index.covers(p, limit, () -> { }));
+        }
+        assertThrows(OperationCancelledException.class, () -> index.covers(point("11", "11"), limit,
+                () -> { throw new OperationCancelledException(CancellationReason.USER_REQUESTED); }));
+    }
+
+    @Test
+    void indexedCoverageUsesTheCircularBoundaryIncludingItsTolerance() {
+        var start = point("1", "0");
+        var ring = new Ring(List.of(new Polyline(List.of(new CurvePart(start, List.of(
+                new Arc(point("0", "1"), point("-1", "0"), Optional.empty()), new Straight(start)))))));
+        var index = JtsGeometryEngine.standard().prepareSurfaces(List.of(input("arc", ring)), () -> { }).orElseThrow();
+        var limit = new BigDecimal("0.0000005");
+        assertEquals(Optional.of(true), index.covers(point("0.6", "0.8"), limit, () -> { }));
+        assertEquals(Optional.of(true), index.covers(point("0", "1.0007"), limit, () -> { }));
+        assertEquals(Optional.of(false), index.covers(point("0", "1.0008"), limit, () -> { }));
+        assertEquals(Optional.of(false), index.covers(point("0", "-1"), limit, () -> { }));
+    }
+
+    @Test
     void testsTheProtrudingHoleArcAgainstTheNeighbour() {
         var start = point("20", "0");
         var hole = new Ring(List.of(new Polyline(List.of(new CurvePart(start, List.of(
@@ -226,6 +258,74 @@ class CurveCoverageTest {
 
     private static String tid(DataLocation location) {
         return location.tid().orElseThrow().value();
+    }
+
+    @Test
+    void comparesCombinedAreasAcrossDifferentPartitionsHolesAndIslands() {
+        var full = input("full", rectangle("0", "0", "20", "10"));
+        var island = input("island", rectangle("25", "0", "26", "1"));
+        var partition = union(input("a", rectangle("0", "0", "9", "10")),
+                input("b", rectangle("9", "0", "20", "10")), island);
+        var combined = union(full, island);
+        var gap = union(input("gap", rectangle("0", "0", "20", "10"), rectangle("3", "3", "5", "5")), island);
+        var tolerance = new BigDecimal("0.002");
+        var findings = new ArrayList<GeometryEngine.Finding>();
+        var control = new GeometryEngine.Control(() -> { }, findings::add);
+        assertEquals(GeometryEngine.Check.VALID, combined.spatiallyEquals(partition, tolerance, control));
+        assertEquals(GeometryEngine.Check.VALID, combined.spatiallyEquals(partition, BigDecimal.ZERO, control));
+        assertTrue(findings.isEmpty());
+        assertEquals(GeometryEngine.Check.INVALID, combined.spatiallyEquals(gap, tolerance, control));
+        assertEquals(GeometryEngine.Check.INVALID, gap.spatiallyEquals(combined, tolerance, control));
+        assertEquals(GeometryEngine.Check.INVALID, union(full).spatiallyEquals(combined, tolerance, control));
+        assertEquals(3, findings.size());
+        assertTrue(findings.stream().allMatch(item -> item.witness().isPresent()));
+        assertThrows(OperationCancelledException.class, () -> combined.spatiallyEquals(partition, tolerance,
+                new GeometryEngine.Control(() -> { throw new OperationCancelledException(CancellationReason.USER_REQUESTED); },
+                        findings::add)));
+    }
+
+    @Test
+    void boundaryOfTwoMillimetresIsInclusiveEvenAtSwissCoordinates() {
+        var a = union(input("a", rectangle("2587000", "1226000", "2587010", "1226010")));
+        for (int mm = 1; mm <= 3; mm++) {
+            var b = union(input("b", rectangle("2587000.00" + mm, "1226000", "2587010.00" + mm, "1226010")));
+            assertEquals(mm <= 2 ? GeometryEngine.Check.VALID : GeometryEngine.Check.INVALID,
+                    a.spatiallyEquals(b, new BigDecimal("0.002"), new GeometryEngine.Control(() -> { }, ignored -> { })));
+        }
+    }
+
+    @Test
+    void confirmsAMicrometreExcessAtAnOriginalVertexWithinTheBufferUncertaintyBand() {
+        var east = input("east", rectangle("20", "0", "22", "2"));
+        var left = union(input("slightlyLarger", rectangle("0", "0", "10.002001", "10")), east);
+        var right = union(input("reference", rectangle("0", "0", "10", "10")), east);
+        var findings = new ArrayList<GeometryEngine.Finding>();
+        assertEquals(GeometryEngine.Check.INVALID, left.spatiallyEquals(right, new BigDecimal("0.002"),
+                new GeometryEngine.Control(() -> { }, findings::add)));
+        var witness = findings.getFirst();
+        assertEquals("slightlyLarger", tid(witness.location()));
+        assertEquals(GeometryWitness.Kind.VERTEX, witness.witness().orElseThrow().kind());
+        assertEquals(0, new BigDecimal("10.002001").compareTo(witness.witness().orElseThrow().x()));
+    }
+
+    @Test
+    void comparisonPreservesCurvedBoundariesAndRefusesSelfIntersections() {
+        var start = point("1", "0");
+        var arc = new Ring(List.of(new Polyline(List.of(new CurvePart(start, List.of(
+                new Arc(point("0", "1"), point("-1", "0"), Optional.empty()), new Straight(start)))))));
+        var semi = union(input("half", arc));
+        var box = union(input("box", rectangle("-1", "0", "1", "1")));
+        var control = new GeometryEngine.Control(() -> { }, ignored -> { });
+        assertEquals(GeometryEngine.Check.VALID, semi.spatiallyEquals(union(input("same", arc)), new BigDecimal("0.002"), control));
+        assertEquals(GeometryEngine.Check.INVALID, semi.spatiallyEquals(box, new BigDecimal("0.002"), control));
+        var bow = new Ring(List.of(new Polyline(List.of(new CurvePart(start, List.of(
+                new Straight(point("0", "1")), new Straight(point("1", "1")),
+                new Straight(point("0", "0")), new Straight(start)))))));
+        assertTrue(JtsGeometryEngine.standard().prepareSurfaceUnion(List.of(input("bow", bow)), () -> { }).isEmpty());
+    }
+
+    private static GeometryEngine.SurfaceUnion union(GeometryEngine.Input... inputs) {
+        return JtsGeometryEngine.standard().prepareSurfaceUnion(List.of(inputs), () -> { }).orElseThrow();
     }
 
     private static GeometryEngine.Input input(String tid, Ring shell, Ring... holes) {

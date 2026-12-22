@@ -1,4 +1,4 @@
-package guru.interlis.validator.cli;
+package guru.interlis.repository.header;
 
 import guru.interlis.execution.CancellationToken;
 
@@ -16,21 +16,30 @@ import java.util.Optional;
 
 import static javax.xml.stream.XMLStreamConstants.*;
 
-final class XtfHeaderProbe {
+/** Bounded model selection before decoding the transfer with the selected plan. */
+public final class XtfHeaderProbe {
     private static final String ILI23 = "http://www.interlis.ch/INTERLIS2.3";
     private static final String ILI24 = "http://www.interlis.ch/xtf/2.4/INTERLIS";
     private static final int MAX_MODELS = 4096;
     private static final int MAX_NAME = 512;
 
-    record Header(boolean xtf23, Map<String, Optional<String>> models) { }
+    public record Header(boolean xtf23, Map<String, Optional<String>> models) { }
 
-    static final class InvalidHeader extends Exception {
+    public static final class InvalidHeader extends Exception {
         InvalidHeader(String message) { super(message); }
     }
 
     private XtfHeaderProbe() { }
 
-    static Header inspect(Path input, CancellationToken token) throws IOException, InvalidHeader {
+    public static Header inspect(Path input, CancellationToken token) throws IOException, InvalidHeader {
+        token.throwIfCancellationRequested();
+        try (var stream = Files.newInputStream(input)) {
+            return inspect(stream, token);
+        }
+    }
+
+    /** Reads the model list without closing the caller's stream. */
+    public static Header inspect(java.io.InputStream input, CancellationToken token) throws IOException, InvalidHeader {
         token.throwIfCancellationRequested();
         var factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
@@ -38,7 +47,7 @@ final class XtfHeaderProbe {
         factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
             throw new XMLStreamException("External XML resolution is disabled");
         });
-        try (var stream = new HeaderStream(Files.newInputStream(input), token)) {
+        try (var stream = new HeaderStream(input, token)) {
             var reader = factory.createXMLStreamReader(stream);
             try {
                 return inspect(reader, token);
@@ -151,6 +160,8 @@ final class XtfHeaderProbe {
             super(input);
             this.token = token;
         }
+
+        @Override public void close() { /* Borrowed stream. */ }
 
         @Override public int read() throws IOException {
             token.throwIfCancellationRequested();

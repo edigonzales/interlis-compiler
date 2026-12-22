@@ -1,0 +1,10 @@
+INTERLIS 2.4;
+
+MODEL Points (en) AT "https://example.org/points" VERSION "1" =
+  TOPIC Survey =
+    CLASS Point =
+      number : MANDATORY TEXT*20;
+      height : -500.00 .. 5000.00;
+    END Point;
+  END Survey;
+END Points.

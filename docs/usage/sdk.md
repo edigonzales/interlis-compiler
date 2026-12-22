@@ -105,6 +105,140 @@ Er wird synchron aufgerufen. Werte das Ergebnis erst nach erfolgreichem
 `finish` als abgeschlossenen Lauf. Die [CLI](validator.md#vollständige-logdateien)
 stellt fertige Text- und XTF-Logs bereit.
 
+## Konfiguration und Referenzdaten
+
+Das Modul `guru.interlis.validation.host` stellt die
+[INI-Auflösung](validator.md#ini-konfiguration) als Teil des JVM-SDK 0.23 bereit.
+Für eine Anwendung mit Mapping kann die Vorbereitung so aussehen.
+
+```java
+var index = new DatasetIndex(List.of(dataDirectory), cancellation);
+var config = new ConfigurationResolver(cwd, index).resolve(
+        Optional.of("project.ini"), Map.of("scope", List.of("449")), cancellation);
+var checks = config.validationModels(primaryModelNames);
+var direct = config.paths("refdata");
+var mappings = new ReferenceDataMapping.Reader(cancellation)
+        .read(config.paths("refmapping"), cancellation);
+```
+
+`DatasetIndex` teilt die vorbereiteten Transferpläne für beide
+`DatasetIdx16`-Versionen automatisch. Ein neuer Index liest den aktuellen
+Dateistand. Einen bestehenden Index kannst du für mehrere Auflösungen
+desselben Stands wiederverwenden. Bei leerer Verzeichnisliste erfolgt
+keine Katalogkompilation.
+
+Kompiliere die Modellwurzeln einschliesslich `checks` und
+`config.values("refModels")`. Für die Transferprojektion liefert
+`TransferModels.withReferences(schema, dataModelNames)` die übertragbaren
+Wurzeln. Übergib dem ValidationPlanner nur die eigentlichen Primärmodelle
+als Prüfsubjekte. `ModelParameters.bind(schema, bindings, explicit,
+config.scope(), Optional.empty())` ergänzt die Laufzeitwerte.
+`new ConstraintMessages(schema, plan, config).apply(diagnostic)` liefert den
+Anzeigetext für die jeweilige Deklaration.
+
+Lege `PrimaryTopics observed = new PrimaryTopics(plan)` einmal pro Sitzung an.
+Im vorhandenen Event-Beobachter jedes Readers rufst du für
+`TransferEvent.StartBasket basket` die Methode `observed.observe(role, basket)`
+auf. Nach allen Primärdateien ergibt sich die Auswahl mit
+
+```java
+var selection = ReferenceDataResolver.select(mappings, index, config.scope(),
+        observed.names(), cancellation);
+```
+
+Wenn `mappings.sources()` belegt ist und `selection.matched()` falsch ist,
+schliesse die Sitzung ohne Veröffentlichung und ohne `finish`. Andernfalls
+lies die direkten Referenzen und `selection.files()` nach Abgleich der
+realen Pfade jeweils einmal als Referenz. Ein Diagnosesink muss bis zur
+Auswahl privat bleiben. Die CLI verwendet temporäre Dateien für vollständige
+Logs. Den Mapping-Reader kannst du für weitere Konfigurationen wiederverwenden.
+
+## Validierungsmodelle und Funktionen
+
+Kompiliere Fach-, Referenz- und Validierungsmodelle gemeinsam. Im folgenden
+Ausschnitt sind `points` und `checks` die `SymbolRef`s von `Points` und
+`JavaHeightChecks` aus demselben `CompiledSchema`. `provider` ist ein
+`ValidationFunctionProvider` wie im [Höhenbeispiel](../../examples/sdk/validation/functions/README.md).
+
+```java
+var projection = TransferPlanner.plan(schema, TransferPlanner.Names.ORIGINAL, List.of(points));
+if (!(projection instanceof TransferPlanningResult.Ready ready)) {
+    throw new IllegalArgumentException(projection.toString());
+}
+var registry = new FunctionRegistry(schema);
+provider.register(registry);
+var result = ValidationPlanner.plan(ready.plan(), ValidationProfile.DATASET,
+        registry.bindings(), List.of(points), List.of(checks));
+```
+
+Ergänze bei Bedarf die Referenzmodelle in der Liste für `TransferPlanner`.
+Die erste Modellliste am `ValidationPlanner` wählt die primären Prüfobjekte.
+Die zweite aktiviert die zusätzlichen Views. Prüfe `result` vor dem
+Start der Sitzung auf `ValidationPlanningResult.Ready`. Ohne Java-Funktionen
+genügt `RuntimeBindings.empty()`.
+
+Für eine einzelne Funktion kann der Host direkt `registry.register(...)`
+verwenden. Eine mitgelieferte Bibliothek kann mehrere Implementierungen in
+`register` anmelden. Die [CLI](validator.md#validierungsmodelle-und-plugins)
+entdeckt denselben Provider über den Moduldeskriptor. Die
+[Funktionsverträge](../contracts/transfer-and-validation.md#java-funktionen)
+beschreiben Vorbereitung, Datensatzzugriff und Fehler.
+
+### Mitgelieferte Funktionsbibliothek
+
+Ein SDK-Host kann die Provider mit `requires guru.interlis.validation.functions;`
+und die Geometrieengine mit `requires guru.interlis.validation.jts;` einbinden.
+Beide Bibliotheken liegen in der Validator-Installation.
+
+```java
+var registry = new FunctionRegistry(schema);
+new ObjectPoolFunctions().register(registry);
+var bindings = registry.bindings().withGeometry(JtsGeometryEngine.standard());
+```
+
+Der mitgelieferte Provider liegt im Paket `guru.interlis.validation.functions`.
+Für die [DMAV-Topologie](https://github.com/edigonzales/dmav-validation)
+ergänzt der Host das externe Modul `guru.interlis.dmav.topology` und registriert
+`guru.interlis.dmav.topology.DmavTopologyFunctions` vor `registry.bindings()`.
+Referenzdaten benötigen eigene Transferwurzeln und `InputRole.REFERENCE`.
+
+Die CLI-Option `--parameter Model.Name=VALUE` belegt einen Modellparameter.
+Im SDK übernimmt dies `RuntimeBindings.parameters()` mit revisionsgebundenen
+Symbolen und typisierten Werten. Ein Plan friert die Parameter ein. Ein
+anderer Parametersatz benötigt einen neuen Plan.
+
+Die optionale Methode `GeometryEngine.prepareLines` liefert einen
+`GeometryEngine.LineIndex`. Für die exakte Segmentzugehörigkeit verwende
+`covers`, für eine einzelne passende Referenz `coversWithTolerance`.
+Die Toleranz gilt in Modellkoordinaten je Achse. Bei `OBJECTS OF` kann
+`FunctionArguments.forEachObject` neben `ALL` auch das aktuelle Objekt
+`THIS` als einzelne Zeile liefern.
+
+### Eigene Funktion mit ALL
+
+Eine deklarierte Funktion mit einem Parameter `rows: OBJECTS OF ANYCLASS`
+kann die Zeilen einer gefilterten Projektion direkt lesen. Das Beispiel setzt
+ein gebundenes `SymbolRef field` aus demselben Schema voraus. Es prüft, ob
+das Feld für jede ausgewählte Zeile definiert ist.
+
+```java
+ValidationFunction.WithObjectSets definedForAll = (args, context, token) -> {
+    if (!args.isObjectSet(0)) return context.unsupported();
+    var missing = new boolean[1];
+    args.forEachObject(0, row -> {
+        if (row.attribute(field) == TransferValue.Undefined.INSTANCE) missing[0] = true;
+    });
+    return new TransferValue.BooleanValue(!missing[0]);
+};
+registry.register("Checks.definedForAll", "1", List.of(TypeKind.OBJECT_SET),
+        TypeKind.BOOLEAN, "example.definedForAll", "1", definedForAll);
+```
+
+Bei mehreren Aufrufstellen kannst du das Feld in `prepare` pro Aufruf
+aus einer Attributkonstante binden. Die [Verträge](../contracts/transfer-and-validation.md#java-funktionen)
+beschreiben die Lebensdauer der Zeilen, die Herkunft und die Freigabe
+vorbereiteter Geometrien.
+
 ## Getrennte Versionen
 
 | Vertrag | Wert | Bedeutung |

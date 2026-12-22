@@ -71,14 +71,30 @@ public final class ValidationPlanner {
      */
     public static ValidationPlanningResult plan(TransferPlan transferPlan, ValidationProfile profile,
                                                 RuntimeBindings bindings, List<SymbolRef> primaryModels) {
+        return plan(transferPlan, profile, bindings, primaryModels, List.of());
+    }
+
+    /**
+     * Activates VIEW TOPICs of additional models without selecting their baskets.
+     * All roots must belong to the same checked schema. Views require DATASET.
+     * @throws IllegalArgumentException for unknown roots or an incompatible profile
+     */
+    public static ValidationPlanningResult plan(TransferPlan transferPlan, ValidationProfile profile,
+                                                RuntimeBindings bindings, List<SymbolRef> primaryModels,
+                                                List<SymbolRef> validationModels) {
         Objects.requireNonNull(bindings, "bindings");
+        var additional = List.copyOf(validationModels);
+        if (!transferPlan.schema().models().containsAll(additional)
+                || !additional.isEmpty() && profile != ValidationProfile.DATASET) {
+            throw new IllegalArgumentException("Expected validation models in this dataset schema");
+        }
         Objects.requireNonNull(profile, "profile");
         var roots = List.copyOf(primaryModels);
         if (roots.stream().anyMatch(root -> transferPlan.model(root).isEmpty())) {
             throw new IllegalArgumentException("Expected primary model roots in the transfer plan");
         }
         var schema = transferPlan.schema();
-        var projection = new Projection(schema.semanticGraph(), transferPlan, profile, roots, bindings);
+        var projection = new Projection(schema.semanticGraph(), transferPlan, profile, roots, bindings, additional);
         try {
             return new ValidationPlanningResult.Ready(projection.build());
         } catch (MissingModelInformation missing) {
@@ -93,12 +109,36 @@ public final class ValidationPlanner {
         return new ValidationPlanningResult.Rejected(List.of(new PlanningProblem(code, symbol, message)));
     }
 
+    static void validateBindings(ValidationPlan plan, RuntimeBindings bindings) {
+        for (var entry : bindings.parameters().entrySet()) {
+            var key = entry.getKey();
+            if (!key.snapshot().equals(plan.snapshotId()) || !plan.canonical(key.symbol()).equals(key.symbol())
+                    || !(plan.symbol(key.symbol()).orElse(null) instanceof ParameterSymbol parameter)
+                    || !(parameter.owner().flatMap(plan::symbol).orElse(null) instanceof ModelSymbol)
+                    || !RuntimeTypeChecks.accepts(plan, parameter.typeId(), parameter.mandatory(), entry.getValue(), () -> { })) {
+                throw missing(key, "Invalid host parameter binding");
+            }
+        }
+        for (var entry : bindings.functions().entrySet()) {
+            var key = entry.getKey();
+            var signature = entry.getValue().signature();
+            if (!key.snapshot().equals(plan.snapshotId()) || !plan.canonical(key.symbol()).equals(key.symbol())
+                    || signature.origin() instanceof Origin.PredefinedOrigin
+                    || !plan.symbol(key.symbol()).filter(FunctionSymbol.class::isInstance)
+                            .filter(signature::equals).isPresent()) {
+                throw missing(key, "Invalid host function binding");
+            }
+        }
+    }
+
     private static final class Projection {
         private final SemanticGraph graph;
         private final TransferPlan transfer;
         private final ValidationProfile profile;
         private final RuntimeBindings bindings;
+        private final Map<SymbolId, SymbolId> originals = new LinkedHashMap<>();
         private final List<SymbolRef> rootModels;
+        private final List<SymbolRef> validationModels;
         private final Map<ConstraintSymbol, List<SymbolRef>> datasetCandidates = new LinkedHashMap<>();
         private final TypeRelations types;
         private final Map<ExpressionId, Optional<ExpressionProgram>> expressions = new LinkedHashMap<>();
@@ -109,13 +149,20 @@ public final class ValidationPlanner {
         private final Map<TypeId, Set<List<String>>> enumValues = new LinkedHashMap<>();
         private final List<UncheckedRuleInfo> unchecked = new ArrayList<>();
 
-        Projection(SemanticGraph graph, TransferPlan transfer, ValidationProfile profile, List<SymbolRef> rootModels, RuntimeBindings bindings) {
+        Projection(SemanticGraph graph, TransferPlan transfer, ValidationProfile profile, List<SymbolRef> rootModels,
+                   RuntimeBindings bindings, List<SymbolRef> validationModels) {
+            this.validationModels = validationModels;
             this.graph = graph;
             this.transfer = transfer;
             this.profile = profile;
             this.bindings = bindings;
             this.rootModels = rootModels;
             this.types = new TypeRelations(graph);
+            for (var ref : transfer.schema().models()) {
+                var model = (ModelSymbol) graph.symbol(ref.symbol()).orElseThrow();
+                model.translation().ifPresent(translation -> translation.correspondences().forEach(link ->
+                        originals.put(link.translated(), link.original())));
+            }
             for (var topic : transfer.topics()) {
                 for (var binding : topic.genericBindings()) {
                     genericAlternatives.computeIfAbsent(binding.genericDomain(), ignored -> new LinkedHashSet<>())
@@ -178,7 +225,14 @@ public final class ValidationPlanner {
                     attribute.derivations().forEach(this::datasetExpression);
                 }
             }
-            var views = profile == ValidationProfile.DATASET ? ViewPlanner.compile(graph) : Map.<SymbolId, ViewPlan>of();
+            // Host calls may be observable. Preserve evaluation order for derivations that
+            // can invoke them, including through inherited or nested attribute paths.
+            boolean observable = !bindings.functions().isEmpty() && expressions.values().stream()
+                    .flatMap(Optional::stream).flatMap(program -> program.nodes().values().stream())
+                    .anyMatch(node -> node instanceof guru.interlis.model.FunctionCallExpression call
+                            && call.targetFunction().map(this::hostFunction).isPresent());
+            var views = profile == ValidationProfile.DATASET
+                    ? ViewPlanner.compile(graph, types, observable) : Map.<SymbolId, ViewPlan>of();
             if (profile == ValidationProfile.DATASET) {
                 for (var view : views.values()) {
                     if (view.formation() instanceof guru.interlis.model.ViewSymbol.Aggregation aggregation) {
@@ -188,18 +242,15 @@ public final class ValidationPlanner {
                     for (var constraint : view.constraints()) {
                         switch (constraint.definition()) {
                             case MandatoryConstraint mandatory -> datasetExpression(mandatory.condition());
-                            case UniquenessConstraint unique -> {
-                                unique.keys().forEach(this::datasetExpression);
-                                unique.where().ifPresent(this::datasetExpression);
-                            }
+                            case UniquenessConstraint _, SetConstraint _ ->
+                                    projectDatasetExpressions(constraint.definition(), view.view().id());
                             default -> { }
                         }
                     }
                 }
             }
-            var plan = new ValidationPlan(transfer, graph, objects, unchecked, expressions, profile, datasetRules, rootModels, bindings, views);
-            validateBindings(plan);
-            return plan;
+            return new ValidationPlan(transfer, graph, objects, unchecked, expressions, profile, datasetRules,
+                    rootModels, validationModels, bindings, views, originals);
         }
 
         private ObjectValidationPlan.FieldRule field(ObjectDescriptor object, AttributeSlot slot) {
@@ -355,40 +406,9 @@ public final class ValidationPlanner {
             return local;
         }
 
-        private boolean hasHostFunction(SymbolId id) {
-            var canonical = id;
-            for (var model : transfer.models()) {
-                var symbol = (ModelSymbol) graph.symbol(model.symbol().symbol()).orElseThrow();
-                var original = symbol.translation().stream().flatMap(translation -> translation.correspondences().stream())
-                        .filter(link -> link.translated().equals(id)).findFirst();
-                if (original.isPresent()) {
-                    canonical = original.orElseThrow().original();
-                    break;
-                }
-            }
-            return bindings.functions().containsKey(new SymbolRef(graph.snapshotId(), canonical));
-        }
-
-        private void validateBindings(ValidationPlan plan) {
-            for (var entry : bindings.parameters().entrySet()) {
-                var key = entry.getKey();
-                if (!key.snapshot().equals(plan.snapshotId()) || !plan.canonical(key.symbol()).equals(key.symbol())
-                        || !(plan.symbol(key.symbol()).orElse(null) instanceof ParameterSymbol parameter)
-                        || !(parameter.owner().flatMap(plan::symbol).orElse(null) instanceof ModelSymbol)
-                        || !RuntimeTypeChecks.accepts(plan, parameter.typeId(), parameter.mandatory(), entry.getValue(), () -> { })) {
-                    throw missing(key, "Invalid host parameter binding");
-                }
-            }
-            for (var entry : bindings.functions().entrySet()) {
-                var key = entry.getKey();
-                var signature = entry.getValue().signature();
-                if (!key.snapshot().equals(plan.snapshotId()) || !plan.canonical(key.symbol()).equals(key.symbol())
-                        || signature.origin() instanceof Origin.PredefinedOrigin
-                        || !plan.symbol(key.symbol()).filter(FunctionSymbol.class::isInstance)
-                                .filter(signature::equals).isPresent()) {
-                    throw missing(key, "Invalid host function binding");
-                }
-            }
+        private FunctionBinding hostFunction(SymbolId id) {
+            if (bindings.functions().isEmpty()) return null;
+            return bindings.functions().get(new SymbolRef(graph.snapshotId(), ValidationPlan.canonical(id, originals)));
         }
 
         private void projectDatasetExpressions(ConstraintDefinition definition, SymbolId application) {
@@ -403,7 +423,7 @@ public final class ValidationPlanner {
                 }
                 case SetConstraint set -> {
                     set.where().ifPresent(this::datasetExpression);
-                    expressions.computeIfAbsent(set.condition(), id -> ExpressionCompiler.compileSet(graph, types, id, application, this::hasHostFunction));
+                    expressions.computeIfAbsent(set.condition(), id -> ExpressionCompiler.compileSet(graph, types, id, application, this::hostFunction));
                 }
                 case PlausibilityConstraint plausibility -> datasetExpression(plausibility.condition());
                 default -> { }
@@ -411,7 +431,7 @@ public final class ValidationPlanner {
         }
 
         private void datasetExpression(ExpressionId root) {
-            expressions.computeIfAbsent(root, id -> ExpressionCompiler.compile(graph, types, id, this::hasHostFunction));
+            expressions.computeIfAbsent(root, id -> ExpressionCompiler.compile(graph, types, id, this::hostFunction));
         }
 
         private static boolean datasetRule(ConstraintDefinition definition) {
@@ -446,7 +466,7 @@ public final class ValidationPlanner {
             for (var id : expressions) {
                 Optional<ExpressionProgram> program;
                 try {
-                    program = this.expressions.computeIfAbsent(id, root -> ExpressionCompiler.compile(graph, types, root, this::hasHostFunction));
+                    program = this.expressions.computeIfAbsent(id, root -> ExpressionCompiler.compile(graph, types, root, this::hostFunction));
                 } catch (IllegalArgumentException invalid) {
                     throw missing(constraint, invalid.getMessage());
                 }

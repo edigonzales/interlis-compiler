@@ -25,7 +25,7 @@ Compiler-, Reuse- und Diagrammtests laden die Modellquellen direkt.
 | <a id="decision-06"></a>**Kontinuierliche Unterteilung ohne bestimmbaren Umrechnungsfaktor** | [2.3 §2.6.1, S.31][ref-norm23-p31]; [2.4 §3.6.1, S.38–39][ref-norm24-p39]: Bei `CONTINUOUS` muss die Bereichsdifferenz zum Einheitenfaktor passen. [2.3 §2.9.2, S.56][ref-norm23-p56]; [2.4 §3.9.2, S.73][ref-norm24-p73] erlauben auch nur durch `FUNCTION` erläuterte Umrechnungen; deren Faktor ist nicht aus einer Zahlenformel bestimmbar. | Akzeptiert. | Akzeptiert unbekannte Faktoren; lehnt nachweisbare Faktorfehler ab. **bestehende Fälle erhalten.** Beschriebene Funktionen werden nicht ausgeführt. |
 | <a id="decision-07"></a>**`CONTINUOUS SUBDIVISION` ohne `CIRCULAR`** | [2.3 §2.8.5, S.41][ref-norm23-p41]; [2.4 §3.8.5, S.52][ref-norm24-p52]: Verlangt `CIRCULAR`; kurzes Zitat aus 2.4: «muss der Typ als zirkulär definiert sein.» | Akzeptiert das geprüfte Original trotzdem. | Lehnt ab. **Normprüfung behalten**, konkrete Referenzausnahme mit erfolgreicher `CIRCULAR`-Kontrolle dokumentieren. |
 | <a id="decision-08"></a>**Modellweite Klasse als Rollenziel, 2.3** | [2.3 §2.5.3, S.30][ref-norm23-p30]; [2.4 §3.5.3, S.36–37][ref-norm24-p36]: 2.3 verbietet Assoziationen zu direkt im Modell definierten Klassen ausdrücklich; 2.4 enthält dieses Verbot nicht mehr. | Akzeptiert. | Akzeptiert. **bisherige Kompatibilität erhalten.** |
-| <a id="decision-09"></a>**Lokale Überdeckung äusserer Typnamen**, 2.3/2.4 | [2.3 §2.5.4, S.30–31][ref-norm23-p30]; [2.4 §3.5.4, S.38][ref-norm24-p38]: Äussere Namenskategorien werden übernommen. Domänen und Assoziationen zählen beide zu den Typnamen und unterliegen dem Kollisionsverbot. | Akzeptiert die geprüfte Überdeckung. Auch ili2c 5.6.8 in ili2db 5.5.2 kompiliert das veröffentlichte [IlisMeta16](https://models.interlis.ch/core/IlisMeta16.ili). | **Bestandskompatibilität.** Eine Klasse darf in 2.3 und 2.4 den Namen ihres eigenen Topics tragen. In 2.4 darf eine Topic-Assoziation den Namen einer Domäne ihres umgebenden Modells tragen. Konflikte im selben Scope und unmarkierte Konflikte mit geerbten Typnamen bleiben Fehler. |
+| <a id="decision-09"></a>**Lokale Verdeckung äusserer Typnamen**, 2.3/2.4 | [2.3 §2.5.4, S.30–31][ref-norm23-p30] und [2.4 §3.5.4, S.38][ref-norm24-p38] behandeln Namensräume und Kollisionen. Die informativen Glossare unterscheiden Definitionsbereich und Sichtbarkeit. | Akzeptiert die geprüfte Verdeckung. Die Gegenproben mit ili2c 5.6.8 umfassen `DatasetIdx16` und `IlisMeta16`. | **[Normauslegung für beide Ausgaben](#verdeckung-von-typnamen).** Ein lokaler Typname darf einen im umgebenden Modell sichtbaren Typnamen verdecken. Doppelte Typnamen im selben Definitionsbereich und unmarkierte Kollisionen mit geerbten Typnamen bleiben Fehler. |
 | <a id="decision-10"></a>**Relativer Herausgeber-URI**, etwa `AT "x"` | [2.3 §2.5.1, S.27][ref-norm23-p27]; [2.4 §3.5.1, S.33][ref-norm24-p33] (Herausgeber nach `AT`) und [2.3 §2.8.1, S.38][ref-norm23-p38]; [2.4 §3.8.1, S.48][ref-norm24-p48] (URI-Familie, RFC2396, 1023 Zeichen). Die Zulassung relativer URI-Referenzen ist das ausdrücklich gewählte Auslegungsprofil. | Verlangt einen absoluten URI. | Erlaubt relative URI-Referenzen. **relatives Profil erhalten**, mit Syntaxprüfung, ASCII und höchstens 1023 Zeichen; keine Hostauflösung. |
 | <a id="decision-11"></a>**`areAreas2` / `areAreas3`, 2.4** | [2.4 §3.14, S.87][ref-norm24-p87] verlangt `areAreas2` mit Objektmenge und zeigt `ALL`; [2.4 Anhang A, S.122][ref-norm24-p122] definiert `areAreas2` mit Einzelobjekt und zusätzlich `areAreas3` mit Objektmenge. **Widerspruch innerhalb der Norm.** | Akzeptiert `areAreas2` mit `ALL` oder `THIS`; kennt `areAreas3` nicht. | Beide Funktionen besitzen `OBJECTS OF ANYCLASS`; Einzelobjekte dürfen als Singleton zugewiesen werden. **bestehendes Profil für beide Namen erhalten.** In 2.3 bleiben beide verboten. |
 | <a id="decision-12"></a>**Funktionen mit `OBJECTS`-Parameter in MANDATORY-/Plausibilitätsbedingungen, 2.4** | [2.4 §3.12, S.77][ref-norm24-p77]: Objektbezogene MANDATORY-/Plausibilitätsbedingungen dürfen keine Funktion mit einem `OBJECTS OF`-Argument verwenden. | Akzeptiert sie. | Akzeptiert sie. **Nutzung wie ili2c erhalten.** |
@@ -33,6 +33,126 @@ Compiler-, Reuse- und Diagrammtests laden die Modellquellen direkt.
 | <a id="decision-14"></a>**Überlappungstoleranz `0.0001` bei drei Koordinatennachkommastellen, 2.3** | [2.3 §2.8.12.2, S.50][ref-norm23-p50]: Toleranz muss grösser null sein; hier keine Präzisionsuntergrenze. [2.4 §3.8.12.2, S.64][ref-norm24-p64] fordert dagegen bei expliziter Toleranz dieselbe numerische Stellenzahl wie bei den Stützpunktkoordinaten. | Lehnt das geprüfte 2.3-Original ab. | Akzeptiert es; Null bleibt verboten. **versionsbezogene Normauslegung behalten.** Die 2.4-Regel wird nicht auf 2.3 übertragen. |
 | <a id="decision-23"></a>**Referenzen und Beziehungen auf Klassenziele mit `NO OID`, 2.4** | [§3.5.3, S.36][ref-norm24-p36] verbietet Referenzen und Beziehungen auf Klassen mit effektivem `NO OID`. [§§4.3.7–4.3.9, S.104–106][ref-norm24-p104] unterscheiden transferweit eindeutige TIDs bei FULL von global eindeutigen OIDs bei INITIAL und UPDATE. [§4.3.11.16, S.112][ref-norm24-p112] nutzt dieselbe Referenzcodierung für Referenzattribute. | Akzeptiert die Originale, darunter `RoadsExgm2ien`. | **Bestandskompatibilität für FULL.** Rollen und Referenzattribute dürfen Klassen ohne stabile Objekt-OID auch über Behältergrenzen hinweg referenzieren. Die Originale `Roads` und `CoordSys` zeigen Assoziationen ohne Ziel-OID. Die Transfergemeinschaft legt die stabile Identität und den Einsatz inkrementeller Transfers fest. Der Compiler bewahrt die OID-Regeln, prüft die erforderlichen Topic-Deklarationen und verlangt weiterhin eine eigene Identität für Assoziationen als Referenzziel. |
 | <a id="decision-38"></a>**Erste konkrete OID-Festlegung in einer abgeleiteten Klasse, 2.4** | [§3.5.3, S.36][ref-norm24-p36] behandelt bei fehlender Festlegung implizites `NO OID` und beschränkt Änderungen an einer bereits gemachten OID-Definition. | Akzeptiert die erste Festlegung in `AdministrativeUnitsCH_V2` aus dem [CHBase-Original][chbase-administrative-units]. | **Bestandskompatibilität.** Eine abgeleitete Klasse darf die erste konkrete OID festlegen, wenn die Basisklasse keine Objektregel hat. Das gilt auch für `EXTENDED` in einem erweiterten Topic. Für vorhandene, vererbte OID-Regeln gelten die bisherigen Konkretisierungsregeln. |
+
+## Verdeckung von Typnamen
+
+**Entscheidung 09 für INTERLIS 2.3 und 2.4.** Die Haupttexte sprechen bei
+Vererbung und hierarchischer Unterordnung von der Übernahme von Namen.
+Isoliert gelesen lässt sich daraus ein allgemeines Kollisionsverbot ableiten.
+Beide informativen Glossare erläutern jedoch ausdrücklich, dass ein Name
+in einem untergeordneten Namensraum erneut definiert werden kann.
+Für die Auslegung unterscheiden wir deshalb den Definitionsbereich
+([2.3 Anhang K, S.171][ref-norm23-p171], [2.4 Anhang M, S.212][ref-norm24-p212])
+vom Sichtbarkeitsbereich
+([2.3 S.186][ref-norm23-p186], [2.4 S.229][ref-norm24-p229]).
+
+- **Im selben Namensraum** ist ein Typname nur einmal definierbar, auch über
+  Deklarationsarten hinweg. Eine Klasse und eine Domäne im selben Topic mit
+  gleichem Namen führen zu `SCOPE_TYPE_NAME_UNIQUE`.
+- **Im untergeordneten Topic** verdeckt der lokal sichtbare Typname die
+  gleichnamige Deklaration des Modells. Für unqualifizierte Typverweise
+  entscheidet zunächst der nächste sichtbare Namensraum. Passt die lokale
+  Deklaration nicht zur verlangten Typart, scheitert der Verweis. Der
+  qualifizierte Modellname bleibt verwendbar. Die Regeln zur
+  Deklarationsreihenfolge gelten weiterhin. Eine spätere lokale Klasse
+  `Id` verdeckt die Modelldomäne `Id` erst nach der vorausgehenden
+  Topic-Angabe `BASKET OID AS Id`.
+- **Bei Topic-Vererbung** erfordert die Fortsetzung eines geerbten Typs
+  `(EXTENDED)`. Eine unmarkierte Neudeklaration ergibt
+  `SCOPE_INHERITED_TYPE_NAME`. Ein explizites `EXTENDS` wählt eine Basis
+  und ersetzt die Kennzeichnung einer Fortsetzung nicht.
+
+Die bisher separat zugelassenen Fälle Klasse/Topic und Assoziation/Domäne
+folgen aus derselben Regel. Im [Originalmodell DatasetIdx16](https://models.interlis.ch/core/DatasetIdx16.ili)
+bezeichnen `DatasetIdx16.Metadata` und `DatasetIdx16.DataIndex.Metadata`
+zwei verschiedene Symbole. Die Klasse und die beiden weiteren Ableitungen
+im Topic binden ihre qualifizierte Basis an die Struktur im Modell.
+In [IlisMeta16](https://models.interlis.ch/core/IlisMeta16.ili) bleibt
+`IlisMeta16.BasketOID` die Domäne der Korbidentität trotz der gleichnamigen
+Assoziation im Topic. Die [Regressionstests](../../interlis-compiler/src/test/java/guru/interlis/compiler/ScopeNamespaceContractTest.java)
+prüfen diese Bindungen und die Grenzen der Regel in beiden Ausgaben.
+
+## Struktursammlungen als Funktionsargumente
+
+Für INTERLIS 2.4 ([Referenzhandbuch][norm24], Abschnitte 3.6.4 und 3.14)
+gilt eine eng begrenzte Kompatibilitätsentscheidung für deklarierte
+Funktionen. Das [Fixpunktmodell](https://github.com/edigonzales/dmav-validation/blob/main/docs/fixpunkte.md)
+übergibt das Ergebnis von `ObjectPool_V1_0.filter` als Sammlung an
+`KGKCGC_DMAVTYM_Topologie_V1_1.isInside`. Ein uneingeschränkter
+Formalparameter `ANYSTRUCTURE` akzeptiert deshalb auch `BAG` und `LIST`
+mit Strukturelementen sowie mehrwertige Objektpfade mit gebundenem Ziel.
+Der tatsächliche Ausdruck behält Typ, Mehrwertigkeit und bei Listen die
+Reihenfolge. `ATTRIBUTE OF @` bei einem Struktursammlungsparameter bindet
+an den Elementtyp.
+
+Die Ausnahme umfasst weder eingeschränkte Strukturparameter noch skalare
+Werte, direkte Geometrien, Sammlungen primitiver Werte oder `ALL`.
+Gewöhnliche Zuweisungen, vordefinierte Funktionen wie `objectCount` und
+INTERLIS 2.3 behalten ihre bisherigen Regeln. Compiler, öffentliche
+Zuweisungsabfrage und Validierung verwenden dafür die gemeinsame
+Typprüfung.
+
+## ALL in externen Mengenfunktionen
+
+[INTERLIS 2.4, S. 78 und 84][norm24] verlangt für `ALL` einen Parameter
+`OBJECTS OF`. Der Compiler weist `ALL` an `ANYSTRUCTURE` weiterhin ab.
+Die vier [DMAV-Perimeterprüfungen](https://github.com/edigonzales/dmav-validation/blob/main/docs/perimeter.md)
+benutzen daher eine explizit gewählte lokale Version der Topologiedeklaration.
+Die erste Menge ist `OBJECTS OF ANYCLASS`, die zweite entspricht mit
+`BAG OF ANYSTRUCTURE` dem deklarierten Ergebnis von `ObjectPool.filter`.
+Das `WHERE` einer globalen SET-Regel auf einer Projektion schränkt die
+implizite Objektmenge vor dem Funktionsaufruf ein. Die Hauptbedingung hat
+weiterhin keinen Einzelobjektkontext.
+
+Ein für den Formalparameter zulässiges einzelnes Objekt wie `THIS` wird
+bei einer externen Mengenfunktion in seinem vorhandenen Zeilenkontext
+als einelementige Menge ausgewertet. Beispiel ist der Aufruf
+`DMAVTYM_Topologie_V1_0.covers(THIS, >>Geometrie, THIS, >>Streitig)`
+im [Hoheitsgrenzenmodell](https://github.com/geostandards-ch/DMAV-Validierungsmodell/blob/dc99b2ae1995aed8b53794df31d386ee72a85351/models/DMAV_HoheitsgrenzenAV_V1_0.ili#L82).
+Die Typprüfung bleibt unverändert. Die Bindung an eine Menge verändert
+weder die Objektidentität noch den Geltungsbereich von `ALL`.
+
+## Punkt- und Grenzvergleiche in DMAV
+
+**Funktionsprofil.** Das [KGK-Topologiemodell](https://github.com/geostandards-ch/DMAV-Validierungsmodell/blob/dc99b2ae1995aed8b53794df31d386ee72a85351/models/KGKCGC_DMAVTYM_Topologie_V1_1.ili#L31)
+beschreibt die Übereinstimmung von Stützpunkten. Für `coversWithTolerance`
+gilt die Toleranz wie bei den [Geraden der Referenzimplementierung](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/jtsext/src/main/java/ch/interlis/iom_j/itf/impl/jtsext/geom/StraightSegment.java#L64-L76)
+je Achse einschliesslich der Grenze. Verglichen werden die Dezimalwerte.
+Ein Versatz von 0,002 m bleibt damit bei 0,002 m Toleranz unabhängig von
+der Lage und Richtung gültig. Bei `CH130153` akzeptierte ilivalidator
+1.15.1 die Änderung von 2587249.734 auf 2587249.736, beanstandete jedoch
+2588981.084 auf 2588981.086. Unsere Tests verlangen beides innerhalb
+der Toleranz. Alle Segmente müssen derselben Referenzlinie, Multilinie
+oder demselben einzelnen Flächenring zugeordnet werden können. Die
+Segmentierung bleibt erhalten. Bei Kreisbögen müssen der orientierte
+Drehsinn und der Zwischenpunkt oder die Bogenmitte übereinstimmen.
+`covers` im Bundesmodell verlangt exakte Segmentgeometrien und darf
+Referenzen kombinieren. Die Mengengleichheit von Flächen hat einen
+eigenen Distanzbegriff.
+
+Bei `pointInPoints` gilt numerische Gleichheit der beiden Lagekoordinaten
+ohne Abstandsgrenze. Ein importiertes Modell ohne gelieferten Basket
+belegt keine leere Referenzmenge. Diese Festlegungen betreffen die
+externen DMAV-Funktionen, die INTERLIS-Sprachregeln bleiben unverändert.
+
+## Leere Struktursammlungen zählen
+
+[INTERLIS 2.4 `3.14, S. 86][norm24] unterscheidet `elementCount` für
+Struktur-BAGs und -LISTs von `objectCount` für Objektmengen. Die
+[KGK-Quelle für Einzelobjekte](https://github.com/geostandards-ch/DMAV-Validierungsmodell/blob/dc99b2ae1995aed8b53794df31d386ee72a85351/models/DMAV_Einzelobjekte_Validierung_V1_1.ili#L39)
+verwendet `objectCount` für drei Strukturattribute. Der Compiler lehnt
+diese Aufrufe weiterhin ab. Die [lokale Modellvariante](https://github.com/edigonzales/dmav-validation/blob/main/docs/einzelobjekte.md)
+ruft an diesen Stellen `INTERLIS.elementCount` auf.
+
+**Auslegung für 2.3 und 2.4.** Erreicht der Pfad das vollständige
+Besitzerobjekt und fehlen alle Vorkommen eines optionalen Struktur-BAGs
+oder einer entsprechenden LIST, zählt `elementCount` null. Auch
+[iox-ili 1.24.6](https://github.com/claeis/iox-ili/blob/iox-ili-1.24.6/src/main/java/ch/interlis/iox_j/validator/functions/Interlis.java#L153-L170)
+liefert in diesem Fall null. Die Entscheidung betrifft allein die Zählung
+des ausgelassenen Endattributs. Ein fehlender Besitzer, ein fehlender
+Listeneintrag weiter vorne im Pfad oder ein explizites `UNDEFINED` lassen
+keinen Rückschluss auf die Anzahl zu. Die Auswertung von `DEFINED` bleibt
+unverändert.
 
 ## Numerische Datenauswertung
 
@@ -467,7 +587,11 @@ lokalen Prüfumfangs.
 ## Quellen
 
 [norm23]: https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf
+[ref-norm23-p171]: https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=171
+[ref-norm23-p186]: https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=186
 [norm24]: https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf
+[ref-norm24-p212]: https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=212
+[ref-norm24-p229]: https://www.interlis.ch/download/interlis2/STAN_d_DEF_2024-04-24_eCH-0031_V2.1.0_INTERLIS_2-Referenzhandbuch.pdf#page=229
 [chbase-administrative-units]: https://models.geo.admin.ch/CH/CHBase_Part4_ADMINISTRATIVEUNITS_V2.ili
 [ref-norm23-p28]: https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=28
 [ref-norm23-p26]: https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=26

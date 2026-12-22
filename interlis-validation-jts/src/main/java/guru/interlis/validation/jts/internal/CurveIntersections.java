@@ -196,10 +196,17 @@ final class CurveIntersections {
         return value.compareTo(start.min(end)) >= 0 && value.compareTo(start.max(end)) <= 0;
     }
 
+    private static boolean onArc(CircularArc arc, Point point) {
+        // Adjacent segments have an exact endpoint on the defining circle by construction.
+        if (point.isExact() && (arc.start().isExact() && point.equals(arc.start())
+                || arc.end().isExact() && point.equals(arc.end()))) return true;
+        return arc.containsOnCircle(point) && arc.definition().pointSide(point) == 0;
+    }
+
     private static Result lineArc(Straight line, CircularArc arc, Runnable visit) {
         var known = new ArrayList<Hit>();
         for (Point endpoint : List.of(line.start(), line.end())) {
-            if (arc.containsOnCircle(endpoint) && arc.definition().pointSide(endpoint) == 0) {
+            if (onArc(arc, endpoint)) {
                 addContact(known, endpoint);
             }
         }
@@ -300,12 +307,12 @@ final class CurveIntersections {
         }
         var known = new ArrayList<Hit>();
         for (Point endpoint : List.of(a.start(), a.end())) {
-            if (b.containsOnCircle(endpoint) && b.definition().pointSide(endpoint) == 0) {
+            if (onArc(b, endpoint)) {
                 addContact(known, endpoint);
             }
         }
         for (Point endpoint : List.of(b.start(), b.end())) {
-            if (a.containsOnCircle(endpoint) && a.definition().pointSide(endpoint) == 0) {
+            if (onArc(a, endpoint)) {
                 addContact(known, endpoint);
             }
         }

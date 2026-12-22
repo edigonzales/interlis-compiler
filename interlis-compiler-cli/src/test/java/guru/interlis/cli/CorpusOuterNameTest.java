@@ -20,15 +20,34 @@ class CorpusOuterNameTest {
 
     @TempDir Path folder;
 
-    @Test void originalMetadataRejectsOuterNameAndRenamedClassInheritsMembers() throws Exception {
+    @Test void originalAndRenamedMetadataClassesInheritTheModelStructure() throws Exception {
         String model = "SO_AGI_Metadata_20230304";
-        var original = reject(model, "FileFormat", 2442, 2544, 1135, 1145);
-        var schema = compileControl(model, "metadata", original.analysis());
-        var type = classSymbol(schema, model + ".FileFormats.PublishedFileFormat");
+        var input = DATA.resolve("compiler/name-resolution/" + model + ".ili");
+        var original = assertInstanceOf(CompilationOutcome.Succeeded.class, CompilerEngines.create().compile(
+                request(model, Files.readString(input), 1), CancellationToken.none()));
+        assertTrue(original.analysis().diagnostics().isEmpty());
+        assertFileFormat(original.schema(), model, "FileFormat");
+        assertFileFormat(compileControl(model, "metadata", original.analysis()), model, "PublishedFileFormat");
+        var stdout = new ByteArrayOutputStream();
+        var stderr = new ByteArrayOutputStream();
+        var environment = new CliEnvironment(folder, InputStream.nullInputStream(),
+                new PrintStream(stdout, true, StandardCharsets.UTF_8),
+                new PrintStream(stderr, true, StandardCharsets.UTF_8), Map.of());
+        var result = new DefaultCompilerCli().run(List.of("check", "--json", input.toString()), environment, CancellationToken.none());
+        assertEquals(0, result.exitCode());
+        assertEquals("", stderr.toString(StandardCharsets.UTF_8));
+        var json = JsonParser.parseString(stdout.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+        assertEquals("ok", json.get("status").getAsString());
+        assertEquals(0, json.getAsJsonArray("diagnostics").size());
+    }
+
+    private static void assertFileFormat(CompiledSchema schema, String model, String name) {
+        var qualified = model + ".FileFormats." + name;
+        var type = classSymbol(schema, qualified);
         var base = find(schema, model + ".FileFormat");
         assertInstanceOf(StructureSymbol.class, schema.semanticGraph().symbol(base).orElseThrow());
         assertEquals(Optional.of(base), type.baseType());
-        assertMembers(schema, model + ".FileFormats.PublishedFileFormat", List.of("name", "abbreviation", "mimeType", "extension"));
+        assertMembers(schema, qualified, List.of("name", "abbreviation", "mimeType", "extension"));
     }
 
     @Test void originalApplicantAcceptsNameOfItsTopicAndKeepsMembers() throws Exception {
@@ -45,9 +64,22 @@ class CorpusOuterNameTest {
         assertMembers(compileControl(model, "applicant", compiled.analysis()), model + ".Gesuchsteller.Applicant", members);
     }
 
-    private CompilationOutcome.Rejected reject(String model, String name,
-                                                int start, int end, int relatedStart, int relatedEnd) throws Exception {
-        String original = Files.readString(DATA.resolve("compiler/name-resolution/" + model + ".ili"));
+    @Test void unmarkedInheritedNameReportsBothSourceLocationsInTheSdkAndCli() throws Exception {
+        String model = "Records";
+        String original = """
+                INTERLIS 2.3;
+                MODEL Records AT "x" VERSION "1" =
+                  TOPIC Base = CLASS FileFormat = END FileFormat; END Base;
+                  TOPIC Child EXTENDS Base =
+                    CLASS FileFormat = END FileFormat;
+                  END Child;
+                END Records.
+                """;
+        String name = "FileFormat";
+        int start = original.lastIndexOf("CLASS FileFormat");
+        int end = start + "CLASS FileFormat = END FileFormat;".length();
+        int relatedStart = original.indexOf(name);
+        int relatedEnd = relatedStart + name.length();
         var rejected = assertInstanceOf(CompilationOutcome.Rejected.class,
                 CompilerEngines.create().compile(request(model, original, 1), CancellationToken.none()));
         assertEquals(Set.of(RejectionReason.SOURCE_ERRORS), rejected.rejection().reasons());
@@ -61,7 +93,7 @@ class CorpusOuterNameTest {
         assertEquals(new SourceRange(SOURCE, new SourceRevision(1), start, end), diagnostic.primaryRange().orElseThrow());
         assertEquals(List.of(new DiagnosticArgument.IdentifierArgument("element", name),
                 new DiagnosticArgument.TextArgument("rule",
-                        "local type names must not shadow an enclosing type name/SCOPE_OUTER_TYPE_NAME")), diagnostic.arguments());
+                        "inherited type names require an explicit EXTENDED declaration/SCOPE_INHERITED_TYPE_NAME")), diagnostic.arguments());
         assertEquals(1, diagnostic.relatedLocations().size());
         assertEquals(new SourceRange(SOURCE, new SourceRevision(1), relatedStart, relatedEnd),
                 diagnostic.relatedLocations().getFirst().range());
@@ -90,7 +122,6 @@ class CorpusOuterNameTest {
         assertEquals(1, related.size());
         assertEquals(relatedStart, related.get(0).getAsJsonObject().getAsJsonObject("range").get("startOffset").getAsInt());
         assertEquals(relatedEnd, related.get(0).getAsJsonObject().getAsJsonObject("range").get("endOffset").getAsInt());
-        return rejected;
     }
 
     private static CompiledSchema compileControl(String model, String fixture, AnalysisSnapshot original)

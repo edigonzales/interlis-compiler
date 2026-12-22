@@ -26,6 +26,68 @@ public interface GeometryEngine {
     Check checkCoverage(Source source, CoveragePurpose purpose, Control control);
 
     /**
+     * Prepares a complete selection of surfaces for repeated point queries in one session.
+     * Empty means unsupported, incomplete or invalid geometry. The index must not retain
+     * the checkpoint or any caller state. Empty selections cover no points.
+     */
+    default Optional<SurfaceIndex> prepareSurfaces(List<Input> surfaces, Runnable checkpoint) {
+        return Optional.empty();
+    }
+
+    /**
+     * Prepares the original 2D lines and individual surface rings for this dataset.
+     * A supplied empty population covers no lines. Missing, partial, invalid or
+     * unsupported input yields an empty Optional. Never retain the checkpoint.
+     */
+    default Optional<LineIndex> prepareLines(List<Input> references, Runnable checkpoint) {
+        return Optional.empty();
+    }
+
+    /** Reusable, session-confined segment lookup in model coordinates. */
+    interface LineIndex {
+        /** Tests exact segment membership across all references, in either direction. */
+        Check covers(Input lines, Runnable checkpoint);
+
+        /**
+         * Tests all segments against a single reference line, multiline or ring.
+         * Tolerance is inclusive, nonnegative and applies per XY axis in model units.
+         * A numerically undecidable comparison must not be reported as a mismatch.
+         */
+        Check coversWithTolerance(Input lines, BigDecimal tolerance, Runnable checkpoint);
+    }
+
+    /**
+     * Prepares a session-confined union of complete XY surface inputs. A present union may be
+     * empty. Missing or invalid input and unsupported preparation produce an empty Optional.
+     * Implementations must not retain the checkpoint or mutate the supplied inputs.
+     */
+    default Optional<SurfaceUnion> prepareSurfaceUnion(List<Input> inputs, Runnable checkpoint) {
+        return Optional.empty();
+    }
+
+    /** A reusable selection from this engine, valid only in the current dataset. */
+    @FunctionalInterface
+    interface SurfaceUnion {
+        /**
+         * Compares combined areas by mutual coverage within a nonnegative distance in model units.
+         * INVALID denotes a proven difference. The control receives a spatial witness if available.
+         * Approximation uncertainty is reported separately from an inequality.
+         */
+        Check spatiallyEquals(SurfaceUnion other, BigDecimal tolerance, Control control);
+    }
+
+    /** A session-confined index in the source coordinate system. */
+    @FunctionalInterface
+    interface SurfaceIndex {
+        /**
+         * Tests XY coverage including the boundary and a nonnegative squared distance
+         * tolerance in squared coordinate units. Empty means numerically undecidable.
+         */
+        Optional<Boolean> covers(TransferGeometry.Coordinate point, BigDecimal toleranceSquared,
+                                 Runnable checkpoint);
+    }
+
+    /**
      * A value with its effective model, exact coordinate quantum and resolved overlap in coordinate units.
      * For an implicit overlap, {@code overlap} is a decimal estimate and {@code overlapTrackQuantum}
      * supplies the exact positive quantum of its defining coordinate domain. The limit is that quantum

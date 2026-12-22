@@ -8,14 +8,19 @@ import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.DomainSymbol;
 import guru.interlis.model.EffectiveType;
 import guru.interlis.model.ExtensionContext;
+import guru.interlis.model.FunctionSymbol;
+import guru.interlis.model.LanguageVersion;
 import guru.interlis.model.NotAnalyzedReason;
 import guru.interlis.model.NumericType;
 import guru.interlis.model.OidType;
+import guru.interlis.model.Origin;
+import guru.interlis.model.PathExpression;
 import guru.interlis.model.RelationDecision;
 import guru.interlis.model.AssociationSymbol;
 import guru.interlis.model.ClassSymbol;
 import guru.interlis.model.SnapshotMismatchException;
 import guru.interlis.model.StructureSymbol;
+import guru.interlis.model.StructureValueType;
 import guru.interlis.model.Symbol;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.SymbolRef;
@@ -23,6 +28,7 @@ import guru.interlis.model.SemanticGraph;
 import guru.interlis.model.TextType;
 import guru.interlis.model.TypeDescriptor;
 import guru.interlis.model.TypeId;
+import guru.interlis.model.TypeKind;
 import guru.interlis.model.TypeRef;
 import guru.interlis.model.TypeRelation;
 import guru.interlis.model.UnitRelation;
@@ -127,6 +133,11 @@ public final class TypeRelations {
         TypeDescriptor t = graph.type(targetResolved.known().orElseThrow().effectiveType()).orElseThrow();
         if(guru.interlis.model.internal.TypeCompatibility.isUndefined(s) && requiredDomain(target.type(),targetResolved.known().orElseThrow().aliasPath()))
             return new QueryResult.Known<>(explain(disallowed("mandatory-value-excludes-undefined"), s, t));
+        if (context == AssignmentContext.FUNCTION_ARGUMENT && t instanceof StructureValueType
+                && acceptsStructureSequence(s, t, target.type())) {
+            return new QueryResult.Known<>(new TypeRelation(RelationDecision.ALLOWED,
+                    "declared-function-structure-sequence", List.of()));
+        }
         if(s instanceof guru.interlis.model.AttributePathType a && t instanceof guru.interlis.model.AttributePathType b
                 && !a.owner().equals(b.owner()) && (dependentOwner(a) || dependentOwner(b))) {
             var valueOnly = new guru.interlis.model.AttributePathType(b.id(), b.origin(), Optional.empty(),
@@ -136,6 +147,21 @@ public final class TypeRelations {
             return new QueryResult.NotAnalyzed<>(guru.interlis.model.NotAnalyzedReason.PENDING);
         }
         return new QueryResult.Known<>(explain(assignment(s, t, context), s, t));
+    }
+
+    private boolean acceptsStructureSequence(TypeDescriptor source, TypeDescriptor formal, TypeId declared) {
+        if (!(source instanceof CollectionType || source.kind() == TypeKind.OBJECT_SET)) return false;
+        // Type queries have no call site. Check the actual declaration and the origin of
+        // an object set before allowing the 2.4 exception (in particular, exclude ALL).
+        boolean path = source.kind() == TypeKind.OBJECT_SET && graph.expressions().stream()
+                .anyMatch(expression -> expression instanceof PathExpression && expression.typeId().equals(source.id()));
+        if (!TypeCompatibility.acceptsStructureSequence(source, formal, LanguageVersion.ILI24, path,
+                id -> resolveAliases(new TypeRef(graph.snapshotId(), id)).known()
+                        .flatMap(e -> graph.type(e.effectiveType())).orElse(null))) return false;
+        return graph.symbols().stream().anyMatch(symbol -> symbol instanceof FunctionSymbol function
+                && function.languageVersion() == LanguageVersion.ILI24
+                && !(function.origin() instanceof Origin.PredefinedOrigin)
+                && function.parameters().stream().anyMatch(parameter -> parameter.typeId().equals(declared)));
     }
 
     private boolean requiredDomain(TypeId declared,List<guru.interlis.model.SymbolId> aliases) {

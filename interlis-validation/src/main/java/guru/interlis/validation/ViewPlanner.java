@@ -2,7 +2,10 @@ package guru.interlis.validation;
 
 import guru.interlis.model.AttributeSymbol;
 import guru.interlis.model.ConstraintSymbol;
+import guru.interlis.model.GeometryType;
 import guru.interlis.model.SemanticGraph;
+import guru.interlis.model.TypeRef;
+import guru.interlis.model.query.TypeRelations;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.ViewSymbol;
 
@@ -15,7 +18,7 @@ import java.util.Optional;
 final class ViewPlanner {
     private ViewPlanner() { }
 
-    static Map<SymbolId, ViewPlan> compile(SemanticGraph graph) {
+    static Map<SymbolId, ViewPlan> compile(SemanticGraph graph, TypeRelations types, boolean observable) {
         var plans = new LinkedHashMap<SymbolId, ViewPlan>();
         for (var symbol : graph.declarationsInOrder()) {
             if (!(symbol instanceof ViewSymbol view)) {
@@ -36,7 +39,10 @@ final class ViewPlanner {
             }
             var attributes = graph.effectiveMembers(view.id()).stream()
                     .map(member -> graph.symbol(member.declaredSymbol()).orElseThrow())
-                    .filter(AttributeSymbol.class::isInstance).map(AttributeSymbol.class::cast).toList();
+                    .filter(AttributeSymbol.class::isInstance).map(AttributeSymbol.class::cast)
+                    .filter(attribute -> !attribute.derivations().isEmpty() && (observable || types.resolveAliases(
+                            new TypeRef(graph.snapshotId(), attribute.declaredType())).known()
+                            .flatMap(type -> graph.type(type.effectiveType())).orElse(null) instanceof GeometryType)).toList();
             var constraints = chain.reversed().stream().flatMap(member -> member.constraints().stream())
                     .map(id -> (ConstraintSymbol) graph.symbol(id).orElseThrow()).toList();
             plans.put(view.id(), new ViewPlan(view, formation.orElseThrow(), List.copyOf(chain.reversed()),

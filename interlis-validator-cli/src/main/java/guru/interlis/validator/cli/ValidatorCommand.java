@@ -3,11 +3,13 @@ package guru.interlis.validator.cli;
 import guru.interlis.execution.CancellationReason;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
+import guru.interlis.repository.header.XtfHeaderProbe;
 import guru.interlis.source.SourceId;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.transfer.TransferPlanner;
 import guru.interlis.transfer.TransferPlanningResult;
 import guru.interlis.validation.*;
+import guru.interlis.validation.host.*;
 import guru.interlis.validation.jts.JtsGeometryEngine;
 import guru.interlis.validation.mvstore.FilePoolValidationStorage;
 import guru.interlis.validation.mvstore.MvStoreOptions;
@@ -22,6 +24,7 @@ import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -79,7 +82,9 @@ final class ValidatorCommand {
             return wireFailure(invalid.reason().name(), invalid, invalid.line(), invalid.column(), output);
         } catch (ValidationLogs.WriteFailure failure) {
             throw failure;
-        } catch (IOException | RuntimeException failure) {
+        } catch (IllegalArgumentException invalid) {
+            return output.failure(output.phase.equals("configuration") ? 2 : 3, output.phase, List.of(String.valueOf(invalid.getMessage())));
+        } catch (IOException | RuntimeException | LinkageError | java.util.ServiceConfigurationError failure) {
             return output.failure(3, output.phase,
                     List.of(failure.getClass().getSimpleName() + ": " + failure.getMessage()));
         }
@@ -88,37 +93,82 @@ final class ValidatorCommand {
     private static int execute(ValidatorOptions options, Path cwd, ValidationOutput output,
                                PrintWriter err, CancellationToken token)
             throws Failure, IOException, XtfHeaderProbe.InvalidHeader {
-        output.phase = "input";
+        output.phase = "configuration";
         token.throwIfCancellationRequested();
+        var config = options.configuration().resolve(cwd, token);
+        output.validationScope = config.scope().orElse(null);
+        if (output.logs != null) {
+            config.files().forEach(output.logs::protect);
+            config.index().sources().forEach(output.logs::protect);
+        }
         var inputs = output.inputs;
         var paths = new HashSet<Path>();
+        var mappingPaths = config.paths("refmapping");
+        if (output.logs != null) mappingPaths.forEach(output.logs::protect);
+        var mapping = mappingPaths.isEmpty() ? null : new ReferenceDataMapping.Reader(token).read(mappingPaths, token);
+        output.phase = "input";
+        List<Path> direct;
+        try {
+            direct = config.paths("refdata");
+        } catch (IllegalArgumentException invalid) {
+            throw new Failure(2, "configuration", invalid.getMessage());
+        }
+        if (output.logs != null) direct.forEach(output.logs::protect);
         probe(options.primary(), InputRole.PRIMARY, cwd, paths, output, token);
-        probe(options.reference(), InputRole.REFERENCE, cwd, paths, output, token);
+        var primaryNames = new LinkedHashSet<>(config.values("models"));
+        if (primaryNames.isEmpty()) inputs.forEach(input -> primaryNames.addAll(input.header().models().keySet()));
+        var filter = options.configuration().activateFor();
+        if (!primaryNames.isEmpty() && !primaryNames.containsAll(filter))
+            throw new Failure(2, "configuration", "Missing primary model for conditional validation: " + filter);
+        var active = filter.isEmpty() ? List.copyOf(primaryNames) : filter;
+        var checks = config.validationModels(active);
+        if (options.has("--explain-config"))
+            return output.explain(config, List.copyOf(primaryNames), active, checks, mappingPaths, direct);
+        var configured = options.configured(config, checks);
+        probe(direct, InputRole.REFERENCE, cwd, paths, output, token);
         if (options.has("--verbose")) {
             inputs.forEach(input -> err.println("Preparing " + input.path() + " as " + input.format()));
         }
         output.phase = "model resolution";
-        var models = output.logs == null ? ModelPreparation.prepare(options, inputs, cwd, token)
-                : ModelPreparation.prepare(options, inputs, cwd, token, output.logs::protect);
+        var models = ModelPreparation.prepare(configured, inputs, cwd, token,
+                output.logs == null ? ignored -> { } : output.logs::protect, config.values("refModels"));
         var schema = models.schema();
         output.graph = schema.semanticGraph();
         if (output.logs != null) output.logs.models(output.graph);
         output.phase = "transfer planning";
-        var transfer = switch (TransferPlanner.plan(schema)) {
+        var graph = schema.semanticGraph();
+        var dataRoots = mapping == null ? schema.rootModels().stream().filter(ref -> models.transferModels().contains(
+                graph.symbol(ref.symbol()).orElseThrow().name().value())).toList()
+                : TransferModels.withReferences(schema, models.transferModels());
+        var additional = schema.rootModels().stream().filter(ref -> checks.contains(
+                graph.symbol(ref.symbol()).orElseThrow().name().value())).toList();
+        var transfer = switch (additional.isEmpty() && mapping == null ? TransferPlanner.plan(schema)
+                : TransferPlanner.plan(schema, TransferPlanner.Names.ORIGINAL, dataRoots)) {
             case TransferPlanningResult.Ready ready -> ready.plan();
             case TransferPlanningResult.Unsupported unsupported ->
                     throw new Failure(5, output.phase, unsupported.issues().toString());
         };
-        output.phase = "validation planning";
         var primary = transfer.models().stream()
                 .filter(model -> models.primaryModels().contains(model.name().declared().toString()))
                 .map(model -> model.symbol()).toList();
-        var bindings = RuntimeBindings.empty().withGeometry(JtsGeometryEngine.standard());
-        var plan = switch (ValidationPlanner.plan(transfer, ValidationProfile.DATASET, bindings, primary)) {
+        output.phase = "function binding";
+        var bindings = FunctionPlugins.load(schema, options.plugins(), cwd,
+                output.logs == null ? ignored -> { } : output.logs::protect).withGeometry(JtsGeometryEngine.standard());
+        try {
+            bindings = ModelParameters.bind(schema, bindings, options.parameters(), config.scope(),
+                    options.configuration().scopeParameter());
+        } catch (IllegalArgumentException invalid) {
+            throw new Failure(2, "options", invalid.getMessage());
+        }
+        output.phase = "validation planning";
+        var plan = switch (ValidationPlanner.plan(transfer, ValidationProfile.DATASET, bindings, primary, additional)) {
             case ValidationPlanningResult.Ready ready -> ready.plan();
             case ValidationPlanningResult.Rejected rejected ->
                     throw new Failure(5, output.phase, rejected.problems().toString());
         };
+        output.phase = "configuration";
+        output.messages = new ConstraintMessages(schema, plan, config);
+        if (output.logs != null) output.logs.messages = output.messages;
         var local = new ValidationOptions(options.maxDiagnostics(), true, options.has("--strict-charset"));
         var dataset = new DatasetOptions(local, output.scope);
         var coverage = new ActiveCoverage(plan);
@@ -127,23 +177,60 @@ final class ValidatorCommand {
         try (var storage = openStorage(options, cwd);
              var run = output.logs == null ? DatasetValidator.session(plan, dataset, storage)
                      : DatasetValidator.session(plan, dataset, storage, output.logs)) {
+            boolean publish = mapping == null;
             try {
                 output.phase = "transfer";
-                for (var input : inputs) {
+                int primaryCount = options.primary().size();
+                for (var input : inputs.subList(0, primaryCount)) {
                     output.currentInput = input.path();
-                    read(input, transfer, run, coverage, !options.models().isEmpty(), token);
+                    read(input, transfer, run, coverage, !configured.models().isEmpty(), token);
+                }
+                output.currentInput = null;
+                if (mapping != null) {
+                    selectReferences(config, mapping, transfer, coverage, cwd, paths, output, token);
+                    publish = true;
+                }
+                output.phase = "transfer";
+                for (var input : inputs.subList(primaryCount, inputs.size())) {
+                    output.currentInput = input.path();
+                    read(input, transfer, run, coverage, false, token);
                 }
                 output.currentInput = null;
                 output.phase = "validation";
                 report = run.finish(token);
             } finally {
-                output.provisional = run.findings();
+                if (publish) output.provisional = run.findings();
+                else if (output.logs != null) output.logs.discardFindings(options, cwd, output.scope);
             }
             output.phase = "cleanup";
         }
         token.throwIfCancellationRequested();
         output.phase = "validation";
-        return output.report(report, coverage.gaps(report.coverage(), output.scope), schema.semanticGraph());
+        return output.report(report, coverage.gaps(report.coverage(), output.scope), plan);
+    }
+
+    private static void selectReferences(EffectiveValidationConfiguration config, ReferenceDataMapping mapping,
+                                         TransferPlan transfer, ActiveCoverage coverage, Path cwd, Set<Path> paths,
+                                         ValidationOutput output, CancellationToken token)
+            throws IOException, Failure, XtfHeaderProbe.InvalidHeader {
+        output.phase = "configuration";
+        output.selection = ReferenceDataResolver.select(mapping, config.index(), config.scope(),
+                coverage.primaryTopics(), token);
+        if (!output.selection.matched()) {
+            throw new Failure(5, "reference selection", "No matching reference mapping for scope "
+                    + config.scope().orElse("(unspecified)") + " and topics " + output.selection.topics());
+        }
+        var accepted = new HashSet<String>();
+        transfer.models().forEach(model -> accepted.add(model.name().declared().toString()));
+        for (var path : output.selection.files()) {
+            if (paths.contains(path)) continue;
+            if (output.logs != null) output.logs.protect(path);
+            probe(List.of(path), InputRole.REFERENCE, cwd, paths, output, token);
+            for (var name : output.inputs.getLast().header().models().keySet()) {
+                if (!accepted.contains(name)) throw new Failure(2, "reference selection",
+                        "Unexpected model " + name + " in " + path + ". Use --ref-model " + name);
+            }
+        }
     }
 
     private static void probe(List<Path> supplied, InputRole role, Path cwd, Set<Path> paths,

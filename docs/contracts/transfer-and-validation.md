@@ -79,7 +79,17 @@ keinen eigenen Transferdeskriptor.
 Abstrakte und transiente Sichten bleiben im Schemagrafen abfragbar. Sie
 erzeugen keine Transferobjekte. Eine konkrete, nicht transiente Sicht in
 einem `VIEW TOPIC` benötigt Unterstützung für materialisierte Sichten und
-führt im vorliegenden Profil zu `Unsupported` mit Merkmal `VIEW`.
+führt im vorliegenden Profil zu `Unsupported` mit Merkmal `VIEW`, wenn sie
+Teil des Transferumfangs ist.
+
+`TransferPlanner.plan(schema, names, roots)` projiziert explizit ausgewählte
+Transferwurzeln mit ihren Importen und Übersetzungsoriginalen in Schemareihenfolge.
+`TransferPlan.rootModels()` liefert die gewählten Wurzeln. Das vollständige
+geprüfte Schema bleibt erhalten. Die bisherigen Überladungen projizieren
+weiterhin die gesamte geprüfte Closure. Die fünfte Eingabe von
+`ValidationPlanner.plan(transfer, profile, bindings, primaryModels, validationModels)`
+aktiviert im Profil `DATASET` die virtuellen Views in den `VIEW TOPIC`s dieser
+zusätzlichen Modelle. Die primäre Subjektauswahl bleibt davon unabhängig.
 
 Die Codecs prüfen XML-/Protokollsyntax, Dekodierbarkeit, Reihenfolge und
 Ressourcenlimits. Modellbereiche, Pflichtwerte, Kardinalitäten, Zielobjektexistenz,
@@ -290,6 +300,17 @@ Fehlt sie, trägt `REFERENCE_TARGET_BASKET` nach der bisherigen Ordnungsnummer
 des Zielobjekts das zweite Argument `MISSING_TARGET_BID`. Bei falscher
 Ziel-BID oder unzulässigem Basketwechsel bleibt es beim ersten Argument.
 
+Bei `INTERLIS.elementCount` zählt jedes Vorkommen in einer Struktur-BAG
+oder -LIST, einschliesslich Duplikaten. Ein vollständiger Besitzer ohne
+Einträge eines optionalen Sammlungsattributs liefert die Anzahl null.
+Dies gilt auch für über `ALL OF` übernommene Attribute. Bei `INCOMPLETE`
+am Objekt oder Basket bleibt die Anzahl eines ausgelassenen Attributs
+offen (`MISSING_RUNTIME_CONTEXT`). Ausschlaggebend ist die Vollständigkeit
+des jeweiligen Besitzers. Fehlende Referenzziele, blockierte Werte und
+undefinierte Pfadpräfixe behalten ihren Status. Die
+[Normentscheidung](norm-decisions.md#leere-struktursammlungen-zählen)
+ändert weder die Transferwerte noch die öffentliche Java-API 0.23.
+
 `PASSED_CHECKED_SCOPE` bedeutet, dass die ausgeführten Regeln keinen Verstoss
 ergaben. `coverage()` zeigt geplante, aber nicht ausgeführte Regeln und
 Laufzeitlücken; normativ undefinierte Ausdrücke bleiben davon unterscheidbar.
@@ -367,6 +388,175 @@ Kompilierung sind Record-Patterns um die neue Komponente und erschöpfende
 Switches über `ValidationCode` um den neuen Code zu ergänzen. Der
 Compiler-Diagnosekatalog bleibt unverändert.
 
+## Java-Funktionen
+
+`FunctionRegistry` gehört zu genau einem geprüften Schema. Die Registrierung
+gleicht den qualifizierten Deklarationsnamen, die Modellversion, die
+aliasaufgelösten `TypeKind`s in Parameterreihenfolge und den Ergebnistyp ab.
+Fehlende, mehrdeutige, vordefinierte oder doppelt belegte Deklarationen
+sowie falsche Typfamilien und Versionen sind Konfigurationsfehler. Für weitere
+Einschränkungen kann der Provider die Deklaration in `registry.schema()` prüfen.
+`bindings()` erstellt einen unveränderlichen Stand. `ValidationPlan.bindings()`
+enthält die vollständigen Signaturen sowie Implementierungs-ID und -Version.
+`missingFunctions(constraint)` nennt fehlende externe Funktionen der Regel,
+einschliesslich verschachtelter Aufrufe, Selektion und abgeleiteter Attribute.
+
+`ValidationFunction.prepare(schema, call)` erhält beim Planen einmal pro
+ausführbarer Aufrufstelle die typisierten Ausdrücke und Pfadbindungen. Die
+vorbereitete Funktion muss nebenläufig verwendbar sein und darf keine
+Sitzungsdaten halten. Die Voreinstellung verwendet die registrierte Funktion
+direkt. Der Validator ruft `evaluate` synchron mit unveränderlichen Werten in
+Signaturreihenfolge auf. `TransferValue.Undefined.INSTANCE` ist ein fachlicher
+Wert, sofern die Signatur ihn zulässt. Ein falscher Rückgabewert oder eine
+Ausnahme der Implementierung ist ein technischer Fehler. Abbruch bleibt
+über den übergebenen Token und `context.checkpoint()` kooperativ möglich.
+
+`FunctionContext` gilt nur während des Aufrufs. Er bietet Lesezugriff auf
+Parameter, Datenherkunft, die optionale Geometrieengine und effektive
+Attribute. Verwende `attribute(object, symbol)` auch für berechnete Werte
+einer virtuellen Zeile. Eine Funktion, die den Lieferbestand benötigt,
+deklariert bereits vor `prepare` den Bedarf mit `requiresDataset()`.
+`forEachObject(type, visitor)` besucht die gelieferten Objekte dieses Typs
+und seiner Untertypen einschliesslich der Referenzdaten. Eine offene
+Population lässt die betroffene Regel offen. Ein gelieferter leerer
+Basket belegt eine leere Population. Ein Modellimport oder ein Header
+allein genügt dafür nicht.
+
+Nur wenn `requiresDataset()` und `deterministic()` beide wahr sind, darf
+der Plan identische Aufrufe mit konstanten Argumenten zusammenfassen.
+Konstant sind hier Literale, Klassen- und Attributkonstanten sowie bereits
+als konstant erkannte Aufrufe. Die Implementierung darf sich dann weder
+auf die aktuelle Zeile noch auf die Aufrufreihenfolge stützen.
+`context.prepareArgument(index, qualifier, type, factory)` teilt beispielsweise
+einen räumlichen Index für dieselbe konstante Flächenauswahl und dasselbe
+Geometrieattribut. Bei dynamischen Argumenten wird die Vorbereitung bei
+jedem Aufruf ausgeführt. Alle Ergebnisse verbleiben in der aktuellen
+Datensatzsitzung. `context.unsupported()` lässt eine fachlich nicht
+unterstützte Auswertung offen.
+
+`ValidationFunction.WithObjectSets` erhält über `evaluateSets` die
+`FunctionArguments` in Signaturreihenfolge. Eine Position enthält entweder
+eine gebundene Objektmenge oder einen Wert. Neben `ALL` kann auch
+das aktuelle Einzelobjekt `THIS` an einem Parameter `OBJECTS OF` eine
+Menge bilden. Dabei wird genau der ursprüngliche Kontext besucht. `forEachObject(index, visitor)`
+übergibt für jede Zeile einen synchron gültigen `FunctionContext`. Dessen
+`attribute(symbol)` wertet auch abgeleitete Attribute aus. Die Herkunft bleibt
+über `location()` zugänglich. Die Menge selbst erhält keine TID. Einfache
+Wertfunktionen ohne Mengenzugriff lassen Aufrufe mit `ALL` offen.
+
+Die Java-API bleibt bei `0.23`. Planungsüberladungen, Provider, Registry
+und Kontextabfragen sind additiv. Die neuen Methoden von `ValidationFunction`
+und `GeometryEngine` haben Standardimplementierungen. Das gilt auch für
+`prepareLines`, das bei einer Engine ohne Segmentindex `Optional.empty()`
+liefert. Bestehende Lambdas,
+direkte `FunctionBinding`s und Geometrieengines bleiben verwendbar.
+
+### ObjectPool und Geometriedienste
+
+Der [ObjectPool-Provider](../usage/sdk.md#mitgelieferte-funktionsbibliothek)
+verwendet dieselbe API wie externe Funktionen. `allObjects` sammelt
+über `population(type)` die gelieferten Objekte einer Klasse mit Unterklassen
+und Referenzdaten. Das `BAG` und der Zugriff auf die ursprünglichen Vorkommen
+bleiben auch bei dateibasiertem Hauptspeicher im Arbeitsspeicher der Sitzung.
+`filter` nutzt den INTERLIS-2.4-Fragmentparser für `Attribut == #Enumwert`,
+`Attribut <> #Enumwert`, `DEFINED`, `NOT` und `AND`. Ein vorangestelltes
+`THIS->` ist zulässig. Literalfilter werden bei der Planung geparst. Die
+Bindung pro vorkommendem Typ prüft Aufzählungen, direkte Attribute und
+eindeutige, einwertige Rollenpfade binärer Assoziationen. `requiresRelations()`
+fordert die Beziehungsindizes an. `definedRoles` prüft die Zielidentitäten
+und Vollständigkeit über Objektköpfe. Fehlende optionale Rollen sind
+undefiniert. Nicht auflösbare Ziele verhindern eine abschliessende Auswahl.
+Platzhalter und virtuelle Views als Quelle für `allObjects` bleiben offen.
+
+An den Plan gebundene Modellparameter gelten für `prepareArgument` als
+konstante Eingaben. Die vorbereiteten Ergebnisse bleiben auf die jeweilige
+Datensatzsitzung beschränkt. Dieser Vertrag ergänzt die SDK-Version 0.23
+kompatibel. Die öffentlichen Java-Signaturen bleiben gleich.
+
+Die [DMAV-Topologiefunktionen](https://github.com/edigonzales/dmav-validation/blob/main/docs/topologie.md)
+nutzen die öffentlichen Geometriedienste als externes Plugin.
+
+`GeometryEngine.prepareLines` bereitet vollständige zweidimensionale
+Referenzlinien und einzelne Aussen- und Innenringe vor. Das optionale
+`LineIndex`-Ergebnis gilt innerhalb einer Sitzung. Die JTS-Engine prüft
+zuerst die exakte, richtungsunabhängige Segmentzugehörigkeit. Für
+`coversWithTolerance` bildet sie die Schnittmenge der zutreffenden
+Referenzen. Erst wenn kein exakter gemeinsamer Treffer besteht, wird
+ein räumlicher Endpunktindex aufgebaut. Der zweite Durchgang umfasst
+auch Segmente mit exakten Treffern. Nur so bleibt eine andere gemeinsame
+Referenz innerhalb der Toleranz auffindbar. Bei `covers` genügt die
+exakte Zugehörigkeit jedes Segments zu irgendeiner Referenz.
+[Vergleichsregeln und Grenzwerte](norm-decisions.md#punkt--und-grenzvergleiche-in-dmav)
+gelten für beide Topologieversionen. Fehlende oder numerisch unentscheidbare
+Geometrieauswertungen ergeben keine fachliche Verletzung.
+
+`GeometryEngine.prepareSurfaceUnion`
+bereitet vollständige zweidimensionale Flächen vor. Für dieselbe konstante
+Auswahl und dasselbe Attribut teilen die Regeln eine Vorbereitung je Sitzung.
+Die JTS-Engine validiert die Originalringe, prüft die Ausdehnungen und
+vereinigt die Flächen räumlich gruppiert. Sie vergleicht die beidseitige
+Überdeckung mit der vorgegebenen Distanz in Modellkoordinaten.
+Innenringe und getrennte Komponenten bleiben erhalten. Der erste maximale
+Sehnenfehler beträgt ein Zwanzigstel der Toleranz. Bei Unsicherheit prüft die
+Engine Originalstützpunkte gegen die ursprünglichen Segmente und verfeinert
+die Approximation bis zu zweimal um Faktor acht. Numerisch unentscheidbare
+Ergebnisse bleiben als `UNSUPPORTED_VALUE` offen. Bei einer belegten Abweichung
+kann die Funktion über `evidence` einen räumlichen Nachweis mitgeben.
+
+Die JTS-Engine grenzt mit `prepareSurfaces` räumliche Kandidaten über
+einen STRtree ein und prüft die Originalsegmente einschliesslich der
+Kreisbögen. Sie verwendet exakte Dezimalvergleiche an Geraden und
+Intervallrechnung an Bögen. Unentscheidbare Ergebnisse bleiben offen.
+
+## Lokale Referenzdatenauswahl
+
+Die öffentliche JVM-Host-API ergänzt SDK 0.23 kompatibel. Der bestehende
+Reader-, Sitzungs- und Pluginvertrag bleibt erhalten. Konfigurationsfehler
+erhalten Code 2, fehlende Dateien und Ressourcenfehler Code 3, Abbruch Code 4.
+Das lokale `DatasetIdx16`-Verzeichnis ist unabhängig von der Modellauflösung.
+Der Host wählt anhand des XTF-2.3-Headers eines der beiden unveränderten
+[Modelle](../development/testing.md#datasetidx16). Er bereitet den
+unveränderlichen Transferplan mit den gebundenen Klassen und Attributen
+beim ersten Zugriff je Modellversion und Klassenlader vor. Nur erfolgreiche
+Vorbereitungen werden geteilt. Ohne Katalog entsteht kein Plan.
+Der Header wird zur Versionswahl vorausgelesen. Ein eigener `Xtf23Reader`
+pro Datei dekodiert anschliessend den gesamten FULL-Transfer einschliesslich
+Header. Die Objekte werden im Durchlauf ausgewertet. Nur
+`DataIndex.DatasetMetadata` liefert Einträge. Die ebenfalls übertragbare
+Klasse `DataIndex.Metadata` beschreibt den Katalog selbst.
+Der Index prüft die zur Auflösung benötigten Werte und führt keine
+vollständige fachliche Validierung aller Katalogattribute aus.
+Kennungen bezeichnen Datensätze oder publizierte Basket-IDs. Der aktuelle
+Stand ergibt sich aus einer eindeutigen `precursorVersion`-Kette.
+Für eine INI wird eine Datei und für XTF eine Darstellung mit allen Teilen
+in deklarierter Reihenfolge erwartet. Pfade müssen auch nach Auflösung von
+symbolischen Links im Repository liegen. DTD und externe Entitäten bleiben
+gesperrt. Ein Index umfasst höchstens 32 MiB, ein Mapping 16 MiB und eine INI
+1 MiB. Die INI-Auflösung erlaubt 32 Ebenen, 256 Dateien und insgesamt 8 MiB.
+
+Der Host prüft die Mapping-Transfers mit einem eigenen Schema für
+`IliVRefData_V1_0` (2025-10-01). Das gemeinsame Fachschema umfasst die
+Primärmodelle, explizite Referenzmodelle, direkte Referenzheader und
+Prüfmodelle. Importierte Modelle mit Datentopics sind für nachträglich
+ausgewählte Referenzen verfügbar. Eine fehlende Wurzel erfordert
+`--ref-model`. Es gibt keine Neukompilation während der Sitzung.
+
+Nach der Headerprüfung durchläuft der Reader jeden Primärtransfer einmal.
+Nur ausgewählte `StartBasket`-Ereignisse liefern Topics, einschliesslich
+zusätzlicher Topics und leerer Baskets. Die erste Beobachtung bestimmt
+die Reihenfolge. Der Host vereinigt die aktiven Treffer aus allen Mappings
+und entfernt identische reale Dateipfade. Primärdateien haben Vorrang.
+Referenzdateien gelangen als `InputRole.REFERENCE` vor `finish` in dieselbe
+Sitzung und lösen keine weitere Auswahl aus.
+
+Bei konfiguriertem Mapping und keinem aktiven Treffer bricht der Host vor
+`finish` mit Code 5 ab. Frühere lokale Diagnosen und Zähler bleiben intern.
+Die CLI verwirft vorläufige Logdateien und meldet den fehlenden Treffer.
+Der synchrone SDK-Empfänger bleibt ein Ausgabekanal für vorläufige Ereignisse.
+Ein Host mit Mapping veröffentlicht dessen Befunde erst nach erfolgreicher
+Auswahl. Bei mindestens einem Treffer gelten die normalen Abschlussregeln
+einschliesslich des Vorrangs nachgewiesener Fehler.
+
 ## Datensatzvalidierung
 
 Ein `DATASET`-Plan verwendet denselben geprüften Schema-Snapshot. Der Host
@@ -407,7 +597,12 @@ Der Datensatzplan behält Objektidentität und Herkunft für spätere
 Referenzprüfungen und Diagnosen. Wenn die geplanten Regeln keinen vollständigen
 Objektinhalt benötigen, speichert die Session den Objektkopf und die Felder,
 die für die gebundenen Schlüssel und WHERE-Ausdrücke der anwendbaren
-`UNIQUE`-Regeln benötigt werden. Pfade in lokale Strukturen behalten das
+`UNIQUE`-Regeln benötigt werden. Bei einfachen Projektionen ermittelt der
+Plan zusätzlich Felder für Selektion, berechnete Attribute, Schlüssel,
+Bedingungen und Geometrieprüfungen. Er verfolgt auch Argumente von
+Java-Aufrufen. Bei Zugriff auf ganze Objekte, unbekannten Abhängigkeiten
+oder offenen Datenanforderungen bleibt die volle Nutzlast erhalten.
+Pfade in lokale Strukturen behalten das
 vollständige betreffende Feld. Bei nicht bestimmbaren Abhängigkeiten oder
 weiteren späteren Verbrauchern bleibt der benötigte Objektinhalt erhalten.
 Die lokalen Prüfungen erhalten das vollständige dekodierte Objekt. Objektkopf
@@ -425,7 +620,22 @@ basketbezogene `UNIQUE`-Regeln mit ausführbarem `WHERE` sowie
 Stützpunkte von Standardlinien und Flächenrändern. Die Ausdruckslaufzeit
 unterstützt gebundene Referenz- und Assoziationspfade, abgeleitete Werte,
 nichtgeometrische Standardfunktionen und explizite Hostbindungen.
-`SET` kann kontextgebundenes und explizites `ALL` zählen.
+Klassenregeln mit `SET` können kontextgebundenes und explizites `ALL` zählen.
+Auf direkten Klassenprojektionen wertet die Session globale SET-Regeln einmal
+je View aus. Sie übernimmt die Primärzeilen nach View-Selektion und `WHERE`
+als implizites `ALL` und hält dafür nur die Objektkennungen. Ein vollständiger
+leerer Basket erlaubt eine leere Menge. Bei fehlender Primärpopulation,
+partiellem Bestand oder blockierter Auswahl bleibt die Prüfung offen.
+Bei `areAreas(ALL, UNDEFINED, >>Geometrie)` liefert ein wiederholt
+öffnender Cursor die direkt gebundene Flächenableitung der ausgewählten
+Projektionszeilen mit ihren ursprünglichen Basket- und Objektbezügen.
+Die JTS-Engine hält für einen Vergleich vorbereitete Ringindizes mit
+insgesamt höchstens 65 536 Segmenten zur Wiederverwendung vor. Grössere
+Flächen bleiben prüfbar. Der Grenzwert begrenzt nur diesen Cache.
+Basketweite SET-Regeln, explizite Objektmengen und andere View-Formen sind
+für diese View-Prüfung noch offen. Die Coverage zählt die Mengenprüfung
+einmal. `category = warning` ergibt bei einer falschen SET-Bedingung eine
+Warnung für die Menge. Sie zählt als Diagnose und erhöht die Fehlerzahl nicht.
 Prozentbedingungen verwenden einen exakten Vergleich.
 Bei `EXISTENCE`-Pfaden durch Struktursammlungen bleibt die Prüfung
 vorhandener Sammlungseinträge als ungeklärt ausgewiesen.

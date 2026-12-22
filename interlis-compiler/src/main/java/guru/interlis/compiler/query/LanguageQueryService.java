@@ -305,7 +305,7 @@ final class LanguageQueryService implements LanguageQueries {
                     && first.substring(0, first.lastIndexOf('.') + 1).equals(second.substring(0, second.lastIndexOf('.') + 1));
         }
         if(target.owner().equals(other.owner())) return true;
-        var types=guru.interlis.compiler.internal.DeclarationNamespaces.TYPE_KINDS;
+        var types=guru.interlis.model.internal.DeclarationNamespaces.TYPE_KINDS;
         if(types.contains(target.kind()) && types.contains(other.kind())
                 && (encloses(snapshot,target.owner(),other.owner()) || encloses(snapshot,other.owner(),target.owner()))) return true;
         // Effective members and inherited topic declarations come from the same

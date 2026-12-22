@@ -17,7 +17,6 @@ import guru.interlis.model.EnumElementSymbol;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.EnumerationValue;
 import guru.interlis.model.ExpressionId;
-import guru.interlis.model.LanguageVersion;
 import guru.interlis.model.MetaAttributeSet;
 import guru.interlis.model.ModelImport;
 import guru.interlis.model.ModelSymbol;
@@ -38,6 +37,7 @@ import guru.interlis.model.FunctionSymbol;
 import guru.interlis.model.FunctionParameter;
 import guru.interlis.model.UnsupportedSymbol;
 import guru.interlis.model.ViewSymbol;
+import guru.interlis.model.internal.DeclarationNamespaces;
 import guru.interlis.source.SourceRange;
 import guru.interlis.syntax.AssociationDeclarationSyntax;
 import guru.interlis.syntax.AttributeDeclarationSyntax;
@@ -150,17 +150,9 @@ final class DeclarationBindings {
             if (declaration.owner().isEmpty() || !hasTypeName(declaration)
                     || !typeKinds.contains(declaration.kind())) continue;
             var owner = declaration.owner().orElseThrow();
-            var outer = index.byId(owner).flatMap(DeclInfo::owner);
-            while (outer.isPresent()) {
-                work.checkpoint();
-                var prior = names.getOrDefault(outer.orElseThrow(), Map.of()).get(declaration.name());
-                if (prior != null && !allowsOuterTypeName(declaration, prior, owner)) {
-                    diagnostics.nameConflict(declaration, prior,
-                            "local type names must not shadow an enclosing type name", "SCOPE_OUTER_TYPE_NAME");
-                    break;
-                }
-                outer = index.byId(outer.orElseThrow()).flatMap(DeclInfo::owner);
-            }
+            // Lexical nesting permits shadowing. Only names inherited from a base
+            // topic require an explicit continuation (decision 09).
+            if (!state.hasBase(owner)) continue;
             if (declaration.modifiers().contains(guru.interlis.model.Modifier.EXTENDED)) continue;
             var seen = new HashSet<SymbolId>();
             for (var inherited = state.baseOf(owner); inherited != null && seen.add(inherited); inherited = state.baseOf(inherited)) {
@@ -178,14 +170,6 @@ final class DeclarationBindings {
     private static boolean hasTypeName(DeclInfo declaration) {
         return declaration.nameRange().isPresent()
                 || declaration.kind() == SymbolKind.ASSOCIATION && !isSyntheticName(declaration.name());
-    }
-
-    private static boolean allowsOuterTypeName(DeclInfo declaration, DeclInfo prior, SymbolId owner) {
-        if (declaration.kind() == SymbolKind.CLASS
-                && prior.kind() == SymbolKind.TOPIC && prior.id().equals(owner)) return true;
-        // IlisMeta16 declares a topic association with the name of a model domain.
-        return declaration.language() == LanguageVersion.ILI24
-                && declaration.kind() == SymbolKind.ASSOCIATION && prior.kind() == SymbolKind.DOMAIN;
     }
 
     void buildModel(ModelDecl model) {

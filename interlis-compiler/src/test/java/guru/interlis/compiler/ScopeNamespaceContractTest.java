@@ -1,17 +1,11 @@
 package guru.interlis.compiler;
 
 import guru.interlis.execution.CancellationToken;
-import guru.interlis.model.AssociationSymbol;
-import guru.interlis.model.AttributeSymbol;
-import guru.interlis.model.BindingResolution;
-import guru.interlis.model.DomainSymbol;
-import guru.interlis.model.QualifiedName;
-import guru.interlis.model.ReferenceUsage;
-import guru.interlis.model.SymbolId;
-import guru.interlis.model.TopicSymbol;
-import guru.interlis.model.UnresolvedReason;
+import guru.interlis.model.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -36,15 +30,55 @@ class ScopeNamespaceContractTest {
     }
 
     @Test
+    void publishedDatasetIndexBindsAllThreeQualifiedBasesToTheModelStructure() throws Exception {
+        for (String version : List.of("2018-11-21", "2022-10-10")) {
+            var file = Path.of("../interlis-repository/src/main/resources/guru/interlis/repository",
+                    version, "DatasetIdx16.ili");
+            var bytes = Files.readAllBytes(file);
+            var hash = version.equals("2018-11-21")
+                    ? "aa1fd3c72a2a94cdb2b64275b9092c2409023c21ccfa7152fa64167c96866388"
+                    : "6669a63a45eb217f363d9003ba9904b7793906844d732530a1f679eeecd17569";
+            assertEquals(hash, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+            var source = CompilerTestSupport.source(file.toUri().toString(), new String(bytes, StandardCharsets.UTF_8));
+            var request = CompilerTestSupport.request(List.of("DatasetIdx16"), Map.of(source.id(), source),
+                    List.of(), CompilerOptions.defaults());
+            var schema = successful(request);
+            var queries = schema.queries();
+            var base = queries.findQualifiedName(QualifiedName.of("DatasetIdx16", "Metadata")).getFirst();
+            assertInstanceOf(StructureSymbol.class, queries.symbol(base).known().orElseThrow());
+            var topic = QualifiedName.of("DatasetIdx16", "DataIndex");
+            var local = queries.findQualifiedName(topic.child("Metadata")).getFirst();
+            assertNotEquals(base, local);
+            for (var name : List.of("Metadata", "DatasetMetadata", "BasketMetadata")) {
+                var ref = queries.findQualifiedName(topic.child(name)).getFirst();
+                var symbol = queries.symbol(ref).known().orElseThrow();
+                var parent = name.equals("BasketMetadata")
+                        ? assertInstanceOf(StructureSymbol.class, symbol).baseType()
+                        : assertInstanceOf(ClassSymbol.class, symbol).baseType();
+                assertEquals(Optional.of(base.symbol()), parent);
+                assertEquals(queries.findQualifiedName(QualifiedName.of("DatasetIdx16", "Metadata", "id"))
+                        .getFirst().symbol(), schema.semanticGraph().effectiveMembers(ref.symbol()).getFirst().declaredSymbol());
+            }
+            var scope = new ScopeRef(schema.snapshotId(), ScopeId.forOwner(local.symbol()));
+            assertEquals(List.of(local), queries.visibleSymbols(scope, new NamePrefix("Metadata")).known().orElseThrow());
+            assertEquals(3, queries.referencesTo(base).stream().filter(r -> r.usage() == ReferenceUsage.BASE_TYPE).count());
+        }
+    }
+
+    private static CompiledSchema successful(CompilationRequest request) {
+        var outcome = CompilerEngines.create().compile(request, CancellationToken.none());
+        return assertInstanceOf(CompilationOutcome.Succeeded.class, outcome,
+                () -> outcome instanceof CompilationOutcome.Rejected rejected
+                        ? rejected.analysis().diagnostics().toString() : outcome.toString()).schema();
+    }
+
+    @Test
     void publishedIlisMeta16KeepsBasketOidDomainAndAssociationDistinct() throws Exception {
         var model = Path.of("../testdata/conformance/metamodel/IlisMeta16.ili");
         var source = CompilerTestSupport.source(model.toAbsolutePath().normalize().toUri().toString(), Files.readString(model));
         var request = CompilerTestSupport.request(List.of("IlisMeta16"), Map.of(source.id(), source),
                 List.of(), CompilerOptions.defaults());
-        var outcome = CompilerEngines.create().compile(request, CancellationToken.none());
-        var schema = assertInstanceOf(CompilationOutcome.Succeeded.class, outcome,
-                () -> outcome instanceof CompilationOutcome.Rejected rejected
-                        ? rejected.analysis().diagnostics().toString() : outcome.toString()).schema();
+        var schema = successful(request);
         var queries = schema.queries();
         var domain = queries.findQualifiedName(QualifiedName.of("IlisMeta16", "BasketOID")).getFirst();
         assertInstanceOf(DomainSymbol.class, queries.symbol(domain).known().orElseThrow());
@@ -59,7 +93,26 @@ class ScopeNamespaceContractTest {
     }
 
     @Test
-    void basketOidCompatibilityDoesNotAllowSameScopeCollisionsOrChangeInterlis23() {
+    void laterClassDoesNotHideAnEarlierBasketOidReference() {
+        for (var version : List.of("2.3", "2.4")) {
+            var schema = successful(request(version, """
+                    DOMAIN Id = OID TEXT;
+                    TOPIC T =
+                      BASKET OID AS Id;
+                      CLASS Id = END Id;
+                    END T;
+                    """));
+            var queries = schema.queries();
+            var domain = queries.findQualifiedName(QualifiedName.of("F", "Id")).getFirst();
+            var topic = queries.findQualifiedName(QualifiedName.of("F", "T")).getFirst();
+            var rule = queries.symbol(topic).known().orElseThrow().header().oidRules().getFirst();
+            assertTrue(rule.basket());
+            assertEquals(Optional.of(domain.symbol()), rule.domain());
+        }
+    }
+
+    @Test
+    void topicAssociationCanHideAModelDomainButCannotDuplicateALocalDomain() {
         String topic = """
                 TOPIC T =
                   %s
@@ -68,15 +121,13 @@ class ScopeNamespaceContractTest {
                   ASSOCIATION Id = a -- A; b -- B; END Id;
                 END T;
                 """;
-        var engine = CompilerEngines.create();
-        var oldVersion = assertInstanceOf(CompilationOutcome.Rejected.class, engine.compile(
-                request("2.3", "DOMAIN Id = OID TEXT;" + topic.formatted("")), CancellationToken.none()));
-        var sameScope = assertInstanceOf(CompilationOutcome.Rejected.class, engine.compile(
-                request("2.4", topic.formatted("DOMAIN Id = OID TEXT;")), CancellationToken.none()));
-        assertTrue(oldVersion.analysis().requestDiagnostics().stream()
-                .anyMatch(diagnostic -> diagnostic.arguments().toString().contains("SCOPE_OUTER_TYPE_NAME")));
-        assertTrue(sameScope.analysis().requestDiagnostics().stream()
-                .anyMatch(diagnostic -> diagnostic.arguments().toString().contains("SCOPE_TYPE_NAME_UNIQUE")));
+        for (var version : List.of("2.3", "2.4")) {
+            successful(request(version, "DOMAIN Id = OID TEXT;" + topic.formatted("")));
+            var sameScope = assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create().compile(
+                    request(version, topic.formatted("DOMAIN Id = OID TEXT;")), CancellationToken.none()));
+            assertTrue(sameScope.analysis().requestDiagnostics().stream()
+                    .anyMatch(diagnostic -> diagnostic.arguments().toString().contains("SCOPE_TYPE_NAME_UNIQUE")));
+        }
     }
     @Test void typeAndRuntimeParameterNamesRemainDifferentNamespaces() {
         for(String version:List.of("2.3","2.4"))assertInstanceOf(CompilationOutcome.Succeeded.class,CompilerEngines.create().compile(request(version,"DOMAIN Value=TEXT;PARAMETER Value:TEXT;TOPIC T=CLASS C=Value:TEXT;END C;END T;"),CancellationToken.none()));
@@ -104,17 +155,82 @@ class ScopeNamespaceContractTest {
             assertInstanceOf(CompilationOutcome.Succeeded.class,out,()->out instanceof CompilationOutcome.Rejected rejected?rejected.analysis().diagnostics().toString():out.toString());
         }
     }
-    @Test void localTypesCannotShadowOuterTypesOrUnmarkedInheritedTypes() {
-        for(String version:List.of("2.3","2.4"))for(String body:List.of(
-                "DOMAIN X=TEXT;TOPIC T=CLASS X=END X;END T;",
-                "TOPIC T=CLASS U=END U;END T;TOPIC U=END U;",
-                "UNIT X;TOPIC T=DOMAIN X=TEXT;END T;",
-                "TOPIC Base=STRUCTURE S=END S;END Base;TOPIC Child EXTENDS Base=STRUCTURE S=END S;END Child;")) {
-            var out=assertInstanceOf(CompilationOutcome.Rejected.class,CompilerEngines.create().compile(request(version,body),CancellationToken.none()),version+body);
-            assertEquals(Set.of(RejectionReason.SOURCE_ERRORS),out.rejection().reasons());
-            assertTrue(out.analysis().diagnostics().stream().anyMatch(d->d.code().value().equals("ILI-SEM-0010")&&(d.arguments().toString().contains("SCOPE_OUTER_TYPE_NAME")||d.arguments().toString().contains("SCOPE_INHERITED_TYPE_NAME"))),out.analysis().diagnostics().toString());
+    @Test
+    void localTypeNamesHideOuterTypesAcrossDeclarationKinds() {
+        for (var version : List.of("2.3", "2.4")) {
+            for (var body : List.of("DOMAIN X=TEXT;TOPIC T=CLASS X=END X;END T;",
+                    "TOPIC T=CLASS U=END U;END T;TOPIC U=END U;",
+                    "UNIT X;TOPIC T=DOMAIN X=TEXT;END T;")) {
+                var schema = successful(request(version, body));
+                var queries = schema.queries();
+                var topic = queries.findQualifiedName(QualifiedName.of("F", "T")).getFirst();
+                var local = queries.membersOf(topic).known().orElseThrow().getFirst();
+                var name = queries.symbol(local).known().orElseThrow().name().value();
+                var scope = new ScopeRef(schema.snapshotId(), ScopeId.forOwner(topic.symbol()));
+                assertEquals(List.of(local), queries.visibleSymbols(scope, new NamePrefix(name)).known()
+                        .orElseThrow().stream().filter(ref -> queries.symbol(ref).known().orElseThrow()
+                                .name().value().equals(name)).toList());
+            }
+            var schema = successful(request(version, """
+                    STRUCTURE Metadata = END Metadata;
+                    DOMAIN Label = TEXT*10;
+                    TOPIC T =
+                      CLASS Before = a : Metadata; END Before;
+                      STRUCTURE Metadata = END Metadata;
+                      DOMAIN Label = TEXT*40;
+                      CLASS Record =
+                        outerValue : F.Metadata;
+                        innerValue : Metadata;
+                        outerLabel : F.Label;
+                        innerLabel : Label;
+                      END Record;
+                    END T;
+                    """));
+            var graph = schema.semanticGraph();
+            for (var pair : Map.of("Before.a", "F.Metadata", "Record.outerValue", "F.Metadata",
+                    "Record.innerValue", "F.T.Metadata", "Record.outerLabel", "F.Label",
+                    "Record.innerLabel", "F.T.Label").entrySet()) {
+                var ref = schema.queries().findQualifiedName(QualifiedName.of(("F.T." + pair.getKey()).split("[.]"))).getFirst();
+                var attribute = assertInstanceOf(AttributeSymbol.class, schema.queries().symbol(ref).known().orElseThrow());
+                var type = graph.type(attribute.declaredType()).orElseThrow();
+                var target = type instanceof StructureValueType structure ? structure.target().orElseThrow()
+                        : assertInstanceOf(DomainReferenceType.class, type).targetDomain();
+                assertEquals(schema.queries().findQualifiedName(QualifiedName.of(pair.getValue().split("[.]")))
+                        .getFirst().symbol(), target, pair.getKey());
+            }
         }
     }
+
+    @Test
+    void aHiddenDomainCannotBeUsedThroughALocalClassOfTheSameName() {
+        for (var version : List.of("2.3", "2.4")) {
+            String body = "DOMAIN X=TEXT;TOPIC T=CLASS X=END X;CLASS C=value:%s;END C;END T;";
+            successful(request(version, body.formatted("F.X")));
+            var rejected = assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create()
+                    .compile(request(version, body.formatted("X")), CancellationToken.none()));
+            var analysis = rejected.analysis();
+            var local = analysis.queries().findQualifiedName(QualifiedName.of("F", "T", "X")).getFirst();
+            var reference = analysis.semanticGraph().references().stream()
+                    .filter(r -> r.usage() == ReferenceUsage.TYPE_USE).findFirst().orElseThrow();
+            var unresolved = assertInstanceOf(BindingResolution.UnresolvedTarget.class, reference.resolution());
+            assertEquals(List.of(local.symbol()), unresolved.candidates());
+        }
+    }
+
+    @Test
+    void inheritedTypeNamesStillRequireExplicitExtension() {
+        for (var version : List.of("2.3", "2.4")) {
+            var body = "TOPIC Base=STRUCTURE S=END S;END Base;TOPIC Child EXTENDS Base=STRUCTURE S=END S;END Child;";
+            var out = assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create()
+                    .compile(request(version, body), CancellationToken.none()));
+            assertEquals(Set.of(RejectionReason.SOURCE_ERRORS), out.rejection().reasons());
+            var diagnostics = out.analysis().requestDiagnostics();
+            assertEquals(1, diagnostics.size());
+            assertEquals("ILI-SEM-0010", diagnostics.getFirst().code().value());
+            assertTrue(diagnostics.getFirst().arguments().toString().contains("SCOPE_INHERITED_TYPE_NAME"));
+        }
+    }
+
     @Test
     void duplicateClassesAndTopicsStillConflictInTheirDeclaringScope() {
         for (var version : List.of("2.3", "2.4")) {

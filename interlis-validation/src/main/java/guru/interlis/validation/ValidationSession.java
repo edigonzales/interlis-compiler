@@ -256,8 +256,13 @@ public final class ValidationSession implements AutoCloseable {
 
     void constraintViolation(ConstraintSymbol declaration, ValidationCode code, DataLocation data,
                              List<String> arguments, Optional<GeometryEvidence> geometryEvidence) {
-        diagnostic(code, data, ruleLocation(plan.ref(declaration.id()), declaration.origin()),
-                arguments, Optional.empty(), geometryEvidence);
+        var category = declaration.header().metaAttributes().values().get("category");
+        var severity = code == ValidationCode.SET_CONSTRAINT_FALSE && category != null && category.text().equals("warning")
+                ? Severity.WARNING : Severity.ERROR;
+        if (needsDiagnostic(severity)) {
+            emit(new ValidationDiagnostic(code, severity, data, ruleLocation(plan.ref(declaration.id()), declaration.origin()),
+                    arguments, Optional.empty(), geometryEvidence));
+        }
     }
 
     void identityConflict(SymbolRef type, DataLocation data, List<String> origins, DataLocation related) {
@@ -804,6 +809,24 @@ public final class ValidationSession implements AutoCloseable {
 
     void recordViewUnique(ViewRow row, ConstraintSymbol declaration, ConstraintStatus status) {
         countConstraint(plan.ref(row.view()), Optional.empty(), declaration, status);
+    }
+
+    void recordViewSet(ViewPlan view, ConstraintSymbol rule, EvaluationResult result, long count) {
+        var owner = plan.ref(view.view().id());
+        var location = new DataLocation(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of(owner), List.of());
+        if (result instanceof EvaluationResult.Known known && known.value() instanceof TransferValue.BooleanValue value) {
+            if (!value.value()) constraintViolation(rule, ValidationCode.SET_CONSTRAINT_FALSE, location,
+                    List.of(Long.toString(count)), known.geometryEvidence());
+            countConstraint(owner, Optional.empty(), rule, ConstraintStatus.CHECKED);
+        } else {
+            var status = switch (result) {
+                case EvaluationResult.BlockedByViolation _ -> ConstraintStatus.INCOMPLETE_CONTEXT;
+                case EvaluationResult.MissingContext _ -> ConstraintStatus.MISSING_RUNTIME_CONTEXT;
+                default -> ConstraintStatus.UNSUPPORTED_VALUE;
+            };
+            countConstraint(owner, Optional.empty(), rule, status);
+        }
     }
 
     void recordViewConstraint(ViewRow row, ConstraintSymbol declaration, EvaluationResult result) {

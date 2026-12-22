@@ -59,6 +59,66 @@ class StructureValueContractTest {
         }
     }
 
+    @Test
+    void onlyUnrestrictedDeclaredStructureArgumentsAcceptCollectionsIn24() {
+        var body = STRUCTURES + """
+                FUNCTION check(items: ANYSTRUCTURE): BOOLEAN;
+                TOPIC T =
+                  CLASS C =
+                    details: BAG OF S;
+                    MANDATORY CONSTRAINT check(details);
+                  END C;
+                END T;
+                """;
+        for (var kind : CollectionKind.values()) {
+            var model = body.replace("BAG OF S", kind + " OF S");
+            var graph = ok("2.4", model).schema().semanticGraph();
+            var call = graph.expressions().stream().filter(FunctionCallExpression.class::isInstance)
+                    .map(FunctionCallExpression.class::cast).findFirst().orElseThrow();
+            var actual = graph.expression(call.children().getFirst()).orElseThrow();
+            var formal = ((FunctionSymbol) graph.symbol(call.targetFunction().orElseThrow()).orElseThrow())
+                    .parameters().getFirst();
+            assertEquals(kind, assertInstanceOf(CollectionType.class, graph.type(actual.typeId()).orElseThrow()).collectionKind());
+            var query = new TypeRelations(graph);
+            var source = new TypeRef(graph.snapshotId(), actual.typeId());
+            var target = new TypeRef(graph.snapshotId(), formal.typeId());
+            assertEquals(RelationDecision.ALLOWED, query.canAssign(source, target, AssignmentContext.FUNCTION_ARGUMENT)
+                    .known().orElseThrow().decision());
+            assertEquals(RelationDecision.DISALLOWED, query.canAssign(source, target, AssignmentContext.NORMAL)
+                    .known().orElseThrow().decision());
+            assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create().compile(input("2.3", model), TOKEN));
+        }
+        for (var invalid : List.of(body.replace("BAG OF S", "BAG OF TEXT"), body.replace("ANYSTRUCTURE", "S"),
+                body.replace("BAG OF S", "BOOLEAN"), body.replace("BAG OF S", "TEXT"),
+                body.replace("BAG OF S", "COORD 0.00..5.00, 0.00..5.00"),
+                body.replace("MANDATORY CONSTRAINT check(details)", "SET CONSTRAINT check(ALL)"),
+                body.replace("check(details)", "INTERLIS.objectCount(details) > 0"),
+                body.replace("ANYSTRUCTURE", "ANYSTRUCTURE RESTRICTION(A)"),
+                body.replace("check(details)", "INTERLIS.myClass(details) == >C"))) {
+            assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create().compile(input("2.4", invalid), TOKEN));
+        }
+    }
+
+    @Test
+    void bindsDependentAttributeAgainstCollectionElementIn24() {
+        var body = STRUCTURES + """
+                FUNCTION check(items: BAG OF ANYSTRUCTURE; field: ATTRIBUTE OF @items): BOOLEAN;
+                TOPIC T =
+                  CLASS C =
+                    details: BAG OF S;
+                    MANDATORY CONSTRAINT check(details, >>value);
+                  END C;
+                END T;
+                """;
+        ok("2.4", body);
+        for (var invalid : List.of(body.replace(">>value", ">>leftValue"),
+                body.replace("BAG OF ANYSTRUCTURE", "BAG OF TEXT"))) {
+            assertInstanceOf(CompilationOutcome.Rejected.class,
+                    CompilerEngines.create().compile(input("2.4", invalid), TOKEN));
+        }
+        assertInstanceOf(CompilationOutcome.Rejected.class, CompilerEngines.create().compile(input("2.3", body), TOKEN));
+    }
+
     @Test void declaredObjectSetFunctionAcceptsOnlyTheCurrentStructureAsASingleton() {
         var declaration = "FUNCTION check(objects:OBJECTS OF ANYCLASS; attribute:ATTRIBUTE; structure:ANYSTRUCTURE):BOOLEAN; ";
         var body = declaration + """

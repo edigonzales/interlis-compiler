@@ -1,6 +1,13 @@
 package guru.interlis.validation;
 
 import guru.interlis.model.AttributeSymbol;
+import guru.interlis.model.ConstraintSymbol;
+import guru.interlis.model.FunctionCallExpression;
+import guru.interlis.model.FunctionSymbol;
+import guru.interlis.model.Origin;
+import guru.interlis.model.PathExpression;
+import guru.interlis.model.PathStep;
+import guru.interlis.model.UniquenessConstraint;
 import guru.interlis.model.DomainSymbol;
 import guru.interlis.model.DomainReferenceType;
 import guru.interlis.model.DomainConstraint;
@@ -56,13 +63,15 @@ public final class ValidationPlan {
     private final Map<SymbolId, SymbolId> originals;
     private final Map<TypeId, TypeId> originalEnumerations;
     private final DatasetRetention retention;
+    private final Map<ExpressionId, FunctionInvoker> invokers;
     private final Map<SymbolId, Integer> storedSymbolIds;
     private final SymbolRef[] storedSymbols;
 
     ValidationPlan(TransferPlan transferPlan, SemanticGraph graph, Map<SymbolRef, ObjectValidationPlan> objects,
                    List<UncheckedRuleInfo> uncheckedRules, Map<ExpressionId, Optional<ExpressionProgram>> expressions,
                    ValidationProfile profile, List<DatasetRulePlan> datasetRules, List<SymbolRef> rootModels,
-                   RuntimeBindings bindings, Map<SymbolId, ViewPlan> views) {
+                   List<SymbolRef> validationModels, RuntimeBindings bindings, Map<SymbolId, ViewPlan> views,
+                   Map<SymbolId, SymbolId> originals) {
         this.transferPlan = transferPlan;
         this.graph = graph;
         this.views = views;
@@ -70,8 +79,6 @@ public final class ValidationPlan {
         this.objects = Map.copyOf(objects);
         this.uncheckedRules = List.copyOf(uncheckedRules);
         this.expressions = Map.copyOf(expressions);
-        this.relationPaths = this.expressions.values().stream().flatMap(Optional::stream)
-                .anyMatch(program -> program.requirements().relationPathRequired());
         var deferred = new java.util.HashSet<ExpressionId>();
         var attributes = new java.util.HashSet<SymbolId>();
         if (profile == ValidationProfile.DATASET) {
@@ -109,14 +116,8 @@ public final class ValidationPlan {
         this.bindings = bindings;
         this.datasetRules = List.copyOf(datasetRules);
         this.rootModels = List.copyOf(rootModels);
-        this.subjects = new SubjectSelection(this);
-        var translatedSymbols = new HashMap<SymbolId, SymbolId>();
-        for (var ref : transferPlan.models()) {
-            var model = (ModelSymbol) graph.symbol(ref.symbol().symbol()).orElseThrow();
-            model.translation().ifPresent(translation -> translation.correspondences().forEach(link ->
-                    translatedSymbols.put(link.translated(), link.original())));
-        }
-        this.originals = Map.copyOf(translatedSymbols);
+        this.subjects = new SubjectSelection(this, validationModels);
+        this.originals = Map.copyOf(originals);
         var translatedTypes = new HashMap<TypeId, TypeId>();
         for (var entry : originals.entrySet()) {
             var translated = enumType(entry.getKey());
@@ -127,6 +128,19 @@ public final class ValidationPlan {
             }
         }
         this.originalEnumerations = Map.copyOf(translatedTypes);
+        ValidationPlanner.validateBindings(this, bindings);
+        var prepared = new HashMap<ExpressionId, FunctionInvoker>();
+        var constants = new HashMap<FunctionInvoker.ConstantCall, Object>();
+        if (!bindings.functions().isEmpty()) {
+            expressions.values().stream().flatMap(Optional::stream).flatMap(program -> program.nodes().values().stream())
+                    .filter(FunctionCallExpression.class::isInstance)
+                    .map(FunctionCallExpression.class::cast)
+                    .forEach(call -> FunctionInvoker.bind(this, call, prepared, constants));
+        }
+        this.invokers = Map.copyOf(prepared);
+        this.relationPaths = prepared.values().stream().anyMatch(FunctionInvoker::requiresRelations)
+                || this.expressions.values().stream().flatMap(Optional::stream)
+                .anyMatch(program -> program.requirements().relationPathRequired());
         this.retention = DatasetRetention.compile(this);
     }
 
@@ -167,6 +181,75 @@ public final class ValidationPlan {
         return uncheckedRules;
     }
 
+    /**
+     * Returns distinct unbound external functions referenced by a constraint, its view
+     * selections and derived attributes, in traversal order. Use for explaining open rules.
+     * @throws IllegalArgumentException if the reference is not a constraint of this schema
+     */
+    public List<QualifiedName> missingFunctions(SymbolRef constraint) {
+        if (!snapshotId().equals(constraint.snapshot())
+                || !(graph.symbol(constraint.symbol()).orElse(null) instanceof ConstraintSymbol rule)) {
+            throw new IllegalArgumentException("Expected constraint in this schema");
+        }
+        var pending = new java.util.ArrayDeque<ExpressionId>();
+        rule.owner().map(views::get).ifPresent(view -> view.inheritance()
+                .forEach(ancestor -> pending.addAll(ancestor.selections())));
+        switch (rule.definition()) {
+            case MandatoryConstraint mandatory -> pending.add(mandatory.condition());
+            case DomainConstraint domain -> pending.add(domain.condition());
+            case UniquenessConstraint unique -> {
+                unique.where().ifPresent(pending::add);
+                pending.addAll(unique.keys());
+                unique.localKeys().forEach(key -> {
+                    pending.add(key.prefix());
+                    pending.addAll(key.fields());
+                });
+            }
+            case guru.interlis.model.SetConstraint set -> {
+                set.where().ifPresent(pending::add);
+                pending.add(set.condition());
+            }
+            case guru.interlis.model.PlausibilityConstraint plausibility -> pending.add(plausibility.condition());
+            case guru.interlis.model.ExistenceConstraint existence -> {
+                pending.add(existence.source());
+                existence.targets().forEach(target -> pending.add(target.path()));
+            }
+        }
+        var missing = new java.util.LinkedHashSet<QualifiedName>();
+        var seen = new java.util.HashSet<ExpressionId>();
+        while (!pending.isEmpty()) {
+            var id = pending.removeFirst();
+            if (!seen.add(id)) continue;
+            var node = graph.expression(id).orElseThrow();
+            if (node instanceof FunctionCallExpression call
+                    && call.targetFunction().flatMap(graph::symbol).orElse(null) instanceof FunctionSymbol function
+                    && !(function.origin() instanceof Origin.PredefinedOrigin)
+                    && !bindings.functions().containsKey(ref(canonical(function.id())))
+                    && !guru.interlis.model.internal.LegacyAreaFunctions.matches(function,
+                            function.owner().flatMap(graph::symbol).orElse(null), type -> effectiveType(type).orElse(null))) {
+                missing.add(qualifiedName(function.id()));
+            }
+            if (node instanceof PathExpression path) {
+                for (var step : path.path().steps()) {
+                    if (step instanceof PathStep.AttributeStep target
+                            && graph.symbol(target.target()).orElse(null) instanceof AttributeSymbol attr) {
+                        pending.addAll(attr.derivations());
+                    }
+                }
+            }
+            pending.addAll(node.children());
+        }
+        return List.copyOf(missing);
+    }
+
+    /** Returns the qualified declaration name for a symbol of this schema. */
+    public QualifiedName declarationName(SymbolRef symbol) {
+        if (!snapshotId().equals(symbol.snapshot()) || graph.symbol(symbol.symbol()).isEmpty()) {
+            throw new IllegalArgumentException("Expected symbol in this schema");
+        }
+        return qualifiedName(symbol.symbol());
+    }
+
     /** Returns the execution profile of this immutable plan. */
     public ValidationProfile profile() {
         return profile;
@@ -186,7 +269,12 @@ public final class ValidationPlan {
         return views;
     }
 
-    RuntimeBindings bindings() {
+    FunctionInvoker invoker(ExpressionId call) {
+        return invokers.get(call);
+    }
+
+    /** Returns immutable host bindings with their implementation identities and versions. */
+    public RuntimeBindings bindings() {
         return bindings;
     }
 
@@ -234,6 +322,10 @@ public final class ValidationPlan {
     }
 
     SymbolId canonical(SymbolId id) {
+        return canonical(id, originals);
+    }
+
+    static SymbolId canonical(SymbolId id, Map<SymbolId, SymbolId> originals) {
         while (originals.containsKey(id) && !originals.get(id).equals(id)) {
             id = originals.get(id);
         }
@@ -329,6 +421,10 @@ public final class ValidationPlan {
     }
 
     QualifiedName qualifiedName(SymbolId id) {
+        return qualifiedName(graph, id);
+    }
+
+    static QualifiedName qualifiedName(SemanticGraph graph, SymbolId id) {
         var parts = new java.util.ArrayDeque<String>();
         var current = graph.symbol(id);
         while (current.isPresent()) {

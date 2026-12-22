@@ -64,11 +64,11 @@ class DiagnosticMessageFormatterTest {
     @Test void namespaceConflictExplainsTheCauseAndHintWithoutChangingCanonicalArguments() {
         var definition = DiagnosticCatalog.initial().require(new DiagnosticCode("ILI-SEM-0010"));
         var d = diagnostic(definition, List.of(new DiagnosticArgument.IdentifierArgument("element", "Office"),
-                new DiagnosticArgument.TextArgument("rule", "local type names must not shadow an enclosing type name/SCOPE_OUTER_TYPE_NAME")));
-        assertTrue(formatter.format(d, DiagnosticLanguage.DE).text().contains("kollidiert"));
-        assertTrue(formatter.format(d, DiagnosticLanguage.EN).text().contains("conflicts"));
+                new DiagnosticArgument.TextArgument("rule", "type names must be unique in their declaring scope/SCOPE_TYPE_NAME_UNIQUE")));
+        assertTrue(formatter.format(d, DiagnosticLanguage.DE).text().contains("bereits deklariert"));
+        assertTrue(formatter.format(d, DiagnosticLanguage.EN).text().contains("already declared"));
         assertTrue(formatter.format(d, DiagnosticLanguage.DE).hint().isPresent());
-        assertTrue(d.arguments().toString().contains("SCOPE_OUTER_TYPE_NAME"));
+        assertTrue(d.arguments().toString().contains("SCOPE_TYPE_NAME_UNIQUE"));
     }
     @Test void repositoryReasonLocalizationDoesNotRewriteSemanticReasonArguments() {
         var numeric = DiagnosticCatalog.initial().require(new DiagnosticCode("ILI-SEM-0007"));

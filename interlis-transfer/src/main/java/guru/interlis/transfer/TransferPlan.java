@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
  */
 public final class TransferPlan {
     private final CompiledSchema schema;
+    private final List<SymbolRef> roots;
     private final List<ModelDescriptor> models;
     private final List<TopicDescriptor> topics;
     private final List<ObjectDescriptor> objects;
@@ -42,9 +43,10 @@ public final class TransferPlan {
     private final Map<SymbolRef, ObjectDescriptor> objectsBySymbol;
     private final Map<SymbolId, SymbolId> originals;
 
-    TransferPlan(CompiledSchema schema, List<ModelDescriptor> models, List<TopicDescriptor> topics,
+    TransferPlan(CompiledSchema schema, List<SymbolRef> roots, List<ModelDescriptor> models, List<TopicDescriptor> topics,
                  List<ObjectDescriptor> objects, Map<SymbolId, SymbolId> originals) {
         this.schema = schema;
+        this.roots = List.copyOf(roots);
         this.models = List.copyOf(models);
         this.topics = List.copyOf(topics);
         this.objects = List.copyOf(objects);
@@ -69,9 +71,9 @@ public final class TransferPlan {
         return schema.fingerprint();
     }
 
-    /** Returns the immutable root model references in schema order. */
+    /** Returns the immutable transfer root model references in schema order. */
     public List<SymbolRef> rootModels() {
-        return schema.rootModels();
+        return roots;
     }
 
     /**

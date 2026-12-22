@@ -3,6 +3,8 @@ package guru.interlis.validator.cli;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import guru.interlis.diagnostics.Severity;
+import guru.interlis.validation.host.*;
+import java.util.function.Function;
 import guru.interlis.model.SemanticGraph;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.validation.DataLocation;
@@ -13,11 +15,13 @@ import guru.interlis.validation.GeometryWitness;
 import guru.interlis.validation.ValidationDiagnostic;
 import guru.interlis.validation.ValidationOptions;
 import guru.interlis.validation.ValidationReport;
+import guru.interlis.validation.ValidationPlan;
 
 import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
 
 final class ValidationOutput {
@@ -27,6 +31,9 @@ final class ValidationOutput {
     private final PrintWriter err;
     final List<ValidationInput> inputs = new ArrayList<>();
     DatasetScope scope;
+    String validationScope;
+    ReferenceDataResolver.Selection selection;
+    Function<ValidationDiagnostic,String> messages = ValidationDiagnostic::message;
     String phase = "options";
     Path currentInput;
     SemanticGraph graph;
@@ -38,6 +45,62 @@ final class ValidationOutput {
         this.json = json;
         this.out = out;
         this.err = err;
+    }
+
+    private static JsonArray array(Iterable<?> values) {
+        var result = new JsonArray();
+        for (var value : values) result.add(value.toString());
+        return result;
+    }
+
+    int explain(EffectiveValidationConfiguration config, List<String> primary, List<String> active, List<String> checks,
+                List<Path> mappings, List<Path> references) {
+        var result = base(0, "configuration", false);
+        result.add("configFiles", array(config.files()));
+        result.add("dataCatalogs", array(config.index().sources()));
+        result.add("primaryModels", array(primary));
+        result.add("validationModels", array(checks));
+        result.add("referenceMappings", array(mappings));
+        result.add("referenceFiles", array(references));
+        var history = new JsonArray();
+        var effective = new JsonObject();
+        var selected = new HashSet<EffectiveValidationConfiguration.Assignment>();
+        config.settings().forEach((key, assignments) -> {
+            selected.addAll(assignments);
+            effective.add(key, array(config.values(key)));
+        });
+        result.add("effective", effective);
+        if (!json) {
+            out.println("Configuration: " + config.files());
+            out.println("Local catalogs: " + config.index().sources());
+        }
+        for (var value : config.history()) {
+            var item = new JsonObject();
+            item.addProperty("key", value.key());
+            item.addProperty("value", value.value());
+            item.addProperty("source", value.source());
+            item.addProperty("line", value.line());
+            var status = switch (value.key()) {
+                case "config", "baseConfig" -> "include";
+                default -> selected.contains(value) ? "effective" : "overridden";
+            };
+            if (value.key().startsWith("model.") && status.equals("effective")) {
+                status = active.contains(value.key().substring("model.".length())) ? "active"
+                        : active.isEmpty() ? "conditional" : "inactive";
+            }
+            item.addProperty("status", status);
+            history.add(item);
+            if (!json) out.println(status + " " + value.key() + "=" + value.value() + " (" + value.source()
+                    + (value.line() == 0 ? "" : ":" + value.line()) + ")");
+        }
+        result.add("assignments", history);
+        if (!json) {
+            out.println("Dataset scope: " + scope);
+            out.println("Primary models: " + primary + ", validation models: " + checks);
+            out.println("Mappings: " + mappings + ", direct references: " + references);
+            out.println("Mapped files depend on the delivered baskets.");
+        }
+        return write(0, result);
     }
 
     int version() {
@@ -77,8 +140,8 @@ final class ValidationOutput {
             result.addProperty("violations", violations);
             var examples = provisional.examples().stream().limit(maxDiagnostics - shown).toList();
             for (var diagnostic : examples) {
-                if (json) errors.add(jsonDiagnostic(diagnostic, graph));
-                else err.println(textDiagnostic(diagnostic, graph));
+                if (json) errors.add(jsonDiagnostic(diagnostic, graph, this.messages.apply(diagnostic)));
+                else err.println(textDiagnostic(diagnostic, graph, this.messages.apply(diagnostic)));
             }
             shown += examples.size();
             if (!json && violations > 0) err.println("Violations observed before interruption: " + violations);
@@ -89,19 +152,32 @@ final class ValidationOutput {
         return write(resultCode, result);
     }
 
-    int report(ValidationReport report, List<String> gaps, SemanticGraph graph) {
+    int report(ValidationReport report, List<String> gaps, ValidationPlan plan) {
         int code = report.detectedViolations() > 0 ? 1 : gaps.isEmpty() ? 0 : 5;
         var result = base(code, "validation", true);
         if (logs != null) logs.report(result, report, gaps);
         var diagnostics = new JsonArray();
         for (var diagnostic : report.examples()) {
-            if (json) diagnostics.add(jsonDiagnostic(diagnostic, graph));
-            else err.println(textDiagnostic(diagnostic, graph));
+            if (json) diagnostics.add(jsonDiagnostic(diagnostic, graph, this.messages.apply(diagnostic)));
+            else err.println(textDiagnostic(diagnostic, graph, this.messages.apply(diagnostic)));
         }
         var unchecked = new JsonArray();
         gaps.forEach(unchecked::add);
         result.add("diagnostics", diagnostics);
         result.add("unchecked", unchecked);
+        if (json) {
+            var views = new JsonArray();
+            for (var count : report.coverage().constraints()) {
+                if (!(graph.symbol(count.objectType().symbol()).orElse(null) instanceof guru.interlis.model.ViewSymbol)) continue;
+                var entry = new JsonObject();
+                entry.addProperty("view", plan.declarationName(count.objectType()).toString());
+                entry.addProperty("constraint", plan.declarationName(count.constraint()).toString());
+                entry.addProperty("status", count.status().name());
+                entry.addProperty("occurrences", count.occurrences());
+                views.add(entry);
+            }
+            if (!views.isEmpty()) result.add("viewConstraints", views);
+        }
         result.addProperty("objects", report.inspectedObjects());
         result.addProperty("violations", report.detectedViolations());
         result.addProperty("diagnosticsTruncated", report.detectedDiagnostics() > report.examples().size());
@@ -136,6 +212,13 @@ final class ValidationOutput {
         if (scope != null) {
             result.addProperty("scope", scope.name().toLowerCase(Locale.ROOT).replace('_', '-'));
         }
+        if (validationScope != null) result.addProperty("validationScope", validationScope);
+        if (selection != null) {
+            result.add("primaryTopics", array(selection.topics()));
+            result.add("unmatchedTopics", array(selection.unmatched()));
+            result.add("mappedReferences", array(selection.files()));
+            if (!json && !selection.unmatched().isEmpty()) err.println("No mapping for " + selection.unmatched());
+        }
         result.addProperty("completed", completed);
         result.addProperty("phase", phase);
         var sources = new JsonArray();
@@ -169,11 +252,11 @@ final class ValidationOutput {
         return module == null ? "development" : module.rawVersion().orElse("development");
     }
 
-    static JsonObject jsonDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
+    static JsonObject jsonDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph, String message) {
         var result = new JsonObject();
         result.addProperty("code", diagnostic.code().name());
         result.addProperty("severity", diagnostic.severity().name());
-        result.addProperty("message", diagnostic.message());
+        result.addProperty("message", message);
         var arguments = new JsonArray();
         diagnostic.arguments().forEach(arguments::add);
         result.add("arguments", arguments);
@@ -228,10 +311,10 @@ final class ValidationOutput {
         return result;
     }
 
-    static String textDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) {
+    static String textDiagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph, String message) {
         var rule = diagnostic.rule();
         var prefix = diagnostic.severity() == Severity.ERROR ? "" : diagnostic.severity() + " ";
-        return prefix + diagnostic.code() + " " + diagnostic.message() + location(diagnostic.data(), graph)
+        return prefix + diagnostic.code() + " " + message + location(diagnostic.data(), graph)
                 + " | model rule " + name(rule.declaration(), graph)
                 + rule.range().map(range -> " at " + range.source().value() + ":" + range.startOffset()).orElse("")
                 + diagnostic.relatedData().map(other -> " | related:" + location(other, graph)).orElse("")

@@ -210,10 +210,11 @@ Für jede iterative Auflösung wird eine endliche Zustandsmenge beziehungsweise 
 
 `NameResolver` entscheidet anhand des Verwendungsscopes, der Importkanten und bei ortsgebundenen Verwendungen des Quellbereichs. `NameBindings` bindet auch die vordefinierten Namen. `ReferenceBindings` hält die Referenzen und ihre Herkunft fest. Der globale Index dient Kandidatensuche, nicht der Überschreibung von Sprachregeln.
 
-Benannte Attributdomänen, explizite Klassen- und Strukturbasen sowie Ziele von
-Rollen und Referenzattributen müssen im verwendenden Modell bereits am
+Benannte Attributdomänen, OID-Domänen, explizite Klassen- und Strukturbasen
+sowie Ziele von Rollen und Referenzattributen müssen im verwendenden Modell bereits am
 Verwendungsort deklariert sein. Ein späterer lokaler Kandidat verdrängt keinen
-sichtbaren geerbten oder unqualifiziert importierten Kandidaten. Zwischen
+sichtbaren äusseren, geerbten oder unqualifiziert importierten Kandidaten
+([Entscheidung 09](norm-decisions.md#decision-09)). Zwischen
 Modellen gilt die durch den Import gebundene Anbieteridentität unabhängig
 von deren Quellreihenfolge.
 Eine Modellqualifikation sucht im angegebenen sichtbaren Modell. Ein

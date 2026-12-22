@@ -68,7 +68,7 @@ class DiagnosticPresentationContractTest {
     }
 
     @Test void jsonLanguageChangesOnlyPresentationAndIncludesActualRelatedLocations() throws Exception {
-        Files.writeString(directory.resolve("conflict.ili"), "!! 🦊\r\nINTERLIS 2.4;\r\nMODEL F AT \"x\" VERSION \"1\" = DOMAIN Office = TEXT*20; TOPIC Contacts =\r\nCLASS Office=END Office;END Contacts;END F.");
+        Files.writeString(directory.resolve("conflict.ili"), "!! 🦊\r\nINTERLIS 2.4;\r\nMODEL F AT \"x\" VERSION \"1\" = TOPIC Contacts = DOMAIN Office = TEXT*20;\r\nCLASS Office=END Office;END Contacts;END F.");
         var en = run("check", "--json", "conflict.ili"); var de = run("check", "--json", "--diagnostic-language", "de", "conflict.ili");
         assertEquals(1, en.result.exitCode());
         assertEquals(1, de.result.exitCode());

@@ -2,12 +2,12 @@ package guru.interlis.validation;
 
 import guru.interlis.model.BinaryExpression;
 import guru.interlis.model.BinaryOperator;
+import guru.interlis.model.CollectionType;
 import guru.interlis.model.DefinedExpression;
 import guru.interlis.model.ExpressionId;
 import guru.interlis.model.FormattedType;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.FunctionSymbol;
-import guru.interlis.model.ParameterSymbol;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.model.SymbolValueExpression;
 import guru.interlis.model.NumericType;
@@ -83,21 +83,30 @@ final class ExpressionEvaluator {
     private EvaluationResult symbolValue(SymbolValueExpression expression, EvaluationFrame frame) {
         var plan = frame.plan();
         var id = new SymbolRef(plan.snapshotId(), plan.canonical(expression.target()));
-        if (plan.symbol(expression.target()).orElseThrow() instanceof ParameterSymbol) {
-            var parameter = plan.bindings().parameters().get(id);
-            return parameter == null ? MissingContext.PARAMETER : value(parameter, false, frame);
-        }
-        if (plan.symbol(expression.target()).orElseThrow() instanceof guru.interlis.model.AttributeSymbol) {
-            return Unsupported.INSTANCE;
-        }
-        return new Known(new TransferValue.ClassName(plan.qualifiedName(expression.target())));
+        var parameter = plan.bindings().parameters().get(id);
+        return parameter == null ? MissingContext.PARAMETER : value(parameter, false, frame);
     }
 
     private EvaluationResult function(FunctionCallExpression call, EvaluationFrame frame) {
         var plan = frame.plan();
-        var function = (FunctionSymbol) call.targetFunction().flatMap(plan::symbol).orElseThrow();
-        var standard = StandardFunctions.bind(function).orElse(null);
-        var supplied = plan.bindings().functions().containsKey(plan.ref(plan.canonical(function.id())));
+        var invoker = plan.invoker(call.id());
+        if (invoker != null && invoker.resultKey() != null && frame.session().isPresent()) {
+            var results = frame.session().orElseThrow().functions.results;
+            var cached = results.get(invoker.resultKey());
+            if (cached != null) return cached;
+            var result = function(call, frame, invoker);
+            if (!(result instanceof BlockedByViolation)) results.put(invoker.resultKey(), result);
+            return result;
+        }
+        return function(call, frame, invoker);
+    }
+
+    private EvaluationResult function(FunctionCallExpression call, EvaluationFrame frame, FunctionInvoker invoker) {
+        var plan = frame.plan();
+        boolean supplied = invoker != null;
+        var function = supplied ? invoker.declaration()
+                : (FunctionSymbol) call.targetFunction().flatMap(plan::symbol).orElseThrow();
+        var standard = supplied ? null : StandardFunctions.bind(function).orElse(null);
         boolean legacyArea = !call.argumentPaths().isEmpty()
                 && (!supplied || program.nodes().get(call.children().getFirst()) instanceof ObjectSetExpression)
                 && guru.interlis.model.internal.LegacyAreaFunctions.matches(function,
@@ -135,7 +144,7 @@ final class ExpressionEvaluator {
             var first = call.children().getFirst();
             if (program.nodes().get(first) instanceof ObjectSetExpression set
                     && plan.effectiveType(set.typeId()).orElse(null) instanceof ObjectArgumentType type) {
-                var population = frame.populations().apply(type, set.explicitSelection());
+                var population = frame.population(type, set.explicitSelection());
                 if (legacyArea && !selection.holders().isEmpty()) {
                     return areaResult(population.checkAreaGroups(selection, geometry, control, available),
                             MissingContext.POPULATION, evidence, available);
@@ -161,19 +170,22 @@ final class ExpressionEvaluator {
             return areaResult(selection.check(start, geometry, control, purpose, legacyArea, available),
                     MissingContext.ATTRIBUTE_VALUE, evidence, available);
         }
-        if (standard == StandardFunctions.ELEMENT_COUNT && frame.row().isPresent()
-                && frame.row().orElseThrow().groupSize().isPresent()
-                && program.nodes().get(call.children().getFirst()) instanceof PathExpression path
-                && path.path().steps().getLast() instanceof PathStep.AttributeStep step
-                && plan.symbol(step.target()).filter(symbol -> symbol.name().value().equals("AGGREGATES")).isPresent()) {
-            frame.visit().run();
-            return StandardFunctions.count(frame.row().orElseThrow().groupSize().orElseThrow());
+        if (standard == StandardFunctions.ELEMENT_COUNT) {
+            var argument = call.children().getFirst();
+            if (frame.row().isPresent() && frame.row().orElseThrow().groupSize().isPresent()
+                    && program.nodes().get(argument) instanceof PathExpression path
+                    && path.path().steps().getLast() instanceof PathStep.AttributeStep step
+                    && plan.symbol(step.target()).filter(symbol -> symbol.name().value().equals("AGGREGATES")).isPresent()) {
+                frame.visit().run();
+                return StandardFunctions.count(frame.row().orElseThrow().groupSize().orElseThrow());
+            }
+            return StandardFunctions.elementCount(evaluate(argument, frame));
         }
         if (standard == StandardFunctions.OBJECT_COUNT
                 && program.nodes().get(call.children().getFirst()) instanceof ObjectSetExpression set) {
             frame.visit().run();
             var type = (ObjectArgumentType) plan.effectiveType(set.typeId()).orElseThrow();
-            var count = frame.populations().apply(type, set.explicitSelection()).count();
+            var count = frame.population(type, set.explicitSelection()).count();
             return count.isEmpty() ? MissingContext.POPULATION : StandardFunctions.count(count.orElseThrow());
         }
         if (standard == StandardFunctions.CONVERT_UNIT) {
@@ -191,13 +203,32 @@ final class ExpressionEvaluator {
             return Unsupported.INSTANCE;
         }
         var args = new ArrayList<TransferValue>(call.children().size());
+        RuntimeObjectSet[] sets = null;
         for (var child : call.children()) {
+            if (supplied && program.nodes().get(child) instanceof ObjectSetExpression set) {
+                var type = (ObjectArgumentType) plan.effectiveType(set.typeId()).orElseThrow();
+                var selection = frame.population(type, set.explicitSelection());
+                if (selection.count().isEmpty()) return MissingContext.POPULATION;
+                if (sets == null) sets = new RuntimeObjectSet[call.children().size()];
+                sets[args.size()] = selection;
+                args.add(null); // No transfer representation for a scoped object set.
+                continue;
+            }
             var result = evaluate(child, frame);
             if (result instanceof KnownObjects objects && standard == StandardFunctions.OBJECT_COUNT) {
                 return objects.blocked().<EvaluationResult>map(blocked -> blocked)
                         .orElseGet(() -> StandardFunctions.count(objects.size().getAsLong()));
             }
-            if (result instanceof Known known) {
+            if (result instanceof KnownObjects objects && supplied && invoker.sequence(args.size())) {
+                if (objects.blocked().isPresent()) return objects.blocked().orElseThrow();
+                var dataset = frame.dataset().orElseThrow().dataset();
+                var values = new ArrayList<TransferValue>();
+                for (var handle : objects.all().get()) {
+                    frame.visit().run();
+                    values.add(dataset.occurrence(handle).data());
+                }
+                args.add(new TransferValue.Repeated(guru.interlis.model.CollectionKind.BAG, values));
+            } else if (result instanceof Known known) {
                 args.add(known.value());
             } else if (result instanceof UndefinedByData && standard == null) {
                 args.add(TransferValue.Undefined.INSTANCE);
@@ -208,7 +239,7 @@ final class ExpressionEvaluator {
             }
         }
         if (standard == null) {
-            return FunctionInvoker.invoke(function, args, frame);
+            return invoker.invoke(args, sets, frame);
         }
         if (standard == StandardFunctions.OBJECT_COUNT) {
             return args.getFirst() instanceof TransferValue.Structured ? StandardFunctions.count(1) : Unsupported.INSTANCE;
@@ -459,6 +490,10 @@ final class ExpressionEvaluator {
         for (var step : expression.path().steps()) {
             context.visit().run();
             if (!(current instanceof Known known)) {
+                // For items[1]->parts, an omitted items list tells us nothing about parts.
+                if (current instanceof UndefinedByData absent && absent.omittedCollection()) {
+                    return new UndefinedByData(false);
+                }
                 if (current instanceof BlockedByViolation blocked && step instanceof PathStep.IndexStep index
                         && blocked.geometry().isPresent()) {
                     current = damagedAxis(blocked, index.index(), frame.visit());
@@ -549,8 +584,8 @@ final class ExpressionEvaluator {
                 } else {
                     return MissingContext.DATASET_REFERENCE;
                 }
-            } else if (known.value() instanceof TransferValue.Structured parent && current instanceof Known result
-                    && result.value() != parent) {
+            } else if (step != expression.path().steps().getLast() && known.value() instanceof TransferValue.Structured parent
+                    && current instanceof Known result && result.value() != parent) {
                 frame = frame.descend(parent, result.value());
             }
         }
@@ -631,6 +666,10 @@ final class ExpressionEvaluator {
         }
         var effective = context.effectiveType(field.values().getFirst());
         if (found == null) {
+            if (effective instanceof CollectionType collection && collection.cardinality().lower().signum() == 0
+                    && !field.values().getFirst().required() && field.values().get(1).type().kind() == TypeKind.STRUCTURE_VALUE) {
+                return context.partial() ? UndefinedByData.INCOMPLETE_COLLECTION : UndefinedByData.EMPTY_COLLECTION;
+            }
             return context.partial() && effective.kind() == TypeKind.GEOMETRY
                     ? MissingContext.ATTRIBUTE_VALUE : new UndefinedByData(false);
         }
@@ -714,7 +753,7 @@ final class ExpressionEvaluator {
         return new Known(new TransferValue.BooleanValue(value));
     }
 
-    private static Known bool(boolean value, Optional<GeometryEvidence> evidence) {
+    static Known bool(boolean value, Optional<GeometryEvidence> evidence) {
         return new Known(new TransferValue.BooleanValue(value), Optional.empty(), evidence);
     }
 

@@ -59,7 +59,10 @@ final class DerivedValueResolver {
             var expression = program.orElseThrow();
             var candidate = frame.plan().valueType(attribute.id()).orElse(null) instanceof guru.interlis.model.ReferenceType
                     ? new ExpressionEvaluator(expression).evaluateKey(frame) : expression.evaluate(frame);
-            if (!(candidate instanceof UndefinedByData)) {
+            // Preserve the source slot through an ALL OF projection without bypassing
+            // the normal fallback to other definitions of a derived attribute.
+            if (!(candidate instanceof UndefinedByData absence)
+                    || absence.omittedCollection() && alternatives.size() == 1 && attribute.overrides().isEmpty()) {
                 return candidate;
             }
         }

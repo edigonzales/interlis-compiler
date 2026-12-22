@@ -1,0 +1,16 @@
+INTERLIS 2.4;
+
+MODEL HeightChecks (en) AT "https://example.org/points" VERSION "1" =
+  IMPORTS Points;
+  VIEW TOPIC Checks =
+    DEPENDS ON Points.Survey;
+    VIEW Measured PROJECTION OF p~Points.Survey.Point;
+      WHERE DEFINED(p->height);
+    =
+      ALL OF p;
+      doubled := p->height + p->height;
+      MANDATORY CONSTRAINT NonZero: doubled <> 0.00;
+      UNIQUE PointNumber: number;
+    END Measured;
+  END Checks;
+END HeightChecks.

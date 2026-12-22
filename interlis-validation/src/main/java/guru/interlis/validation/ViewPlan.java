@@ -8,10 +8,10 @@ import java.util.List;
 
 /** Bound execution information for a virtual view in one schema. */
 record ViewPlan(ViewSymbol view, ViewSymbol.Formation formation, List<ViewSymbol> inheritance,
-                List<AttributeSymbol> attributes, List<ConstraintSymbol> constraints) {
+                List<AttributeSymbol> eagerAttributes, List<ConstraintSymbol> constraints) {
     ViewPlan {
         inheritance = List.copyOf(inheritance);
-        attributes = List.copyOf(attributes);
+        eagerAttributes = List.copyOf(eagerAttributes);
         constraints = List.copyOf(constraints);
     }
 }

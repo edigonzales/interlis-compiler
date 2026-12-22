@@ -58,16 +58,16 @@ final class IliVErrorsWriter {
         end(details);
     }
 
-    void diagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph) throws XMLStreamException {
+    void diagnostic(ValidationDiagnostic diagnostic, SemanticGraph graph, String message) throws XMLStreamException {
         var data = diagnostic.data();
-        var details = ValidationOutput.jsonDiagnostic(diagnostic, graph);
+        var details = ValidationOutput.jsonDiagnostic(diagnostic, graph, message);
         var type = switch (diagnostic.severity()) {
             case ERROR -> "Error";
             case WARNING -> "Warning";
             case INFO -> "Info";
             case HINT -> "DetailInfo";
         };
-        start(type, diagnostic.message());
+        start(type, message);
         var tag = data.objectType().map(ref -> names.get(ref.symbol())).orElse(null);
         var rule = names.get(diagnostic.rule().declaration().symbol());
         if (tag != null) details.addProperty("objTag", tag);

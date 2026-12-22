@@ -35,6 +35,7 @@ import java.util.function.Predicate;
 
 final class DatasetRuleContext {
     final ValidationPlan plan;
+    final DatasetFunctions functions = new DatasetFunctions();
     final ValidationTable keys;
     final ValidationTable temporary;
     private final boolean hasMalformedLinks;
@@ -76,6 +77,26 @@ final class DatasetRuleContext {
         // still includes all planned concrete descendants, even when none were delivered.
         return transfer.object(root).isPresent() || transfer.objects().stream()
                 .anyMatch(type -> type.transferable() && target(root, type.symbol()));
+    }
+
+    boolean suppliedPopulation(SymbolRef root) {
+        return suppliedPopulation(root, false);
+    }
+
+    boolean suppliedPopulation(SymbolRef root, boolean primaryOnly) {
+        if (!populationClosed(root)) return false;
+        // An imported declaration or a header alone gives no evidence of a supplied population.
+        if (!primaryOnly && deliveredTypes.stream().anyMatch(type -> target(root, type))) return true;
+        var topic = plan.transferPlan().object(root).flatMap(object -> object.topic());
+        if (topic.isEmpty()) return false;
+        try (var cursor = metadata.baskets()) {
+            for (var next = cursor.next(); next.isPresent(); next = cursor.next()) {
+                visit();
+                var basket = metadata.basket(next.orElseThrow());
+                if ((!primaryOnly || basket.selected()) && topicActive(basket.event(), topic.orElseThrow())) return true;
+            }
+        }
+        return false;
     }
 
     boolean geometryPopulationClosed() {
@@ -148,12 +169,21 @@ final class DatasetRuleContext {
 
     void forCandidates(Set<SymbolRef> types, BiPredicate<DatasetMetadata.Basket, SymbolRef> accepts,
                        Consumer<Occurrence> consumer) {
+        forCandidates(types, accepts, consumer, false);
+    }
+
+    void forViewCandidates(Set<SymbolRef> types, Consumer<Occurrence> consumer) {
+        forCandidates(types, (basket, type) -> basket.selected(), consumer, true);
+    }
+
+    private void forCandidates(Set<SymbolRef> types, BiPredicate<DatasetMetadata.Basket, SymbolRef> accepts,
+                               Consumer<Occurrence> consumer, boolean includeProjections) {
         boolean includeLinks = references.hasEmbeddedCandidates(types);
         var objectTypes = includeLinks ? types.stream().filter(type ->
                 plan.object(type).descriptor().kind() != guru.interlis.model.SymbolKind.ASSOCIATION)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet()) : types;
         if (!Collections.disjoint(objectTypes, deliveredTypes)) {
-            forObjects(header -> objectTypes.contains(header.type())
+            forObjects(includeProjections, header -> objectTypes.contains(header.type())
                     && (accepts == null || accepts.test(basket(header), header.type())), consumer);
         }
         if (includeLinks) {
@@ -369,12 +399,16 @@ final class DatasetRuleContext {
     }
 
     EvaluationResult evaluate(ExpressionProgram program, Occurrence occurrence) {
+        return program.evaluate(frame(occurrence));
+    }
+
+    EvaluationFrame frame(Occurrence occurrence) {
         var frame = new EvaluationFrame(plan, occurrence.data(), occurrence.partial(), this::visit,
                 java.util.OptionalLong.empty(), cancellation).withDataset(new DatasetPathContext(this, occurrence));
         if (occurrence.embeddedLink() != null) {
             frame = frame.withParents(List.of(occurrence.object().data()));
         }
-        return program.evaluate(frame);
+        return frame;
     }
 
     void checkDeferredConstraints(ValidationSession report) {
@@ -528,24 +562,41 @@ final class DatasetRuleContext {
     }
 
     EvaluationResult relationTargets(Occurrence source, SymbolId association, SymbolId sourceRole, SymbolId targetRole) {
+        return relationTargets(source.handle(), source.stored().basket(), source.partial(), association, sourceRole, targetRole,
+                () -> source.location(List.of(new DataLocation.Slot(plan.ref(sourceRole)))));
+    }
+
+    // DEFINED only needs target identity, uniqueness and completeness. Do not decode the target payload.
+    StoredValueCodec.StoredObjectHeader completeHeader(ObjectHandle handle) {
+        var header = objects.getHeader(handle);
+        if (header.consistency() != TransferEvent.Consistency.COMPLETE
+                || basket(header).event().consistency() != TransferEvent.Consistency.COMPLETE) {
+            throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
+        }
+        return header;
+    }
+
+    EvaluationResult relationTargets(ObjectHandle handle, long basket, boolean partial,
+                                     SymbolId association, SymbolId sourceRole, SymbolId targetRole,
+                                     java.util.function.Supplier<DataLocation> location) {
         var paths = new RelationPaths(temporary);
-        if (paths.hasUnresolved(source.handle(), sourceRole, targetRole)) {
-            return new EvaluationResult.BlockedByViolation(source.location(List.of(new DataLocation.Slot(plan.ref(sourceRole)))));
+        if (paths.hasUnresolved(handle, sourceRole, targetRole)) {
+            return new EvaluationResult.BlockedByViolation(location.get());
         }
         var type = plan.transferPlan().object(plan.ref(association)).orElseThrow();
         var external = type.slots().stream().filter(guru.interlis.transfer.RoleSlot.class::isInstance)
                 .map(guru.interlis.transfer.RoleSlot.class::cast).map(guru.interlis.transfer.RoleSlot::role)
                 .anyMatch(role -> role.external() && role.targetRoots().stream().map(plan::ref)
                         .anyMatch(root -> !populationClosed(root)));
-        if (source.partial() || external) {
+        if (partial || external) {
             return EvaluationResult.MissingContext.POPULATION;
         }
-        boolean malformed = hasMalformedLinks && (paths.hasMalformedOrigin(source.stored().basket(), sourceRole)
-                || paths.hasMalformedTarget(source.handle(), sourceRole, targetRole));
-        return new EvaluationResult.KnownObjects(() -> paths.firstTwo(source.handle(), sourceRole, targetRole, this::visit),
-                () -> paths.count(source.handle(), sourceRole, targetRole, this::visit), malformed
-                        ? Optional.of(new EvaluationResult.BlockedByViolation(
-                                source.location(List.of(new DataLocation.Slot(plan.ref(sourceRole))))))
+        boolean malformed = hasMalformedLinks && (paths.hasMalformedOrigin(basket, sourceRole)
+                || paths.hasMalformedTarget(handle, sourceRole, targetRole));
+        return new EvaluationResult.KnownObjects(() -> paths.firstTwo(handle, sourceRole, targetRole, this::visit),
+                () -> paths.count(handle, sourceRole, targetRole, this::visit),
+                () -> paths.targets(handle, sourceRole, targetRole, this::visit), malformed
+                        ? Optional.of(new EvaluationResult.BlockedByViolation(location.get()))
                         : Optional.empty());
     }
 

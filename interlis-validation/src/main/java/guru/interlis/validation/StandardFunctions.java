@@ -51,7 +51,6 @@ enum StandardFunctions {
         return switch (this) {
             case LENGTH -> count(TextLengths.canonicalLength(((TransferValue.Text) first).value()));
             case TRIM -> ExpressionEvaluator.value(new TransferValue.Text(trim(((TransferValue.Text) first).value())), true);
-            case ELEMENT_COUNT -> count(((TransferValue.Repeated) first).values().size());
             case MY_CLASS -> new Known(new TransferValue.ClassName(
                     frame.plan().qualifiedName(((TransferValue.Structured) first).type().symbol())));
             case IS_SUB_CLASS -> ExpressionEvaluator.bool(subclass(frame.plan(),
@@ -64,7 +63,7 @@ enum StandardFunctions {
                 yield ExpressionEvaluator.bool(child.size() > parent.size() && under(child, parent));
             }
             case IN_ENUM_RANGE -> inRange(enumeration, path(first), path(arguments.get(1)), path(arguments.get(2)));
-            case OBJECT_COUNT, CONVERT_UNIT, GEOMETRY_LENGTH, GEOMETRY_AREA, AREAS, AREAS_WITHOUT_GAPS -> throw new IllegalStateException("Function requires bound expression arguments");
+            case OBJECT_COUNT, ELEMENT_COUNT, CONVERT_UNIT, GEOMETRY_LENGTH, GEOMETRY_AREA, AREAS, AREAS_WITHOUT_GAPS -> throw new IllegalStateException("Function requires bound expression arguments");
         };
     }
 
@@ -72,14 +71,26 @@ enum StandardFunctions {
         var first = values.getFirst();
         return switch (this) {
             case LENGTH, TRIM -> first instanceof TransferValue.Text;
-            case ELEMENT_COUNT -> first instanceof TransferValue.Repeated;
             case MY_CLASS -> first instanceof TransferValue.Structured;
             case IS_OF_CLASS -> first instanceof TransferValue.Structured
                     && values.get(1) instanceof TransferValue.ClassName;
             case IS_SUB_CLASS -> first instanceof TransferValue.ClassName
                     && values.get(1) instanceof TransferValue.ClassName;
             case IS_ENUM_SUB_VALUE, IN_ENUM_RANGE -> values.stream().allMatch(TransferValue.Enumeration.class::isInstance);
-            case OBJECT_COUNT, CONVERT_UNIT, GEOMETRY_LENGTH, GEOMETRY_AREA, AREAS, AREAS_WITHOUT_GAPS -> false;
+            case OBJECT_COUNT, ELEMENT_COUNT, CONVERT_UNIT, GEOMETRY_LENGTH, GEOMETRY_AREA, AREAS, AREAS_WITHOUT_GAPS -> false;
+        };
+    }
+
+    static EvaluationResult elementCount(EvaluationResult argument) {
+        return switch (argument) {
+            case Known known -> known.value() instanceof TransferValue.Repeated items
+                    ? count(items.values().size()) : Unsupported.INSTANCE;
+            case UndefinedByData absent -> switch (absent.cause()) {
+                case EMPTY_COLLECTION -> count(0);
+                case INCOMPLETE_COLLECTION -> MissingContext.ATTRIBUTE_VALUE;
+                default -> absent;
+            };
+            default -> argument;
         };
     }
 

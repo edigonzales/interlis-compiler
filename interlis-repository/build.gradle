@@ -1,6 +1,15 @@
 dependencies {
     api project(':interlis-workspace')
     api project(':interlis-model')
+    implementation project(':interlis-compiler')
+    implementation project(':interlis-transfer')
+    implementation project(':interlis-xtf')
+}
+
+tasks.named('processResources') {
+    from(rootProject.file('testdata/conformance/metamodel/LICENSE.lgpl')) {
+        into 'META-INF/DatasetIdx16'
+    }
 }
 
 javaModuleTesting.whitebox(testing.suites.test) {

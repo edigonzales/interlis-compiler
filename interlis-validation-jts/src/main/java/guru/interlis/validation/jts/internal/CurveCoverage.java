@@ -29,6 +29,29 @@ import static guru.interlis.validation.jts.internal.TransferGeometryAdapter.*;
 
 final class CurveCoverage {
 
+    // One run only. Bound the prepared ring indexes by their total edge count, so
+    // large individual polygons do not evict the entire working set.
+    private static final class Locators {
+        private static final int MAX_EDGES = 65_536;
+        private record Entry(CurveValidity.SurfaceLocator locator, int edges) { }
+        private final LinkedHashMap<Integer, Entry> cache = new LinkedHashMap<>(256, 0.75f, true);
+        private int edges;
+
+        CurveValidity.SurfaceLocator get(int ordinal, Surface surface) {
+            var entry = cache.get(ordinal);
+            if (entry != null) return entry.locator();
+            var locator = new CurveValidity.SurfaceLocator(surface);
+            int size = surface.shell().segments().size();
+            for (var hole : surface.holes()) size += hole.segments().size();
+            if (size > 0 && size <= MAX_EDGES) {
+                while (edges + size > MAX_EDGES) edges -= cache.pollFirstEntry().getValue().edges();
+                cache.put(ordinal, new Entry(locator, size));
+                edges += size;
+            }
+            return locator;
+        }
+    }
+
     private record Face(GeometryEngine.Input source, Surface surface, Envelope bounds) {}
     private record Boundary(GeometryEngine.Input source, Segment segment) {}
     private record BoundaryLoop(List<Boundary> edges, List<Segment> segments, Envelope bounds) {
@@ -109,9 +132,9 @@ final class CurveCoverage {
         var unfiltered = indexed ? List.<Integer>of() : IntStream.range(0, faces.size()).boxed().toList();
         boolean traceBoundary = withoutGaps && complete && status == VALID;
         var submerged = new IdentityHashMap<Segment, List<Span>>();
+        var locators = new Locators();
         for (int i = 0; i < faces.size(); i++) {
             var first = faces.get(i);
-            // Keep at most the first face's prepared rings across comparisons.
             CurveValidity.SurfaceLocator firstLocator = null;
             var candidates = indexed ? index.query(first.bounds()) : unfiltered;
             for (Object candidate : candidates) {
@@ -122,9 +145,9 @@ final class CurveCoverage {
                 }
                 var second = faces.get(j);
                 if (firstLocator == null) {
-                    firstLocator = new CurveValidity.SurfaceLocator(first.surface());
+                    firstLocator = locators.get(i, first.surface());
                 }
-                var secondLocator = new CurveValidity.SurfaceLocator(second.surface());
+                var secondLocator = locators.get(j, second.surface());
                 var validity = new CurveValidity(second.source(), control);
                 var pair = validity.coveragePair(firstLocator, first.source(), secondLocator, orientations,
                         overlap, origin, traceBoundary);

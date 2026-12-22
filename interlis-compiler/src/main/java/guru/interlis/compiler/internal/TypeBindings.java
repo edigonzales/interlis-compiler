@@ -534,6 +534,11 @@ final class TypeBindings {
                                 "ATTRIBUTE OF @ requires an argument of this function", "ATTRIBUTE_ARGUMENT")));
                     }
                     TypeDescriptor argumentType = effectiveDescriptor(functionArgumentType(declaration, position));
+                    if (declaration.language() == guru.interlis.model.LanguageVersion.ILI24
+                            && argumentType instanceof CollectionType collection
+                            && effectiveDescriptor(collection.elementType()) instanceof StructureValueType element) {
+                        argumentType = element;
+                    }
                     if (!(argumentType instanceof guru.interlis.model.ObjectArgumentType || argumentType instanceof StructureValueType
                             || argumentType instanceof ClassValueType || argumentType instanceof guru.interlis.model.AttributePathType || argumentType instanceof ErrorType))
                         diagnostics.emitRule(declaration, "ATTRIBUTE OF @ argument must describe objects, classes or an attribute path", "ATTRIBUTE_ARGUMENT_TYPE");

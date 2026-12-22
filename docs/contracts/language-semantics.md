@@ -2,6 +2,14 @@
 
 Die gebundene Sicht bewahrt Typen, geordnete Beziehungen und Herkunft für alle Verbraucher. Sprachversionsunterschiede und bewusste Referenzabweichungen sind in den [Normentscheidungen](norm-decisions.md) belegt.
 
+## Typnamen in Modell und Topic
+
+In beiden Sprachversionen verdeckt ein lokal sichtbarer Typname im Topic
+den gleichnamigen Typnamen des umgebenden Modells. Qualifizierte Verweise
+behalten ihr Ziel. Die Bindung und `visibleSymbols` verwenden dieselbe
+Kategorie für Typnamen. Lokale Eindeutigkeit und geerbte Namen folgen
+[Entscheidung 09](norm-decisions.md#decision-09).
+
 <a id="gebundene-views"></a>
 ## Gebundene Views
 
@@ -558,7 +566,11 @@ Ein konkreter lauflokaler StructureBindings-Helfer verwendet den Aufbauzustand d
 GraphBuilder. Compiler und TypeRelations.canAssign verwenden dieselbe Relation:
 Strukturelemente passen zu ihren erlaubten Wurzeln; im FUNCTION_ARGUMENT-Kontext
 passen auch Objekte, deren Klasse die geforderte Struktur erweitert. ANYSTRUCTURE
-akzeptiert dort Strukturelemente und Einzelobjekte, keine Objektmengen oder Zahlen.
+akzeptiert dort Strukturelemente und Einzelobjekte. Für uneingeschränkte
+Formalparameter deklarierter Funktionen in 2.4 gilt zusätzlich die
+[Kompatibilitätsregel für Struktursammlungen](norm-decisions.md#struktursammlungen-als-funktionsargumente).
+Der Ausdruck behält seinen Sammlungs- oder mehrwertigen Pfadtyp. Zahlen und
+beliebige Objektmengen sind weiterhin ausgeschlossen.
 Normale eingebettete Wertzuweisung behält ihre eigene Objekt-/Strukturgrenze.
 BAG kann bei Einschränkung zu LIST werden; die umgekehrte Richtung ist unzulässig.
 Kardinalität und Elementrestriktionen werden gemeinsam geprüft.
@@ -726,6 +738,9 @@ einen PathExpression desselben Snapshots. Die Wurzel ist ein vorheriges Argument
 Eine leere Bindung bezeichnet einen legal erst wertabhängig bekannten Objekttyp;
 sie ersetzt keine fehlgeschlagene statische Bindung. Schritte erhalten Namen,
 Originalbereiche, Assoziationsqualifikation und Index.
+Bei `ATTRIBUTE OF @` darf der Bezugsparameter in 2.4 auch eine Sammlung
+von Strukturen beschreiben. Die Pfadbindung verwendet die verfügbaren
+Ziele des Elementtyps des tatsächlichen Arguments.
 
 Numerische Konstanten veröffentlichen ihre gebundene Einheit im NumericRange
 ihres Typs. PI/LNBASE bleiben ConstantExpression-Werte ohne gerundeten, als exakt

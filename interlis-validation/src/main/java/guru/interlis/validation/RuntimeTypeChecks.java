@@ -3,6 +3,7 @@ package guru.interlis.validation;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.NumericType;
 import guru.interlis.model.TypeId;
+import guru.interlis.model.TypeDescriptor;
 import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferValue;
 
@@ -10,11 +11,14 @@ final class RuntimeTypeChecks {
     private RuntimeTypeChecks() { }
 
     static boolean accepts(ValidationPlan plan, TypeId typeId, boolean mandatory, TransferValue value, Runnable visit) {
+        return accepts(plan, plan.effectiveType(typeId).orElseThrow(), mandatory, value, visit);
+    }
+
+    static boolean accepts(ValidationPlan plan, TypeDescriptor type, boolean mandatory, TransferValue value, Runnable visit) {
         visit.run();
         if (value == TransferValue.Undefined.INSTANCE) {
             return !mandatory;
         }
-        var type = plan.effectiveType(typeId).orElseThrow();
         return switch (type.kind()) {
             case BOOLEAN -> value instanceof TransferValue.BooleanValue;
             case TEXT, FORMATTED -> value instanceof TransferValue.Text;

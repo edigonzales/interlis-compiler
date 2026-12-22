@@ -1,0 +1,8 @@
+Unmodified DatasetIdx16 models for local INTERLIS data catalogues.
+
+2018-11-21
+https://github.com/claeis/ili2c/blob/0c442db37e4cf3979ea1eb415de33dd91c05721e/standard/DatasetIdx16.ili
+The accompanying ili2c licence is included in LICENSE.lgpl.
+
+2022-10-10
+https://models.interlis.ch/core/DatasetIdx16.ili

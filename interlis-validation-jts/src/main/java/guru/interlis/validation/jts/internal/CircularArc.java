@@ -99,6 +99,10 @@ record CircularArc(Point start, Point end, Point center, double radius, double s
         return new Construction.Undetermined("Intermediate position does not resolve the prescribed arc");
     }
 
+    Interval distanceSquared(Point point, int digits) {
+        return supportDistanceSquared(definition, start, end, point, -arcSide(), digits);
+    }
+
     private static Interval supportDistanceSquared(ExactCircle circle, Point start, Point end, Point support,
                                                    int direction, int digits) {
         var cx = circle.centreX(digits);

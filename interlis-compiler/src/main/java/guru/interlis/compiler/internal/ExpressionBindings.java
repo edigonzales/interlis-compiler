@@ -578,6 +578,8 @@ final class ExpressionBindings {
         var formal = typeBindings.effectiveDescriptor(expected);
         var actual = typeBindings.effectiveDescriptor(argument.typeId());
         if (formal instanceof guru.interlis.model.AttributePathType
+                || guru.interlis.model.internal.TypeCompatibility.acceptsStructureSequence(actual, formal, language,
+                        state.expression(argument.id()) instanceof PathExpression, typeBindings::effectiveDescriptor)
                 || typeBindings.assignment(actual, formal, guru.interlis.model.AssignmentContext.FUNCTION_ARGUMENT)
                         .decision() == guru.interlis.model.RelationDecision.ALLOWED) {
             return true;

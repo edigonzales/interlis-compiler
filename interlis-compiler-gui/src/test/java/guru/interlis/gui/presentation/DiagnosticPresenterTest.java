@@ -47,7 +47,7 @@ class DiagnosticPresenterTest {
                 List.of(new DiagnosticArgument.IdentifierArgument("name", "Office")));
         var diagnostic = new Diagnostic(new DiagnosticId("conflict"), new DiagnosticCode("ILI-SEM-0010"), Severity.ERROR,
                 Phase.SEMANTIC_CHECKING, "diagnostic.semantics.inheritance",
-                List.of(new DiagnosticArgument.TextArgument("rule", "scope/SCOPE_OUTER_TYPE_NAME"),
+                List.of(new DiagnosticArgument.TextArgument("rule", "scope/SCOPE_TYPE_NAME_UNIQUE"),
                         new DiagnosticArgument.IdentifierArgument("element", "Office")),
                 Optional.of(source.range(8, 14)), List.of(related), Optional.empty(), List.of(), Optional.empty(),
                 Optional.empty(), List.of());

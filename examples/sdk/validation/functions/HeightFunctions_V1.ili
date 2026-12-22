@@ -1,0 +1,5 @@
+INTERLIS 2.4;
+
+TYPE MODEL HeightFunctions_V1 (en) AT "https://example.org/points" VERSION "1" =
+  FUNCTION isValidHeight(height: NUMERIC): BOOLEAN;
+END HeightFunctions_V1.

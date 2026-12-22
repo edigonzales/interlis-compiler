@@ -40,8 +40,8 @@ public final class GuiDiagnosticsProbe {
         Path cwd = Path.of("").toAbsolutePath();
         Path dir = Files.createTempDirectory(cwd, "diagnostic-fixtures-");
         String originalSource = "!! Gebäude und Büros in Zürich, Sektor 𝐀\r\nINTERLIS 2.4;\r\nMODEL Registry AT \"https://example.invalid\" VERSION \"1\" =\r\n"
-                + "  TOPIC Office = END Office;\r\n"
-                + "  TOPIC Records =\r\n    CLASS Office = END Office;\r\n  END Records;\r\nEND Registry.\r\n";
+                + "  TOPIC Records =\r\n"
+                + "    DOMAIN Office = TEXT*20;\r\n    CLASS Office = END Office;\r\n  END Records;\r\nEND Registry.\r\n";
         Path conflict = Files.writeString(dir.resolve("Registry.ili"), originalSource);
         Path other = Files.writeString(dir.resolve("Addresses.ili"),
                 "INTERLIS 2.4; MODEL Addresses AT \"https://example.invalid\" VERSION \"1\" = "
@@ -112,7 +112,7 @@ public final class GuiDiagnosticsProbe {
                 related.doClick();
                 require(highlight(preview).getStartOffset() == start, "return to primary range");
                 table.getActionMap().get("copy-message").actionPerformed(null);
-                require(copied.get().contains("local type name 'Office'"), "English copied message");
+                require(copied.get().contains("type name 'Office'"), "English copied message");
                 component(window, "local-files", JList.class).setSelectedIndex(0);
                 require(table.getSelectedRow() == -1, "file preview clears the selected message");
                 table.setRowSelectionInterval(row, row);
@@ -129,7 +129,7 @@ public final class GuiDiagnosticsProbe {
                 window.applySettings(guru.interlis.gui.infrastructure.GuiSettings.Theme.DARK, german);
                 var table = component(window, "problems", JTable.class);
                 table.getActionMap().get("copy-message").actionPerformed(null);
-                require(copied.get().contains("Der lokale Typname 'Office'") && copied.get().contains("Hint:")
+                require(copied.get().contains("Der Typname 'Office'") && copied.get().contains("Hint:")
                         && copied.get().contains("Kollidierende Deklaration"), "German copied details and shared hint");
             });
             SwingUtilities.invokeAndWait(() -> {

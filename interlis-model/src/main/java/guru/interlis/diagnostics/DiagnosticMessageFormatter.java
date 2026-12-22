@@ -79,16 +79,12 @@ public final class DiagnosticMessageFormatter {
                     replace(language == DiagnosticLanguage.DE ? "Die Basis '{name}' muss vor ihrer Verwendung deklariert sein."
                             : "The base '{name}' must be declared before it is used.", values), Optional.empty());
         if (diagnostic.code().value().equals("ILI-SEM-0010")) {
-            if (rule.endsWith("/SCOPE_OUTER_TYPE_NAME")) return new DiagnosticMessage(
-                    replace(language == DiagnosticLanguage.DE
-                            ? "Der lokale Typname '{element}' kollidiert mit einem Namen im umschliessenden Namensraum."
-                            : "The local type name '{element}' conflicts with a name in the enclosing namespace.", values),
+            if (rule.endsWith("/SCOPE_TYPE_NAME_UNIQUE")) return new DiagnosticMessage(
+                    replace(language == DiagnosticLanguage.DE ? "Der Typname '{element}' ist in diesem Namensraum bereits deklariert."
+                            : "The type name '{element}' is already declared in this namespace.", values),
                     Optional.of(language == DiagnosticLanguage.DE
                             ? "Verwende unterschiedliche Namen für die kollidierenden Deklarationen."
                             : "Use distinct names for the conflicting declarations."));
-            if (rule.endsWith("/SCOPE_TYPE_NAME_UNIQUE")) return new DiagnosticMessage(
-                    replace(language == DiagnosticLanguage.DE ? "Der Typname '{element}' ist in diesem Namensraum bereits deklariert."
-                            : "The type name '{element}' is already declared in this namespace.", values), Optional.empty());
             if (rule.endsWith("/SCOPE_ATTRIBUTE_NAME_UNIQUE")) return new DiagnosticMessage(
                     replace(language == DiagnosticLanguage.DE ? "Das Attribut '{element}' ist in diesem Namensraum bereits deklariert."
                             : "The attribute '{element}' is already declared in this namespace.", values), Optional.empty());

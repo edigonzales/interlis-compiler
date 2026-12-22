@@ -1,5 +1,6 @@
 package guru.interlis.validator.cli;
 
+import guru.interlis.repository.header.XtfHeaderProbe;
 import guru.interlis.validation.InputRole;
 
 import java.nio.file.Path;

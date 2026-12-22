@@ -36,7 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Predicate;
+import java.util.function.Function;
 
 import guru.interlis.validation.EvaluationResult.*;
 import guru.interlis.validation.ExpressionEvaluator.Comparison;
@@ -52,21 +52,21 @@ final class ExpressionCompiler {
     private ExpressionCompiler() { }
 
     static Optional<ExpressionProgram> compile(SemanticGraph graph, TypeRelations types, ExpressionId root) {
-        return compile(graph, types, root, function -> false);
+        return compile(graph, types, root, function -> null);
     }
 
     static Optional<ExpressionProgram> compile(SemanticGraph graph, TypeRelations types, ExpressionId root,
-                                               Predicate<SymbolId> hostFunction) {
+                                               Function<SymbolId, FunctionBinding> hostFunction) {
         return compile(graph, types, root, Optional.empty(), hostFunction);
     }
 
     static Optional<ExpressionProgram> compileSet(SemanticGraph graph, TypeRelations types, ExpressionId root,
-                                                  SymbolId extent, Predicate<SymbolId> hostFunction) {
+                                                  SymbolId extent, Function<SymbolId, FunctionBinding> hostFunction) {
         return compile(graph, types, root, Optional.of(extent), hostFunction);
     }
 
     private static Optional<ExpressionProgram> compile(SemanticGraph graph, TypeRelations types, ExpressionId root,
-                                             Optional<SymbolId> extent, Predicate<SymbolId> hostFunction) {
+                                             Optional<SymbolId> extent, Function<SymbolId, FunctionBinding> hostFunction) {
         var compiler = new Compiler(graph, types, extent, hostFunction);
         return compiler.visit(root, 0)
                 ? Optional.of(new ExpressionProgram(graph.snapshotId(), root, compiler.nodes, compiler.constants, compiler.comparisons,
@@ -78,7 +78,7 @@ final class ExpressionCompiler {
         private final SemanticGraph graph;
         private final TypeRelations types;
         private final Optional<SymbolId> extent;
-        private final Predicate<SymbolId> hostFunction;
+        private final Function<SymbolId, FunctionBinding> hostFunction;
         private final Map<ExpressionId, TypedExpression> nodes = new LinkedHashMap<>();
         private final Map<ExpressionId, EvaluationResult> constants = new LinkedHashMap<>();
         private final Map<ExpressionId, Comparison> comparisons = new LinkedHashMap<>();
@@ -89,7 +89,7 @@ final class ExpressionCompiler {
         private boolean relationPathRequired;
 
         private Compiler(SemanticGraph graph, TypeRelations types, Optional<SymbolId> extent,
-                         Predicate<SymbolId> hostFunction) {
+                         Function<SymbolId, FunctionBinding> hostFunction) {
             this.graph = graph;
             this.types = types;
             this.extent = extent;
@@ -126,10 +126,19 @@ final class ExpressionCompiler {
                 case PathExpression path -> path.path().steps().stream().allMatch(this::pathStep);
                 case ObjectSetExpression set -> objectSet(set);
                 case FunctionCallExpression call -> function(call, depth);
-                case SymbolValueExpression value -> graph.symbol(value.target()).filter(symbol ->
-                        symbol instanceof ParameterSymbol || symbol instanceof ClassSymbol
-                                || symbol instanceof StructureSymbol || symbol instanceof guru.interlis.model.AttributeSymbol
-                                && effective(value.typeId()).orElse(null) instanceof guru.interlis.model.AttributePathType).isPresent();
+                case SymbolValueExpression value -> {
+                    var symbol = graph.symbol(value.target()).orElseThrow();
+                    if (symbol instanceof ParameterSymbol) yield true;
+                    if (symbol instanceof ClassSymbol || symbol instanceof StructureSymbol) {
+                        constants.put(id, new Known(new TransferValue.ClassName(
+                                ValidationPlan.qualifiedName(graph, value.target()))));
+                    } else if (symbol instanceof AttributeSymbol
+                            && effective(value.typeId()).orElse(null) instanceof guru.interlis.model.AttributePathType) {
+                        constants.put(id, new Known(new TransferValue.AttributePath(
+                                ValidationPlan.qualifiedName(graph, value.target()))));
+                    } else yield false;
+                    yield true;
+                }
                 case DefinedExpression _ -> true;
                 case UnaryExpression unary -> switch (unary.operator()) {
                     case NOT -> family(expression(unary.operand())) == Family.BOOLEAN;
@@ -158,7 +167,12 @@ final class ExpressionCompiler {
                 return false;
             }
             var standard = StandardFunctions.bind(function).orElse(null);
-            boolean supplied = hostFunction.test(function.id());
+            var host = hostFunction.apply(function.id());
+            boolean supplied = host != null;
+            if (supplied && host.implementation().requiresDataset()) {
+                datasetPathRequired = true;
+                populationRequired = true;
+            }
             boolean legacyArea = guru.interlis.model.internal.LegacyAreaFunctions.matches(function,
                     function.header().owner().flatMap(graph::symbol).orElse(null), id -> effective(id).orElse(null));
             if (standard == StandardFunctions.AREAS || standard == StandardFunctions.AREAS_WITHOUT_GAPS) {
@@ -209,6 +223,12 @@ final class ExpressionCompiler {
             if (step instanceof PathStep.AttributeStep attribute
                     && graph.symbol(attribute.target()).orElse(null) instanceof AttributeSymbol symbol) {
                 var type = effective(symbol.declaredType()).orElseThrow();
+                if (type.kind() == TypeKind.OBJECT_ARGUMENT
+                        && symbol.owner().flatMap(graph::symbol).orElse(null) instanceof guru.interlis.model.ViewSymbol) {
+                    datasetPathRequired = true;
+                    relationPathRequired = true;
+                    return true;
+                }
                 datasetPathRequired |= type.kind() == TypeKind.REFERENCE;
                 return type.kind() != TypeKind.OBJECT_ARGUMENT && type.kind() != TypeKind.OBJECT_SET;
             }

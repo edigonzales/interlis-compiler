@@ -1,6 +1,7 @@
 package guru.interlis.validator.cli;
 
 import guru.interlis.execution.CancellationToken;
+import guru.interlis.repository.header.XtfHeaderProbe;
 import guru.interlis.transfer.TransferEvent;
 import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferPlan;
@@ -10,6 +11,7 @@ import guru.interlis.validation.DatasetRuleCoverage;
 import guru.interlis.validation.DatasetScope;
 import guru.interlis.validation.InputRole;
 import guru.interlis.validation.ValidationPlan;
+import guru.interlis.validation.host.PrimaryTopics;
 import guru.interlis.validation.UncheckedRuleInfo;
 import guru.interlis.validation.ValidationCoverage;
 
@@ -22,11 +24,16 @@ import java.util.Set;
 /** Selects gaps that apply to values in this input, using the validator's rule report. */
 final class ActiveCoverage {
     private final ValidationPlan validation;
+    private final PrimaryTopics observed;
+
+    List<String> primaryTopics() { return observed.names(); }
+
     private final List<UncheckedRuleInfo> planned;
     private final Set<UncheckedRuleInfo> applicable = new LinkedHashSet<>();
 
     ActiveCoverage(ValidationPlan validation) {
         this.validation = validation;
+        this.observed = new PrimaryTopics(validation);
         this.planned = validation.uncheckedRules();
     }
 
@@ -47,7 +54,7 @@ final class ActiveCoverage {
                         throw new PrimaryModelMismatch("No declared transfer model matches the requested primary models");
                     }
                 } else if (event instanceof TransferEvent.StartBasket basket) {
-                    selected = role == InputRole.PRIMARY && validation.selectsPrimaryBasket(basket);
+                    selected = observed.observe(role, basket);
                     if (requirePrimary && !selected) {
                         throw new PrimaryModelMismatch("Basket is outside the requested primary models");
                     }
@@ -123,7 +130,7 @@ final class ActiveCoverage {
 
     List<String> gaps(ValidationCoverage coverage, DatasetScope scope) {
         var gaps = new ArrayList<String>();
-        applicable.forEach(rule -> gaps.add(rule.reason() + " " + rule.constraint().symbol().value()));
+        applicable.forEach(rule -> gaps.add(describe(rule.reason(), rule.constraint())));
         for (var rule : coverage.datasetRules()) {
             if (rule.scopes() == 0) {
                 continue;
@@ -138,7 +145,7 @@ final class ActiveCoverage {
                 if (plannedGap.isPresent()) {
                     var gap = plannedGap.orElseThrow();
                     if (!applicable.contains(gap)) {
-                        gaps.add(gap.reason() + " " + gap.constraint().symbol().value());
+                        gaps.add(describe(gap.reason(), gap.constraint()));
                     }
                     continue;
                 }
@@ -155,7 +162,7 @@ final class ActiveCoverage {
         for (var constraint : coverage.constraints()) {
             switch (constraint.status()) {
                 case CHECKED, UNDEFINED_BY_DATA -> { }
-                default -> gaps.add(constraint.status() + " " + constraint.constraint().symbol().value());
+                default -> gaps.add(describe(constraint.status(), constraint.constraint()));
             }
         }
         coverage.unsupportedValues().forEach(rule -> gaps.add("Unsupported value in " + rule.family()));
@@ -164,6 +171,13 @@ final class ActiveCoverage {
                 .orElseGet(() -> "Missing runtime context for " + rule.family())));
         coverage.incompleteContext().forEach(rule -> gaps.add("Incomplete context for " + rule.family()));
         return gaps;
+    }
+
+    private String describe(Enum<?> status, guru.interlis.model.SymbolRef constraint) {
+        var missing = validation.missingFunctions(constraint);
+        return status + " " + validation.declarationName(constraint)
+                + (missing.isEmpty() ? "" : " (missing functions: " + String.join(", ",
+                        missing.stream().map(Object::toString).toList()) + ")");
     }
 
     private static String relationMessage(ValidationCoverage.RelationGap gap, long occurrences) {

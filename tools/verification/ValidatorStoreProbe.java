@@ -68,7 +68,8 @@ public final class ValidatorStoreProbe {
         if (observation != null) observation.phase("start");
         var inputs = new ArrayList<ValidationInput>();
         addInputs(inputs, cli.primary(), InputRole.PRIMARY);
-        addInputs(inputs, cli.reference(), InputRole.REFERENCE);
+        var config = cli.configuration().resolve(Path.of("").toAbsolutePath(), TOKEN);
+        addInputs(inputs, config.paths("refdata"), InputRole.REFERENCE);
         if (observation != null) observation.phase("headers");
         var prepared = compile(cli, inputs);
         if (observation != null) observation.phase("plan");

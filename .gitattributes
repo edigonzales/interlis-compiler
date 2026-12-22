@@ -14,3 +14,7 @@ testdata/compiler/name-resolution/SO_AWJF_Gesuchsteller_20210202.ili -text
 testdata/conformance/normative/originals/*.ili -text whitespace=-blank-at-eol,-blank-at-eof
 testdata/conformance/normative/ili23.XMLGenerator23Test.attribute_GenerateXMLSchemaWithTransientAttribute.ili -text whitespace=-blank-at-eol
 testdata/conformance/normative/ili24.Refhb24Test.roadsExgm2ien.ili -text
+# Keep the bundled reference mapping model byte-identical to the ilitools source.
+interlis-validation-host/src/main/resources/guru/interlis/validation/host/IliVRefData_V1_0.ili -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof,-space-before-tab
+# Preserve both original DatasetIdx16 catalog models.
+interlis-repository/src/main/resources/guru/interlis/repository/*/DatasetIdx16.ili -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof

@@ -26,3 +26,6 @@ gibt diese Befunde aus.
 XTF 2.3: TEXT_TOO_LONG
 XTF 2.4: TEXT_TOO_LONG
 ```
+
+Das [Beispiel zu Validierungsmodellen und Java-Funktionen](functions/README.md)
+zeigt zusätzliche Views, eine eigene Funktionsbibliothek und ihren Einsatz als lokales Plugin.

@@ -7,6 +7,7 @@ import guru.interlis.model.ExpressionId;
 import guru.interlis.model.FunctionCallExpression;
 import guru.interlis.model.GeometryKind;
 import guru.interlis.model.GeometryType;
+import guru.interlis.model.MandatoryConstraint;
 import guru.interlis.model.PathExpression;
 import guru.interlis.model.PathStep;
 import guru.interlis.model.ReferenceType;
@@ -16,6 +17,7 @@ import guru.interlis.model.SymbolId;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.model.UniquenessConstraint;
+import guru.interlis.model.ViewSymbol;
 import guru.interlis.transfer.RoleSlot;
 
 import java.util.HashMap;
@@ -33,8 +35,7 @@ final class DatasetRetention {
     }
 
     static DatasetRetention compile(ValidationPlan plan) {
-        if (plan.profile() != ValidationProfile.DATASET || !plan.views().isEmpty()
-                || !plan.bindings().functions().isEmpty() || !plan.bindings().parameters().isEmpty()
+        if (plan.profile() != ValidationProfile.DATASET || !plan.bindings().parameters().isEmpty()
                 || plan.hasPopulationExpressions() || plan.datasetRules().stream().anyMatch(rule -> switch (
                         rule.declaration().definition()) {
                     case UniquenessConstraint ignored -> false;
@@ -68,6 +69,21 @@ final class DatasetRetention {
                     projections.remove(type);
                 }
             }
+        }
+        for (var view : plan.views().values()) {
+            if (!plan.subjects().selectsView(view.view())) continue;
+            if (!(view.formation() instanceof ViewSymbol.Projection projection)
+                    || view.inheritance().size() != 1 || !view.view().baseExtensions().isEmpty()) {
+                return new DatasetRetention(Map.of());
+            }
+            var base = (ViewSymbol.Base) plan.symbol(projection.base()).orElseThrow();
+            if (plan.views().containsKey(base.target())) return new DatasetRetention(Map.of());
+            var roots = List.of(plan.canonical(base.target()));
+            projections.entrySet().removeIf(entry -> {
+                var object = plan.object(entry.getKey());
+                return ModelValueRules.specializes(plan, object.descriptor(), roots)
+                        && !addProjectionSlots(plan, view, object, entry.getValue());
+            });
         }
         projections.replaceAll((type, slots) -> Set.copyOf(slots));
         return new DatasetRetention(projections);
@@ -119,6 +135,52 @@ final class DatasetRetention {
             }
         }
         return List.copyOf(targets);
+    }
+
+    // A projection only needs its filter, keys, conditions and independently checked
+    // geometry. Follow virtual attributes back to the supplied object, never guessing
+    // which fields a whole-object argument or an unresolved path might read.
+    private static boolean addProjectionSlots(ValidationPlan plan, ViewPlan view, ObjectValidationPlan object,
+                                              Set<SymbolRef> slots) {
+        var pending = new java.util.ArrayDeque<>(view.view().selections());
+        view.eagerAttributes().forEach(attribute -> pending.addAll(attribute.derivations()));
+        for (var rule : view.constraints()) {
+            switch (rule.definition()) {
+                case MandatoryConstraint mandatory -> pending.add(mandatory.condition());
+                case UniquenessConstraint unique -> {
+                    unique.where().ifPresent(pending::add);
+                    pending.addAll(unique.keys());
+                }
+                default -> { return false; }
+            }
+        }
+        var visited = new HashSet<ExpressionId>();
+        while (!pending.isEmpty()) {
+            var id = pending.removeFirst();
+            if (!visited.add(id)) continue;
+            var program = plan.datasetExpression(id).orElse(null);
+            if (program == null || plan.requiresDataset(program)) return false;
+            for (var node : program.nodes().values()) {
+                if (node instanceof FunctionCallExpression call && !call.argumentPaths().isEmpty()) return false;
+                if (!(node instanceof PathExpression path)) continue;
+                var steps = path.path().steps();
+                int offset = steps.getFirst() instanceof PathStep.ThisStep ? 1 : 0;
+                if (offset == steps.size()) return false;
+                if (steps.get(offset) instanceof PathStep.ViewBaseStep) {
+                    if (++offset == steps.size() || !(steps.get(offset) instanceof PathStep.AttributeStep step)) return false;
+                    var field = plan.field(object, step.target());
+                    if (field == null || field.derived()) return false;
+                    slots.add(field.slot().symbol());
+                } else if (steps.get(offset) instanceof PathStep.AttributeStep step) {
+                    var attribute = plan.effectiveAttribute(view.view().id(), step.target());
+                    if (attribute == null || attribute.derivations().isEmpty() || attribute.overrides().isPresent()) return false;
+                    pending.addAll(attribute.derivations());
+                } else {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean addUniqueSlots(ValidationPlan plan, UniquenessConstraint rule,

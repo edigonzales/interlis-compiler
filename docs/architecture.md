@@ -17,17 +17,19 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-model` | – | Quellenwerte, Diagnostik, Laufkontext, semantischer Graph und Schemasicht |
 | `interlis-compiler` | model | Parseradapter, eigene Syntax, Bindung, Analyse und Gültigkeitsgate |
 | `interlis-workspace` | compiler, model | Versionierte Änderungen, Resolver-SPI, Invalidierung und Sprachabfragen |
-| `interlis-repository` | workspace, model | Datei-/HTTP-Host, Indexe, Beschaffung, Cache und Lock |
+| `interlis-repository` | workspace, model, compiler, transfer, xtf | Datei-/HTTP-Host, Indexe, Beschaffung, Cache und Lock |
 | `interlis-projection` | compiler, model | Diagramm-DTOs, Dokumentationsprojektion und Rendering |
 | `interlis-transfer` | model | Formatunabhängige Transferpläne, Objektwerte und Streaming-Protokoll |
 | `interlis-validation` | transfer | Revisionsgebundener Regelplan sowie lokale und datensatzweite Validierung neutraler Transferereignisse |
+| `interlis-validation-host` | validation, repository, compiler, transfer, xtf | INI, bedingte Modellauswahl, Scope, Meldungen und lokale Referenzdaten |
+| `interlis-validation-functions` | validation, compiler | Öffentlicher Provider für ObjectPool, INTERLIS-Fragmentparser für Filter |
 | `interlis-validation-jts` | validation, JTS | Optionales JVM-Modul für analytische Geometrieoperationen |
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |
 | `interlis-explorer` | model, transfer, xtf | [Lokaler DuckDB-Store](contracts/explorer.md) für XTF 2.3 und 2.4 FULL, typisierte IQL und schreibgeschützte SQL-Abfragen |
 | `interlis-explorer-gui` | model, compiler, workspace, repository, transfer, xtf, explorer, validation, validation-jts | Lokaler Swing-Host für Modellauflösung, Import, Objektinspektion, Abfragen und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
-| `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
+| `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
 | `interlis-lsp` | workspace, compiler, projection, model, repository | LSP-/Editorhost, Scheduling und Ausgaben |
 | `interlis-wasm-bridge` | workspace, compiler, projection, model | Gemeinsames JSON-Protokoll und Sitzungen |
@@ -60,6 +62,37 @@ ausserhalb der Swing-Ereignisverarbeitung aus.
 Die Laufzeitabhängigkeiten des Validators bleiben Modell und Transferkern.
 Der Host kann `interlis-validation-mvstore` für dateigestützte Prüfungen
 wählen. Dieses Modul besitzt die temporären Dateien und bindet H2 MVStore.
+
+Der [Validierungshost](usage/sdk.md#konfiguration-und-referenzdaten) löst
+die Konfiguration vor der Modellplanung auf. Er verwendet die lokalen
+DatasetIdx16-Kataloge aus `interlis-repository`. Für die Versionswahl teilen
+sich Repository und Validator-CLI die Headerabfrage über den qualifizierten
+Export `guru.interlis.repository.header`. Das Repository bereitet für jede
+verwendete Modellversion einen eigenen Transferplan mit gebundenen Feldern
+vor. Nur der Plan ist über Kataloge hinweg wiederverwendbar.
+Das unabhängige Mapping-Schema
+enthält die unveränderte ilitools-Quelle `IliVRefData_V1_0` vom 1. Oktober 2025.
+Die Primärtopics entstehen bei der Dekodierung. Das gebundene Fachschema bleibt
+bei der anschliessenden Referenzauswahl unverändert.
+
+Das [Funktions-API](contracts/transfer-and-validation.md#java-funktionen)
+liegt in `interlis-validation`. Der Host wählt die Provider und übergibt
+ihre Bindungen bei der Planung. Die CLI registriert die mitgelieferten
+Provider aus `interlis-validation-functions` über denselben Vertrag.
+Sie verwenden ausschliesslich öffentliche Schnittstellen. Die optionale
+Geometrieengine besitzt die räumlichen Indizes. Die Datensatzsitzung
+begrenzt die Lebensdauer von Auswahlen, Indizes und Flächenvereinigungen auf ihren Prüflauf.
+Externe Provider können numerische Punktmengen halten. Die Geometrieengine verwaltet
+räumliche Segmentindizes und die vorbereiteten Ringe der Flächenprüfung.
+Die Mengenauswertung liefert externen Funktionen die ausgewählten Zeilen von
+`ALL` mit ihrem Ursprung. ObjectPool bindet Filter über die öffentlichen
+Syntax- und Validierungsdienste. Das externe [DMAV-Plugin](https://github.com/edigonzales/dmav-validation) verwendet den
+abstrakten Geometriedienst, die JTS-Typen bleiben im Geometriemodul.
+Nur die Validator-CLI lädt lokale Module
+per `ServiceLoader` in eigene JPMS-Layer. Der Compiler bindet Deklarationen
+und Attributpfade unabhängig von der Wahl der Implementierung. Die
+Transferplanung isoliert die tatsächlich übertragenen Modellwurzeln vom
+gemeinsamen Schema für Fach- und Validierungsmodelle.
 
 ## Quellen, Identitäten und Zustände
 

@@ -156,6 +156,7 @@ final class ReferenceBindings {
         BindingResolution binding = switch (resolution.status()) {
             case BOUND -> new BindingResolution.BoundTarget(resolution.target().orElseThrow());
             case UNRESOLVED -> NAME_NOT_FOUND;
+            case WRONG_KIND -> new BindingResolution.UnresolvedTarget(UnresolvedReason.REFERENCE_UNRESOLVED, resolution.candidates());
             case AMBIGUOUS -> ambiguous(resolution);
         };
         record(owner, name, binding, usage);

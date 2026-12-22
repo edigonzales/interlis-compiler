@@ -1,14 +1,18 @@
 package guru.interlis.validation;
 
+import guru.interlis.model.GeometryType;
 import guru.interlis.model.MandatoryConstraint;
+import guru.interlis.model.SetConstraint;
 import guru.interlis.model.SymbolId;
 import guru.interlis.model.ViewSymbol;
+import guru.interlis.transfer.TransferGeometry;
 import guru.interlis.transfer.TransferValue;
 
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
 
@@ -31,26 +35,29 @@ final class ViewExecutor {
                 continue;
             }
             var uniqueOrdinals = new LinkedHashMap<SymbolId, Integer>();
+            var sets = new LinkedHashMap<SymbolId, ProjectionSet>();
             for (var rule : view.constraints()) {
                 if (rule.definition() instanceof guru.interlis.model.UniquenessConstraint unique && !unique.keys().isEmpty()) {
                     uniqueOrdinals.put(rule.id(), ++uniqueRun);
+                } else if (rule.definition() instanceof SetConstraint set) {
+                    sets.put(rule.id(), new ProjectionSet(view, set));
                 }
             }
             var rowOrdinal = new long[1];
             open(view, row -> {
                 long ordinal = ++rowOrdinal[0];
                 var frame = frame(row);
-                for (var attribute : view.attributes()) {
-                    if (!attribute.derivations().isEmpty()) {
-                        var result = DerivedValueResolver.resolve(attribute, frame);
-                        report.recordViewGeometry(row, attribute, result, dataset::visit);
-                    }
+                for (var attribute : view.eagerAttributes()) {
+                    var result = DerivedValueResolver.resolve(attribute, frame);
+                    report.recordViewGeometry(row, attribute, result, dataset::visit);
                 }
                 for (var rule : view.constraints()) {
                     if (rule.definition() instanceof MandatoryConstraint mandatory) {
                         var result = dataset.program(mandatory.condition()).map(program -> program.evaluate(frame))
                                 .orElse(EvaluationResult.Unsupported.INSTANCE);
                         report.recordViewConstraint(row, rule, result);
+                    } else if (rule.definition() instanceof SetConstraint) {
+                        sets.get(rule.id()).select(row, frame);
                     } else if (rule.definition() instanceof guru.interlis.model.UniquenessConstraint unique
                             && uniqueOrdinals.containsKey(rule.id())) {
                         checkUnique(row, frame, rule, unique, uniqueOrdinals.get(rule.id()), ordinal, report);
@@ -60,10 +67,14 @@ final class ViewExecutor {
                 }
             }, (row, result) -> {
                 for (var declaration : view.constraints()) {
-                    report.recordViewConstraint(row, declaration, result);
+                    var set = sets.get(declaration.id());
+                    if (set != null) set.failure = result;
+                    else report.recordViewConstraint(row, declaration, result);
                 }
             }, 0);
             for (var rule : view.constraints()) {
+                var set = sets.get(rule.id());
+                if (set != null) report.recordViewSet(view, rule, set.evaluate(), set.members.size());
                 var ordinal = uniqueOrdinals.get(rule.id());
                 if (ordinal != null) {
                     reportUniqueGroups(rule, ordinal, report);
@@ -138,8 +149,8 @@ final class ViewExecutor {
                 if (group.size() < 2) {
                     continue;
                 }
-                var first = dataset.occurrence(new ObjectHandle(group.subject()));
-                var witness = dataset.occurrence(new ObjectHandle(group.witness()));
+                var first = dataset.retainedOccurrence(new ObjectHandle(group.subject()));
+                var witness = dataset.retainedOccurrence(new ObjectHandle(group.witness()));
                 var arguments = new java.util.ArrayList<>(witness.witness());
                 arguments.add(Long.toString(group.size()));
                 if (group.subject() == group.witness()) {
@@ -220,25 +231,133 @@ final class ViewExecutor {
         var root = dataset.plan.ref(base.target());
         var types = dataset.populationTypes().stream().filter(type -> dataset.target(root, type))
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        dataset.forCandidates(types, (basket, type) -> basket.selected(), occurrence -> {
-            var data = new ViewRow.Base(occurrence.data(), occurrence);
-            var values = new LinkedHashMap<SymbolId, ViewRow.Base>();
-            values.put(baseId, data);
-            for (var ancestor : view.inheritance()) {
-                for (var extension : ancestor.baseExtensions()) {
-                    if (!extension.base().equals(baseId)) {
-                        continue;
-                    }
-                    for (var id : extension.extensions()) {
-                        var alias = (ViewSymbol.Base) dataset.plan.symbol(id).orElseThrow();
-                        if (dataset.target(dataset.plan.ref(alias.target()), occurrence)) {
-                            values.put(id, data);
-                        }
+        dataset.forViewCandidates(types, occurrence -> {
+            consumer.accept(projection(view, baseId, occurrence));
+        });
+    }
+
+    private ViewRow projection(ViewPlan view, SymbolId baseId, DatasetRuleContext.Occurrence occurrence) {
+        var data = new ViewRow.Base(occurrence.data(), occurrence);
+        var values = new LinkedHashMap<SymbolId, ViewRow.Base>();
+        values.put(baseId, data);
+        for (var ancestor : view.inheritance()) {
+            for (var extension : ancestor.baseExtensions()) {
+                if (!extension.base().equals(baseId)) {
+                    continue;
+                }
+                for (var id : extension.extensions()) {
+                    var alias = (ViewSymbol.Base) dataset.plan.symbol(id).orElseThrow();
+                    if (dataset.target(dataset.plan.ref(alias.target()), occurrence)) {
+                        values.put(id, data);
                     }
                 }
             }
-            consumer.accept(new ViewRow(view.view().id(), values, List.of(occurrence)));
-        });
+        }
+        return new ViewRow(view.view().id(), values, List.of(occurrence));
+    }
+
+    // Evaluate WHERE once. Keep handles, not virtual rows or the geometry payload of a file-backed dataset.
+    private final class ProjectionSet implements RuntimeObjectSet {
+        private final ViewPlan view;
+        private final SetConstraint rule;
+        private final java.util.ArrayList<ObjectHandle> members = new java.util.ArrayList<>();
+        private EvaluationResult failure;
+
+        ProjectionSet(ViewPlan view, SetConstraint rule) {
+            this.view = view;
+            this.rule = rule;
+            if (!(view.formation() instanceof ViewSymbol.Projection projection)
+                    || rule.scope() == SetConstraint.SetConstraintScope.BASKET
+                    || dataset.program(rule.condition()).isEmpty()
+                    || rule.where().isPresent() && rule.where().flatMap(dataset::program).isEmpty()) {
+                failure = EvaluationResult.Unsupported.INSTANCE;
+                return;
+            }
+            var base = (ViewSymbol.Base) dataset.plan.symbol(projection.base()).orElseThrow();
+            if (!(dataset.plan.symbol(base.target()).orElseThrow() instanceof guru.interlis.model.ClassSymbol)) {
+                failure = EvaluationResult.Unsupported.INSTANCE;
+            } else if (!dataset.suppliedPopulation(dataset.plan.ref(base.target()), true)) {
+                failure = EvaluationResult.MissingContext.POPULATION;
+            }
+        }
+
+        void select(ViewRow row, EvaluationFrame frame) {
+            if (failure != null) return;
+            var source = row.origins().getFirst();
+            if (source.partial() || source.embeddedLink() != null) {
+                failure = EvaluationResult.MissingContext.POPULATION;
+                return;
+            }
+            if (rule.where().isPresent()) {
+                var selected = dataset.program(rule.where().orElseThrow()).orElseThrow().evaluate(frame);
+                if (unknown(selected)) failure = selected;
+                if (!isTrue(selected)) return;
+            }
+            members.add(source.handle());
+        }
+
+        @Override public OptionalLong count() { return OptionalLong.of(members.size()); }
+
+        @Override public void forEach(Consumer<EvaluationFrame> visitor) {
+            var base = ((ViewSymbol.Projection) view.formation()).base();
+            for (var handle : members) {
+                dataset.visit();
+                visitor.accept(frame(projection(view, base, dataset.occurrence(handle))));
+            }
+        }
+
+        @Override public Optional<GeometryEngine.Source> geometries(
+                GeometrySelection paths, GeometrySelection.Availability availability) {
+            if (!paths.holders().isEmpty() || paths.values().size() != 1) return Optional.empty();
+            var field = dataset.plan.effectiveAttribute(view.view().id(), paths.values().getFirst());
+            if (field == null || !(dataset.plan.effectiveType(field.declaredType()).orElse(null) instanceof GeometryType type)
+                    || !GeometryRules.standardForms(GeometryRules.forms(dataset.plan, type))) {
+                return Optional.empty();
+            }
+            var base = ((ViewSymbol.Projection) view.formation()).base();
+            var slot = new DataLocation.Slot(dataset.plan.ref(field.id()));
+            return Optional.of(new GeometryEngine.Source() {
+                @Override public boolean complete() { return !availability.missing; }
+                @Override public boolean reportLocalFindings() { return true; }
+
+                @Override public GeometryEngine.Cursor open() {
+                    var selected = members.iterator();
+                    return new GeometryEngine.Cursor() {
+                        @Override public Optional<GeometryEngine.Input> next() {
+                            while (selected.hasNext()) {
+                                dataset.visit();
+                                var origin = dataset.occurrence(selected.next());
+                                var row = frame(projection(view, base, origin));
+                                var result = DerivedValueResolver.resolve(field, row);
+                                if (result instanceof EvaluationResult.Known known
+                                        && known.value() instanceof TransferGeometry geometry) {
+                                    return Optional.of(GeometryParameters.input(geometry, type,
+                                            row.geometryLocation(List.of(slot)), field.languageVersion(),
+                                            id -> GeometryParameters.coordinate(dataset.plan, row.domains(), id),
+                                            row.partial()));
+                                }
+                                if (result instanceof EvaluationResult.BlockedByViolation blocked) {
+                                    availability.omit(blocked.cause());
+                                } else if (!(result instanceof EvaluationResult.UndefinedByData)) {
+                                    availability.missing = true;
+                                }
+                            }
+                            return Optional.empty();
+                        }
+
+                        @Override public void close() { }
+                    };
+                }
+            });
+        }
+
+        EvaluationResult evaluate() {
+            if (failure != null) return failure;
+            var scope = new EvaluationFrame(dataset.plan, TransferValue.Undefined.INSTANCE, false, dataset::visit,
+                    count(), dataset.cancellation()).withPopulations(dataset,
+                    (type, explicit) -> explicit ? OptionalLong::empty : this);
+            return dataset.program(rule.condition()).orElseThrow().evaluate(scope);
+        }
     }
 
     private EvaluationResult selection(ViewPlan view, ViewRow row) {

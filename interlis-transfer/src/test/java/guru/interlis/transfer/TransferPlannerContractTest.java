@@ -98,6 +98,39 @@ class TransferPlannerContractTest {
     }
 
     @Test
+    void selectingTheDataModelKeepsTheValidationViewInTheSchemaOnly() {
+        for (var edition : List.of("2.3", "2.4")) {
+            var schema = compileInline("Checks", """
+                    INTERLIS %s;
+                    MODEL SourceData AT "https://example.org" VERSION "1" =
+                      TOPIC Data = CLASS Item = label : TEXT; END Item; END Data;
+                    END SourceData.
+                    MODEL Checks AT "https://example.org" VERSION "1" =
+                      IMPORTS SourceData;
+                      VIEW TOPIC Output = DEPENDS ON SourceData.Data;
+                        VIEW Copy PROJECTION OF src~SourceData.Data.Item; = ALL OF src; END Copy;
+                      END Output;
+                    END Checks.
+                    """.formatted(edition));
+            var data = ref(schema, "SourceData");
+            var checks = ref(schema, "Checks");
+            var view = ref(schema, "Checks", "Output", "Copy");
+            var names = TransferPlanner.Names.ORIGINAL;
+            var plan = assertInstanceOf(TransferPlanningResult.Ready.class,
+                    TransferPlanner.plan(schema, names, List.of(data))).plan();
+            assertSame(schema, plan.schema());
+            assertEquals(List.of(checks), schema.rootModels());
+            assertEquals(List.of(data), plan.rootModels());
+            assertTrue(plan.model(checks).isEmpty());
+            assertTrue(plan.object(view).isEmpty());
+            assertTrue(plan.object(ref(schema, "SourceData", "Data", "Item")).isPresent());
+            assertInstanceOf(TransferPlanningResult.Unsupported.class, TransferPlanner.plan(schema));
+            assertThrows(IllegalArgumentException.class, () -> TransferPlanner.plan(schema, names, List.of(view)));
+            assertThrows(IllegalArgumentException.class, () -> TransferPlanner.plan(schema, names, List.of()));
+        }
+    }
+
+    @Test
     void abstractViewsDoNotBlockTransferOfConcreteClasses() {
         for (var edition : List.of("2.3", "2.4")) {
             var text = """

@@ -9,6 +9,18 @@ import java.util.function.BiPredicate;
 public final class TypeCompatibility {
     private TypeCompatibility() { }
 
+    /** Only for actual arguments of declared functions. Do not change the expression type. */
+    public static boolean acceptsStructureSequence(TypeDescriptor source, TypeDescriptor target,
+            LanguageVersion language, boolean path, java.util.function.Function<TypeId, TypeDescriptor> resolve) {
+        if (language != LanguageVersion.ILI24 || !(target instanceof StructureValueType structure)
+                || !structure.targetRoots().isEmpty()) return false;
+        if (source instanceof CollectionType collection) {
+            return resolve.apply(collection.elementType()) instanceof StructureValueType;
+        }
+        return path && source instanceof ObjectArgumentType objects && objects.objects()
+                && (objects.base().isPresent() || !objects.restrictions().isEmpty());
+    }
+
     /** Extension of effective definitions, distinct from assignment of values.
      * Collection elements use extension recursively, preserving unit and precision
      * restrictions. Lookups belong to the caller's compilation or snapshot. */

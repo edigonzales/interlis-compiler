@@ -911,6 +911,10 @@ final class CurveValidity {
             return extent;
         }
 
+        List<PreparedRing> boundaries() {
+            return prepared;
+        }
+
         Position locate(Point point, Runnable visit) {
             var outer = prepared.getFirst().locate(point, visit);
             if (outer != Position.INSIDE) {
