@@ -65,6 +65,44 @@ class Iql2Test {
     }
 
     @Test
+    void testsCalculatedResultsWithoutInventingTransferStates() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "simple.xtf")) {
+            try (var result = store.query("""
+                    SELECT count / 0 AS quotient, DEFINED(quotient), DEFINED(count - count),
+                           DEFINED(#false), DEFINED(CASE WHEN count > 0 THEN "" END),
+                           DEFINED(" "), DEFINED(CASE WHEN count < 0 THEN count END),
+                           DEFINED(COALESCE(quotient, 0)), DEFINED(quotient > 0),
+                           DEFINED(INTERLIS.objectCount(parent->items)),
+                           DEFINED(ELEMENT_COUNT(details))
+                    FROM Item WHERE quotient == UNDEFINED AND count / 1 != UNDEFINED
+                    """, QueryOptions.defaults(), CancellationToken.none())) {
+                assertTrue(result.next());
+                assertNull(result.getObject(0));
+                var expected = List.of(false, true, true, false, true, false, true, false, false, true);
+                for (int i = 0; i < expected.size(); i++) assertEquals(expected.get(i), result.getBoolean(i + 1));
+                assertFalse(result.next());
+            }
+            assertEquals(List.of(List.of("0")), rows(store, """
+                    SELECT COUNT(*) AS n FROM Item WHERE count < 0
+                    HAVING DEFINED(n) AND NOT(DEFINED(AVG(count))) AND SUM(count) == UNDEFINED
+                    """));
+            assertEquals(List.of(List.of("1")), rows(store, """
+                    SELECT COUNT(*) FROM (PROFILE Item) WHERE DEFINED(maximum)
+                    """));
+            assertEquals(List.of(List.of("1")), rows(store, """
+                    SELECT COUNT(*) FROM Item GROUP BY DEFINED(count / 0) HAVING NOT(DEFINED(count / 0))
+                    """));
+        }
+        for (var state : List.of("MISSING", "UNDEFINED", "INVALID")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                    "SELECT count + 1 AS n FROM Item WHERE n IS " + state, 10));
+        }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT SUM(count) AS n FROM Item WHERE DEFINED(n)", 10));
+    }
+
+    @Test
     void enforcesInterlisSpellingAndDecodesTextBeforeBinding() throws Exception {
         var plan = plan("Reference24");
         var query = Iql.compile(plan, """

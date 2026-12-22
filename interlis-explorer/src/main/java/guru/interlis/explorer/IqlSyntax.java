@@ -28,11 +28,11 @@ final class IqlSyntax {
     }
 
     sealed interface Expression permits Path, Call, Function, AggregateCall, Literal, Arithmetic, Measurement, Predicate {}
-    sealed interface Predicate extends Expression permits Test, ClassTest, Duplicate, Not, Truth, Comparison, In, Branch, Between,
+    sealed interface Predicate extends Expression permits Defined, Test, ClassTest, Duplicate, Not, Truth, Comparison, In, Branch, Between,
             SpatialRelation, TextSearch, Junction, Exists, All, SpatialExists, Intersects, WithinDistance {}
 
     enum LiteralKind { TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
-    enum State { EMPTY, DEFINED, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
+    enum State { EMPTY, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
     sealed interface Selector permits PositionSelector, ElementFilter {}
     record PositionSelector(PathIndex index) implements Selector {}
@@ -76,6 +76,7 @@ final class IqlSyntax {
     record Literal(Token token, LiteralKind kind, Object value, Path unit) implements Expression {
         Literal(Token token, LiteralKind kind, Object value) { this(token, kind, value, null); }
     }
+    record Defined(Expression value) implements Predicate {}
     record Test(Path path, State state, boolean negated) implements Predicate {}
     record ClassTest(Path object, Path type, boolean only, boolean negated) implements Predicate {}
     record Duplicate(List<Path> fields) implements Predicate {}
@@ -108,6 +109,7 @@ final class IqlSyntax {
             case Junction j -> List.of(j.left(), j.right());
             case Not n -> List.of(n.operand());
             case Truth t -> List.of(t.operand());
+            case Defined d -> List.of(d.value());
             case Test t -> List.of(t.path());
             case TextSearch t -> List.of(t.value());
             case Between b -> List.of(b.value());
@@ -459,11 +461,11 @@ final class IqlSyntax {
                 index++;
                 if (operator.is("==")) operator = new Token(Kind.SYMBOL, "=", operator.start(), operator.end());
                 if (peek().is("UNDEFINED")) {
-                    if (!(left instanceof Path path) || !List.of("=", "!=", "<>").contains(operator.text())) {
-                        throw peek().error("Compare a path to UNDEFINED with ==, != or <>");
+                    if (!List.of("=", "!=", "<>").contains(operator.text())) {
+                        throw peek().error("Compare a value to UNDEFINED with ==, != or <>");
                     }
                     index++;
-                    return new Test(path, State.DEFINED, operator.is("="));
+                    return operator.is("=") ? new Not(new Defined(left)) : new Defined(left);
                 }
                 return new Comparison(left, operator, arithmetic(aggregates));
             }
@@ -687,9 +689,9 @@ final class IqlSyntax {
             throw peek().error("Use row predicates in WHERE before grouping");
         }
         if (takeCall("DEFINED")) {
-            Path value = path();
+            var value = condition(aggregates);
             require(")");
-            return new Test(value, State.DEFINED, false);
+            return new Defined(value);
         }
         if (takeCall("IS_DUPLICATE")) {
             if (inHaving || inElementFilter) throw tokens.get(index - 2).error("Use IS_DUPLICATE on the outer source");

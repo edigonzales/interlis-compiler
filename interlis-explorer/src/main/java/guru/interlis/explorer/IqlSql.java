@@ -410,6 +410,7 @@ final class IqlSql {
             case IqlSyntax.Duplicate duplicate -> duplicate(scope, duplicate);
             case IqlSyntax.ClassTest test -> paths.identity(scope, test.object()).typeName()
                     + (test.negated() ? " NOT IN " : " IN ") + typeNames(bound.classes().get(test));
+            case IqlSyntax.Defined d -> definedValue(scope, d.value());
             case IqlSyntax.Test test -> test(scope, test);
             case IqlSyntax.Comparison comparison -> scalars.compare(scope, comparison);
             case IqlSyntax.In in -> scalars.in(scope, in);
@@ -540,6 +541,19 @@ final class IqlSql {
         return row.associationId() != null ? row.associationId() : row.typeName();
     }
 
+    private String definedValue(Scope scope, IqlSyntax.Expression expression) {
+        if (expression instanceof IqlSyntax.Path path && bound.catalog() == null) {
+            return defined(scope, resolve(scope, path));
+        }
+        if (expression instanceof IqlSyntax.Literal literal) {
+            return "".equals(bound.literals().get(literal).value()) ? "FALSE" : "TRUE";
+        }
+        // A calculation has no slot. Evaluate its result once, even for text.
+        var result = scalar(scope, resolve(scope, expression), anchor(expression));
+        String value = result.kind() == Kind.TEXT ? "nullif(" + result.sql() + ", '')" : result.sql();
+        return "(" + value + " IS NOT NULL)";
+    }
+
     String test(Scope scope, IqlSyntax.Test test) {
         var binding = resolve(scope, test.path());
         if (test.state() == IqlSyntax.State.EMPTY) {
@@ -547,9 +561,6 @@ final class IqlSql {
             String known = knownCollection(scope, field);
             String exists = exists(scope, field, test.path());
             return "(CASE WHEN " + known + " THEN " + (test.negated() ? "" : "NOT ") + exists + " END)";
-        }
-        if (test.state() == IqlSyntax.State.DEFINED) {
-            return (test.negated() ? "NOT " : "") + defined(scope, binding);
         }
         String state = state(scope, binding);
         String result = "COALESCE((" + state + ") = " + quote(test.state().name()) + ", FALSE)";

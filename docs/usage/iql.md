@@ -310,7 +310,7 @@ conjunction = truth {AND truth}
 truth       = condition [IS [NOT] (TRUE | FALSE | UNKNOWN)]
 condition   = NOT "(" predicate ")" | operand
               | operand ("==" | "!=" | "<>" | "<" | "<=" | ">" | ">=") operand
-              | DEFINED "(" path ")" | path ("==" | "!=" | "<>") UNDEFINED
+              | DEFINED "(" value ")" | operand ("==" | "!=" | "<>") UNDEFINED
               | path IS [NOT] EMPTY
               | path IS [NOT] OF [ONLY] qualifiedName
               | path IS [NOT] (MISSING | UNDEFINED | INVALID | UNRESOLVED | INCOMPATIBLE)
@@ -731,7 +731,21 @@ zur lokalen Quelle. Äussere Objekte bleiben über ihren Alias erreichbar.
 den expliziten Transferzustand. Bei fehlendem Slot und leerem Text ist
 diese Prüfung falsch und `NOT(DEFINED(x))` wahr.
 
-`DEFINED(x)` prüft den ganzen Pfad. Ein fehlendes oder explizit undefiniertes
+Bei einem berechneten Skalar prüft `DEFINED(ausdruck)` das Ergebnis.
+NULL und leerer Text ergeben FALSE. Null als Zahl, #false und Text mit
+Leerzeichen ergeben TRUE. Das gilt auch für Aggregate und Katalogspalten.
+Eine Division durch null, ein CASE ohne Treffer und ELSE oder ein unbekanntes
+Prädikat liefern NULL. Die Ursache untersucht man am Originalpfad.
+Diagnosen wie Präzisions- und Projektionsfehler bleiben erhalten.
+
+```sql
+SELECT Nummer, ELEMENT_AVG(Liegenschaft->Flaechenmass) AS Durchschnitt
+FROM Grundstueck
+WHERE DEFINED(Durchschnitt)
+```
+
+Bei einem ursprünglichen Modellpfad oder seinem Alias prüft
+`DEFINED(x)` den ganzen Pfad. Ein fehlendes oder explizit undefiniertes
 Glied und ein leerer TEXT ergeben FALSE. Ein fehlerhafter Wert oder ein
 unauflösbarer oder typfremder Verweis ergibt unbekannt. `NOT(DEFINED(x))`
 negiert diese Prüfung dreiwertig. Die folgenden fünf Tests beziehen sich

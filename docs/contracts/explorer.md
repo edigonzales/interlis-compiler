@@ -338,6 +338,11 @@ am selben Element. Die SQL-Erzeugung verwendet dafür dieselbe
 Elementrelation mit getrennten Aliasbereichen. Räumliche Vorprüfungen
 der WHERE-Bedingung berücksichtigen die Vorauswahl.
 
+DEFINED unterscheidet nach Auflösung der Aliase zwischen der dreiwertigen
+Pfadprüfung und der Ergebnisprüfung. Berechnete Skalare und Katalogfelder
+sind bei NULL oder leerem Text undefiniert. Ausdrucksfehler werden
+weitergegeben. Die Prüfung erzeugt keine zusätzlichen Transferzustände.
+
 ### Bestandsstatistiken
 
 SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan

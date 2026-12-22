@@ -307,6 +307,7 @@ final class IqlBinder {
                     a.right() == null ? null : resolve.apply(a.right()), a.scale());
             case Call c -> new Call(c.name(), c.arguments().stream().map(resolve).toList(), c.level());
             case TextSearch t -> new TextSearch(resolve.apply(t.value()), t.text(), t.prefix());
+            case Defined d -> new Defined(resolve.apply(d.value()));
             case Test t -> new Test(pathArgument(t.path(), resolve, t.state().name()), t.state(), t.negated());
             case Function f -> new Function(f.name(), pathArgument(f.path(), resolve, f.name().text()));
             case Measurement m -> new Measurement(m.name(), pathArgument(m.path(), resolve, m.name().text()), m.point());
@@ -410,6 +411,7 @@ final class IqlBinder {
             case Branch b -> new Key("branch", null, List.of(key(b.value(), paths), b.negated(), key(b.node(), paths)));
             case Between b -> new Key("BETWEEN", null, List.of(key(b.value(), paths), b.negated(),
                     key(b.lower(), paths), key(b.upper(), paths)));
+            case Defined d -> new Key("DEFINED", null, List.of(key(d.value(), paths)));
             case Test t -> new Key("IS", paths.get(t.path()), List.of(t.state(), t.negated()));
             case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
             case TextSearch t -> new Key("text", null, List.of(key(t.value(), paths), t.prefix(), t.text().value()));
@@ -760,6 +762,16 @@ final class IqlBinder {
                 }
                 classes.put(test, test.only() ? matches : model.descendants(matches.getFirst()));
             }
+            case Defined d -> {
+                if (d.value() instanceof Path p && catalog == null) {
+                    if (path(scope, p).row() != null && !p.indexed()) {
+                        throw p.last().error("Expected an attribute, role or position");
+                    }
+                } else if (d.value() instanceof Literal literal) {
+                    if (literal.kind() == IqlSyntax.LiteralKind.ENUMERATION) throw literal.token().error("Expected a model enumeration");
+                    bindLiteral(literal, null);
+                } else checkScalar(scope, d.value());
+            }
             case Test t -> {
                 if (t.state() == State.EMPTY) {
                     element(path(scope, t.path(), PathUse.COLLECTION), t.path().last(), false);
@@ -927,6 +939,7 @@ final class IqlBinder {
             case Measurement m -> m.name();
             case AggregateCall call -> call.argument() == null ? call.name() : anchor(call.argument());
             case IqlSyntax.Literal literal -> literal.token();
+            case Defined d -> anchor(d.value());
             case Test t -> t.path().last();
             case ClassTest t -> t.object().last();
             case Duplicate d -> d.fields().getFirst().last();
