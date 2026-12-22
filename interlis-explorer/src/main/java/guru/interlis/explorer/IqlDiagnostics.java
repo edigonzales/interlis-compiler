@@ -97,11 +97,24 @@ record IqlDiagnostics(IqlModel model, String text) {
                 token.text(), candidates);
     }
 
+    QueryException association(ObjectDescriptor owner, Token token, List<IqlModel.Role> links) {
+        if (!links.isEmpty()) {
+            var paths = links.stream().map(r -> model.relationships.qualifiedPath(owner, r))
+                    .distinct().sorted().limit(MAX_HINTS).toList();
+            return alternatives(text, token, token.end(), "Ambiguous association access " + token.text()
+                    + ". Choose the source role with " + String.join(" or ", paths), paths);
+        }
+        var names = model.roles(owner).stream().map(r -> r.name()).distinct()
+                .filter(name -> model.relationships.links(owner, name).size() == 1).map(name -> "\\" + name).toList();
+        return suggest(token, token.end(), "Unknown association access " + token.text(), token.text(), names);
+    }
+
     QueryException collection(Query query, Path path, int index, IqlBinder.Type type) {
         var token = path.segments().get(index);
         var collection = type.value() instanceof CollectionType c ? c : null;
         var cardinality = collection == null ? type.role().cardinality() : collection.cardinality();
-        String kind = collection == null ? "multi-valued role" : collection.collectionKind().name();
+        String kind = collection != null ? collection.collectionKind().name()
+                : type.role().link() ? "collection of association objects" : "multi-valued role";
         String upper = cardinality.upper() instanceof CardinalityUpper.Finite f ? f.value().toString() : "*";
         String message = token.text() + " is a " + kind + " with cardinality " + cardinality.lower() + ".." + upper;
         boolean selected = query.selections().stream().anyMatch(s -> s.expression() == path);

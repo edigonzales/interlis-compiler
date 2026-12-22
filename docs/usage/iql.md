@@ -1062,6 +1062,13 @@ SHOW RELATIONSHIPS Grundstueck
 
 Das Ergebnis enthält `name`, `kind`, `target`, `association`, `source_role`,
 `cardinality`, `multiple`, `ordered`, `embedded`, `external` und `navigable`.
+Die folgenden drei Spalten ergänzen den Zugriff auf den Link selbst.
+`link_path` enthält den eindeutigen Kurzzugriff wie `\subject`,
+`qualified_link_path` die qualifizierte Form wie `reviewer[Review]` und
+`link_cardinality` die Kardinalität des Linkzugriffs über die Ausgangsrolle.
+Ein nicht verfügbarer Pfad ist NULL. Bei Referenzattributen und konkreten
+Linkenden sind alle drei Spalten NULL.
+
 Die Kardinalität beschreibt die Modelldeklaration. `multiple` beschreibt
 die Navigation vom konkreten Ausgangstyp. So ist Liegenschaft von
 Grundstueck aus mehrwertig. Am einzelnen Link GrundstueckLiegenschaft
@@ -1299,7 +1306,8 @@ term        = path | aggregate | literal | "(" value ")"
               | DISTANCE "(" path "," POINT "(" x "," y ")" ")"
 elementFilter = AS name WHERE predicate
 qualifiedName = name {"." name}
-path        = name [selector] {"->" name [selector]}
+path        = step {"->" step}
+step        = (name ["[" qualifiedName "]"] | "\" name) [selector]
 selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
 predicate   = disjunction ["=>" disjunction]
 disjunction = conjunction {OR conjunction}

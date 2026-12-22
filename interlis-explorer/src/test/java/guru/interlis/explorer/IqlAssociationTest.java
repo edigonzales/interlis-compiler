@@ -146,7 +146,14 @@ class IqlAssociationTest {
         var xml = data().replace("<reviewer", "<other i:ref=\"p2\"/><reviewer")
                 .replace("</Data>", "<Parent i:tid=\"p2\"/></Data>");
         try (var store = open(plan, xml)) {
-            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT \\subject FROM Parent", 10));
+            String query = "SELECT ELEMENT_COUNT(\\subject) FROM Parent";
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 10));
+            assertEquals(2, error.corrections().size());
+            for (var fix : error.corrections()) {
+                var edit = fix.edits().getFirst();
+                assertEquals("\\subject", query.substring(edit.start(), edit.end()));
+                Iql.compile(plan, query.replace("\\subject", edit.replacement()), 10);
+            }
             assertEquals(List.of(List.of("1", "0"), List.of("0", "1")), rows(store, """
                     SELECT ELEMENT_COUNT(reviewer[Review]), ELEMENT_COUNT(other[Review]) FROM Parent"""));
             assertEquals(List.of(List.of("p2", "i1")), rows(store, """
@@ -236,5 +243,25 @@ class IqlAssociationTest {
             assertEquals(List.of(List.of("INVALID", "NULL", "2")), rows(store, """
                     SELECT STATE(\\subject[2]), TID(\\subject[FIRST]), ELEMENT_COUNT(\\subject) FROM Parent"""));
         }
+    }
+
+    @Test
+    void completesLinkPathsWithTheirOwnFieldsAndSourceQualifications() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject --", "subject (ORDERED) --"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->|")
+                .containsAll(List.of("\\subject", "reviewer[Review]", "subject")));
+        assertEquals(List.of("\\subject"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\su|"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[|").contains("Review"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\subject[|")
+                .containsAll(List.of("remark", "FIRST", "LAST")));
+        for (String path : List.of("\\subject", "reviewer[Review]", "reviewer[Review][DEFINED(remark)]")) {
+            assertTrue(completionTexts(plan, "SELECT r->| FROM Parent p EXPAND p->" + path + " AS r")
+                    .containsAll(List.of("subject", "remark", "reviewer")), path);
+        }
+        assertTrue(completionTexts(plan, "SELECT i->\\parent->| FROM Item i").contains("note"));
+        assertTrue(completionTexts(plan, "SELECT i->items[Link]->| FROM Item i").contains("note"));
+        assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[Review]->|").contains("subject"));
+        assertTrue(completionTexts(plan, "SELECT i->| FROM Parent p EXPAND p->reviewer[Review]->subject AS i")
+                .contains("title"));
     }
 }

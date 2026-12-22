@@ -52,7 +52,7 @@ final class IqlCompletion {
     IqlCompletion(TransferPlan plan, String text, int caret) {
         this.text = text;
         var scanned = IqlSyntax.scan(text, false);
-        tokens = scanned.subList(0, scanned.size() - 1);
+        tokens = pathTokens(scanned.subList(0, scanned.size() - 1));
         if (at(0, "USING") && wordAt(1)) {
             var names = new ArrayList<IqlSyntax.Token>();
             names.add(tokens.get(1));
@@ -77,6 +77,22 @@ final class IqlCompletion {
         }
         cursor = position;
         word = text.substring(start, caret);
+    }
+
+    // Keep a partially entered association access replaceable as a single word.
+    private static List<IqlSyntax.Token> pathTokens(List<IqlSyntax.Token> input) {
+        var result = new ArrayList<IqlSyntax.Token>();
+        for (int i = 0; i < input.size(); i++) {
+            var token = input.get(i);
+            if (token.is("\\")) {
+                var last = i + 1 < input.size() && input.get(i + 1).kind() == IqlSyntax.Kind.WORD
+                        && input.get(i + 1).start() == token.end() ? input.get(++i) : token;
+                token = new IqlSyntax.Token(IqlSyntax.Kind.WORD, last == token ? "\\" : "\\" + last.text(),
+                        token.start(), last.end());
+            }
+            result.add(token);
+        }
+        return result;
     }
 
     private static boolean precedesCaret(IqlSyntax.Token token, int caret) {
@@ -219,7 +235,7 @@ final class IqlCompletion {
             if (!wordAt(object)) return List.of();
             path(object, names);
             if (names.isEmpty()) return List.of();
-            var owner = follow(scopes(root.source(), expansions(root)), names);
+            var owner = follow(scopesUntil(root.source(), expansions(root), cursor), names);
             if (of == prefix.left() - 1 && prefix.qualifiers().isEmpty()) suggest("ONLY", "Exact class");
             sourceSuggestions(prefix, model.relatedSources(owner));
             return List.copyOf(matches.values());
@@ -261,7 +277,7 @@ final class IqlCompletion {
             if (prefix.qualifiers().isEmpty() && cursor == root.next() && expansions.isEmpty()) {
                 nextClauseSuggestions();
             }
-            var visible = scopes(root.source(), expansions);
+            var visible = scopesUntil(root.source(), expansions, cursor);
             if (quantifier >= 0 && prefix.qualifiers().isEmpty()) {
                 var names = new ArrayList<String>();
                 int next = path(quantifier + 1, names);
@@ -273,14 +289,22 @@ final class IqlCompletion {
                     return List.copyOf(matches.values());
                 }
             }
-            if (bracket >= 0 && at(cursor - 1, "[")) {
+            if (bracket >= 0 && cursor == bracket + 1) {
+                var names = before(bracket).qualifiers();
+                var outer = scopesUntil(root.source(), expansions, bracket);
+                if (!names.isEmpty()) {
+                    var owner = owner(outer, names);
+                    if (owner != null) for (var link : model.relationships.outgoing(owner, names.getLast())) {
+                        suggest(model.relationships.qualifiedName(owner, link), "Association from " + names.getLast());
+                    }
+                }
                 var value = attributeType(visible, before(bracket).qualifiers());
                 if (value instanceof CoordinateType coord && !coord.multiCoordinate()) {
                     for (int i = 1; i <= coord.dimensions(); i++) suggest(Integer.toString(i), "Coordinate axis");
                     return List.copyOf(matches.values());
                 }
                 var current = visible.getLast();
-                if (visible.size() < 2 || !current.alias().equals("THIS")) return List.of();
+                if (visible.size() < 2 || !current.alias().equals("THIS")) return List.copyOf(matches.values());
                 var path = before(bracket);
                 var target = collection(visible.subList(0, visible.size() - 1), path.qualifiers());
                 if (target != null && target.ordered()) {
@@ -557,6 +581,17 @@ final class IqlCompletion {
             effective = visible.getLast().type();
         } else {
             effective = follow(visible, prefix.qualifiers());
+            if (effective == null) {
+                var names = prefix.qualifiers();
+                var owner = owner(visible, names);
+                if (owner != null && member(owner, names.getLast()) instanceof IqlModel.Role link && link.link()) {
+                    for (var route : model.roles(owner)) {
+                        if (route.association().equals(link.association()) && route.source().equals(link.source())) {
+                            suggest(route.name(), descriptions.description(route));
+                        }
+                    }
+                }
+            }
             if (effective == null && kind == Argument.ELEMENT) {
                 effective = follow(visible, prefix.qualifiers(), true);
                 int function = prefix.left() - 2;
@@ -573,12 +608,22 @@ final class IqlCompletion {
         var roles = model.roles(effective);
         for (var role : roles) {
             String name = shortName(role.target());
+            var link = model.relationships.linkFor(effective, role);
+            if (link != null) {
+                var linkType = new IqlBinder.Type(QueryCursor.Kind.VALUE, null, null, link, null);
+                if (kind == Argument.ANY || kind.accepts(model, linkType)
+                        || !link.multiple() && kind != Argument.STRUCTURES && kind != Argument.ROLE_TARGETS) {
+                    String detail = "Association " + link.association().name().declared();
+                    if (model.relationships.links(effective, name).size() == 1) suggest("\\" + name, detail);
+                    suggest(model.relationships.qualifiedPath(effective, link), detail);
+                }
+            }
             boolean navigable = (role.multiple() ? model.collectionTarget(role) : model.target(role)).isPresent()
                     && model.attribute(effective, name).isEmpty()
                     && roles.stream().filter(other -> shortName(other.target()).equals(name)).count() == 1;
             var type = new IqlBinder.Type(QueryCursor.Kind.VALUE, null, null, role, null);
             boolean intermediate = !role.multiple() && kind != Argument.STRUCTURES && kind != Argument.ROLE_TARGETS;
-            if (kind == Argument.ANY || navigable && (kind.accepts(model, type) || intermediate)) {
+            if (navigable && (kind == Argument.ANY || kind.accepts(model, type) || intermediate)) {
                 suggest(name, descriptions.description(role));
             }
         }
@@ -657,14 +702,16 @@ final class IqlCompletion {
         while (true) {
             int field = left - 1;
             boolean indexed = false;
-            if (at(field, "]")) {
+            String qualification = "";
+            while (at(field, "]")) {
                 int open = openBracket(field);
                 if (open < 0) break;
-                indexed = position(open, field);
+                if (position(open, field)) indexed = true;
+                else qualification = qualifier(open, field);
                 field = open - 1;
             }
             if (!wordAt(field)) break;
-            qualifiers.addFirst(tokens.get(field).text() + (indexed ? "[]" : ""));
+            qualifiers.addFirst(tokens.get(field).text() + qualification + (indexed ? "[]" : ""));
             left = field;
             if (!separator(left - 1)) break;
             left--;
@@ -760,12 +807,43 @@ final class IqlCompletion {
                 hasPosition, next, link);
     }
 
+    private String qualifier(int open, int close) {
+        if (open + 1 >= close || (close - open) % 2 != 0) return "";
+        var name = new StringBuilder("[");
+        for (int i = open + 1; i < close; i++) {
+            if ((i - open) % 2 == 1 ? !wordAt(i) : !at(i, ".")) return "";
+            name.append(tokens.get(i).text());
+        }
+        return name.append(']').toString();
+    }
+
+    private IqlModel.Member member(ObjectDescriptor owner, String name) {
+        int bracket = name.indexOf('[');
+        if (bracket < 0) return model.member(owner, name).orElse(null);
+        var source = name.substring(0, bracket);
+        String association = name.substring(bracket + 1, name.length() - 1);
+        var fallback = model.member(owner, source).orElse(null);
+        var links = model.relationships.qualified(owner, source, association);
+        return links.size() == 1 && !model.booleanFilter(fallback, association) ? links.getFirst() : fallback;
+    }
+
+    private ObjectDescriptor owner(List<Source> visible, List<String> names) {
+        return names.size() == 1 ? visible.getLast().type() : follow(visible, names.subList(0, names.size() - 1));
+    }
+
     private CollectionTarget collection(List<Source> visible, List<String> names) {
         if (names.isEmpty() || names.size() == 1 && alias(visible, names.getFirst()) != null) return null;
-        var owner = names.size() == 1 ? visible.getLast().type() : follow(visible, names.subList(0, names.size() - 1));
-        if (owner == null) return null;
+        var owner = owner(visible, names);
         String name = names.getLast();
-        var member = model.member(owner, name).orElse(null);
+        IqlModel.Member member = null;
+        if (owner != null) member = member(owner, name);
+        else if (names.size() >= 2) {
+            var prior = names.subList(0, names.size() - 1);
+            var participant = owner(visible, prior);
+            if (participant != null && member(participant, prior.getLast()) instanceof IqlModel.Role link && link.link()) {
+                member = model.relationships.participant(participant, link, name);
+            }
+        }
         if (member instanceof IqlModel.Attribute attribute && attribute.type() instanceof CollectionType collection) {
             TypeDescriptor element = model.type(collection.elementType());
             return new CollectionTarget(model.target(element).orElse(null), element,
@@ -773,7 +851,8 @@ final class IqlCompletion {
         }
         if (member instanceof IqlModel.Role role) {
             return model.collectionTarget(role)
-                    .map(target -> new CollectionTarget(target, null, "Role target", role.target().role().ordered(), role.association())).orElse(null);
+                    .map(target -> new CollectionTarget(target, null, role.link() ? "Association" : "Role target",
+                            role.ordered(), role.link() ? null : role.association())).orElse(null);
         }
         return null;
     }
@@ -792,7 +871,7 @@ final class IqlCompletion {
         int next = start;
         while (next < tokens.size() && tokens.get(next).kind() == IqlSyntax.Kind.WORD) {
             String name = tokens.get(next++).text();
-            if (at(next, "[")) {
+            while (at(next, "[")) {
                 int open = next++;
                 int depth = 1;
                 while (next < tokens.size() && depth > 0) {
@@ -801,6 +880,7 @@ final class IqlCompletion {
                     next++;
                 }
                 if (depth == 0 && position(open, next - 1)) name += "[]";
+                else if (depth == 0 && !name.contains("[")) name += qualifier(open, next - 1);
             }
             path.add(name);
             if (next >= tokens.size() || !separator(next)) break;
@@ -809,7 +889,7 @@ final class IqlCompletion {
         return next;
     }
 
-    private List<Source> scopes(Source root, List<Expansion> expansions) {
+    private List<Source> scopesUntil(Source root, List<Expansion> expansions, int stop) {
         var visible = new ArrayList<>(List.of(root));
         var stack = new ArrayDeque<Integer>();
         for (var expansion : expansions) {
@@ -818,7 +898,7 @@ final class IqlCompletion {
             if (expansion.position() != null) visible.addFirst(expansion.position());
             if (expansion.link() != null) visible.addFirst(expansion.link());
         }
-        for (int i = 0; i < cursor; i++) {
+        for (int i = 0; i < stop; i++) {
             if (at(i, "[")) {
                 stack.push(visible.size());
                 var target = collection(visible, before(i).qualifiers());
@@ -876,10 +956,10 @@ final class IqlCompletion {
         for (int i = binding == null ? 0 : 1; i < path.size() && type != null; i++) {
             String field = path.get(i);
             boolean indexed = field.endsWith("[]");
-            var member = model.member(type, indexed ? field.substring(0, field.length() - 2) : field).orElse(null);
+            var member = member(type, indexed ? field.substring(0, field.length() - 2) : field);
             if (member == null) return null;
             if (indexed) {
-                if (member instanceof IqlModel.Role r && r.target().role().ordered()) type = model.collectionTarget(r).orElse(null);
+                if (member instanceof IqlModel.Role r && r.ordered()) type = model.collectionTarget(r).orElse(null);
                 else if (member instanceof IqlModel.Attribute a && a.type() instanceof CollectionType list
                         && list.collectionKind() == CollectionKind.LIST) type = model.target(model.type(list.elementType())).orElse(null);
                 else return null;

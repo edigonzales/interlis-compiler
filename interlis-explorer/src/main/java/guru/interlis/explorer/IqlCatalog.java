@@ -209,21 +209,27 @@ final class IqlCatalog {
             if (member instanceof IqlModel.Role role) {
                 var end = role.target().role();
                 String target = targetName(role);
+                var link = model.relationships.linkFor(owner, role);
+                String access = link != null && model.relationships.links(owner, role.name()).size() == 1
+                        ? "\\" + role.name() : null;
                 row(role.name(), "ROLE", target, role.association().name().declared().toString(),
                         role.source() == null ? null : IqlModel.shortName(role.source()), cardinality(end.cardinality()),
                         role.multiple(), end.ordered(), plan.embeddedAssociation(role.association().symbol()).isPresent(),
-                        end.external(), navigable(owner, role, target));
+                        end.external(), navigable(owner, role, target), access,
+                        link == null ? null : model.relationships.qualifiedPath(owner, link),
+                        link == null ? null : cardinality(link.cardinality()));
             } else if (member instanceof IqlModel.Attribute attr) {
                 var collection = attr.type() instanceof CollectionType c ? c : null;
                 if (!(model.elementType(attr) instanceof ReferenceType reference)) continue;
                 String target = targetName(attr);
                 row(attr.name(), "REFERENCE", target, null, null, cardinality(attr.slot().cardinality()),
                         collection != null, collection != null && collection.collectionKind() == CollectionKind.LIST,
-                        null, reference.external(), navigable(owner, attr, target));
+                        null, reference.external(), navigable(owner, attr, target), null, null, null);
             }
         }
         return List.of(text("name"), text("kind"), text("target"), text("association"), text("source_role"),
-                text("cardinality"), flag("multiple"), flag("ordered"), flag("embedded"), flag("external"), flag("navigable"));
+                text("cardinality"), flag("multiple"), flag("ordered"), flag("embedded"), flag("external"), flag("navigable"),
+                text("link_path"), text("qualified_link_path"), text("link_cardinality"));
     }
 
     private String targetName(IqlModel.Member member) {

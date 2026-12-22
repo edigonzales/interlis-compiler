@@ -48,6 +48,25 @@ final class IqlRelationships {
                 .filter(r -> model.matches(r.association().name().declared(), association)).toList();
     }
 
+    String qualifiedName(ObjectDescriptor owner, Role link) {
+        String source = shortName(link.source());
+        var name = link.association().name().declared();
+        if (qualified(owner, source, name.last()).size() == 1
+                && !model.booleanFilter(model.member(owner, source).orElse(null), name.last())
+                && !name.last().equalsIgnoreCase("FIRST") && !name.last().equalsIgnoreCase("LAST")) return name.last();
+        return name.toString();
+    }
+
+    String qualifiedPath(ObjectDescriptor owner, Role link) {
+        return shortName(link.source()) + "[" + qualifiedName(owner, link) + "]";
+    }
+
+    Role linkFor(ObjectDescriptor owner, Role participant) {
+        if (!accessible(owner, participant)) return null;
+        return link(participant.association(), participant.source(),
+                model.roleSlots(participant.association()).size() == 2 ? participant.target() : null);
+    }
+
     private Role link(ObjectDescriptor association, RoleSlot source, RoleSlot opposite) {
         var slots = model.roleSlots(association);
         var cardinality = opposite == null ? guru.interlis.model.Cardinality.unboundedFrom(0)

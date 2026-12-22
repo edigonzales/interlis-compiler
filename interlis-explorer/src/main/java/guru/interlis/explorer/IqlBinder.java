@@ -592,7 +592,7 @@ final class IqlBinder {
             if (member == null) {
                 if (token.text().startsWith("\\")) {
                     var links = model.relationships.links(owner, token.text().substring(1));
-                    throw token.error((links.isEmpty() ? "Unknown" : "Ambiguous") + " association access " + token.text());
+                    throw diagnostics.association(owner, token, links);
                 }
                 var name = token.text();
                 boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(name));

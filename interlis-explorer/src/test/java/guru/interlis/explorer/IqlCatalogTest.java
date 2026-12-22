@@ -165,11 +165,14 @@ class IqlCatalogTest {
             var roles = preview(store, "SHOW RELATIONSHIPS Parent");
             var subject = roles.stream().filter(r -> r.getFirst().equals("subject")).findFirst().orElseThrow();
             assertEquals(List.of("subject", "ROLE", "RelationsDemo.Data.Item", "RelationsDemo.Data.Review",
-                    "reviewer", "0..*", "true", "true", "false", "false", "true"), subject);
+                    "reviewer", "0..*", "true", "true", "false", "false", "true",
+                    "\\subject", "reviewer[Review]", "0..*"), subject);
             var items = roles.stream().filter(r -> r.getFirst().equals("items")).findFirst().orElseThrow();
             assertEquals("true", items.get(8));
             for (var role : roles) {
-                Iql.compile(plan, "SELECT ELEMENT_COUNT(p->" + role.getFirst() + ") FROM Parent p", 5);
+                for (int column : List.of(0, 11, 12)) {
+                    Iql.compile(plan, "SELECT ELEMENT_COUNT(p->" + role.get(column) + ") FROM Parent p", 5);
+                }
             }
             assertEquals(preview(store, "DESCRIBE Item"), preview(store, "DESCRIBE Parent->subject"));
             var ends = preview(store, "SHOW RELATIONSHIPS Review");

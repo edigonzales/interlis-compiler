@@ -303,6 +303,10 @@ Ihre Reihenfolge folgt bei Klassen zuerst den Attributen, dann den
 sichtbaren Rollen in Transferplanreihenfolge. Assoziationsobjekte behalten
 die Slotfolge einschliesslich konkreter Rollenenden. Der Katalog prüft
 keine referenzielle Existenz und liest keine Transferobjekte.
+Die zusätzlichen Spalten `link_path`, `qualified_link_path` und
+`link_cardinality` stehen am Ende von SHOW RELATIONSHIPS. Die bisherigen
+Spalten behalten ihre Positionen. Pfadvorschläge und Korrekturen verwenden
+dieselben sichtbaren Ausgangsrollen wie der Binder.
 
 SHOW ENUM verwendet die effektive Aufzählung der Domäne oder des
 Attributs in der Reihenfolge des Compilers. Dieselbe Entscheidung über
