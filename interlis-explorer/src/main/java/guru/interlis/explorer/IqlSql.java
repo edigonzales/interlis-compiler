@@ -100,6 +100,7 @@ final class IqlSql {
         final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
+        final Map<IqlBinder.Key, Computed> caseKeys = new HashMap<>();
         final Map<IqlBinder.Key, String> booleanKeys = new HashMap<>();
         final Map<IqlBinder.Key, String> allResults = new HashMap<>();
         boolean filtering;
@@ -242,6 +243,12 @@ final class IqlSql {
         // Lift grouped predicates once. DuckDB cannot group by correlated subqueries and
         // repeated JDBC placeholders are distinct expressions even for identical values.
         for (var key : bound.groups()) {
+            if (key instanceof IqlSyntax.Call call && call.name().is("CASE")) {
+                var result = scalars.call(scope, call);
+                String caseTable = alias();
+                scope.joins.add(" CROSS JOIN LATERAL (SELECT " + result.sql() + " AS v) " + caseTable);
+                scope.caseKeys.put(IqlBinder.key(call, bound.paths()), new Computed(result.kind(), caseTable + ".v"));
+            }
             if (key instanceof IqlSyntax.Predicate || key instanceof IqlSyntax.Literal) {
                 String expression = predicate(scope, key, true);
                 var identity = IqlBinder.key(key, bound.paths());

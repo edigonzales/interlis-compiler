@@ -123,4 +123,21 @@ class Iql2Test {
         }
     }
 
+
+    @Test
+    void evaluatesOnlyTheFirstTrueCaseBranchAndChecksAllBranchTypes() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("ok", "1")), rows(store, """
+                    SELECT CASE WHEN details[3]->label == "x" THEN "unknown"
+                           WHEN count > 1 THEN "ok" ELSE "bad" END AS label, COUNT(*)
+                    FROM Item GROUP BY ALL HAVING label == "ok"
+                    """));
+            assertEquals(List.of(List.of("0")), rows(store,
+                    "SELECT COUNT(CASE WHEN #false THEN count + 1e40 END) FROM Item"));
+        }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT CASE WHEN #true THEN count ELSE required END FROM Item", 10));
+    }
+
 }

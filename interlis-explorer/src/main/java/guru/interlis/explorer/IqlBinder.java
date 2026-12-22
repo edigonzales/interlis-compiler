@@ -487,7 +487,7 @@ final class IqlBinder {
             return Type.computed(Kind.BOOLEAN);
         }
         if (expression instanceof Call c) {
-            if (!c.name().is("COALESCE")) {
+            if (!c.name().is("COALESCE") && !c.name().is("CASE")) {
                 if (c.arguments().size() != 1) throw c.name().error("Expected one temporal argument");
                 var type = checkScalar(scope, c.arguments().getFirst());
                 if (type.kind() != Kind.DATE && type.kind() != Kind.DATETIME) throw c.name().error("Expected a date or datetime");
@@ -495,21 +495,28 @@ final class IqlBinder {
             }
             if (c.arguments().size() < 2) throw c.name().error("COALESCE requires at least two arguments");
             Type result = null;
-            for (var arg : c.arguments()) {
-                if (arg instanceof Literal) continue;
-                var type = checkScalar(scope, arg);
+            var results = new ArrayList<Expression>();
+            for (int i = 0; i < c.arguments().size(); i++) {
+                var arg = c.arguments().get(i);
+                if (c.conditionAt(i)) {
+                    predicate(scope, arg);
+                    continue;
+                }
+                results.add(arg);
+                if (arg instanceof Literal l && l.unit() == null) continue;
+                var type = arg instanceof Literal l ? literalType(l) : checkScalar(scope, arg);
                 if (result == null) result = type;
                 else {
-                    if (result.kind() != type.kind()) throw anchor(arg).error("Incompatible COALESCE types");
+                    if (result.kind() != type.kind()) throw anchor(arg).error("Incompatible " + c.name().text() + " types");
                     validateComparison(result, type, anchor(arg));
                 }
             }
             if (result == null) {
-                var first = (Literal) c.arguments().getFirst();
+                var first = (Literal) results.getFirst();
                 if (first.kind() == IqlSyntax.LiteralKind.ENUMERATION) throw first.token().error("Expected a model enumeration");
                 result = Type.computed(bindLiteral(first, null));
             }
-            for (var arg : c.arguments()) if (arg instanceof Literal l) bindLiteral(l, result);
+            for (var arg : results) if (arg instanceof Literal l) bindLiteral(l, result);
             return result;
         }
         if (expression instanceof Literal l) throw l.token().error("Expected an attribute or function");

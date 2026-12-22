@@ -33,7 +33,7 @@ final class IqlCompletion {
                              Source element, int aliasEnd, Source position, boolean hasPosition, int next, Source link) {}
     private enum FieldKind { ANY, COLLECTION, ELEMENT, NUMBER, EXTREMUM, CALENDAR, GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, ENUMERATION }
 
-    private static final List<String> KEYWORDS = List.of("SELECT", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
+    private static final List<String> KEYWORDS = List.of("SELECT", "CASE", "WHEN", "THEN", "ELSE", "END", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
             "LEFT", "EXPAND", "IN", "BETWEEN", "MISSING", "DEFINED", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "#true", "#false", "EXISTS", "IS_DUPLICATE", "INTERSECTS",
             "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "HAVING", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 

@@ -199,6 +199,7 @@ value       = predicate
 operand     = term {("+" | "-") term}
 term        = path | aggregate | literal | "(" value ")"
               | ABS "(" value ")" | ROUND "(" value ["," integer] ")"
+              | CASE WHEN predicate THEN value {WHEN predicate THEN value} [ELSE value] END
               | COALESCE "(" value "," value {"," value} ")"
               | (DATE | YEAR | MONTH | DAY) "(" value ")"
               | (TID | OID | BID | CLASSNAME | STATE) "(" path ")"
@@ -583,6 +584,11 @@ Gruppenaggregate können in HAVING geprüft werden. Sie dürfen weder
 verschachtelt noch in WHERE oder GROUP BY verwendet werden. In HAVING
 und ORDER BY haben Ergebnisaliase Vorrang. Elementfilter behalten ihren
 lokalen Kontext. Ein Alias erzeugt kein neues Modellattribut.
+
+`CASE WHEN count > 5 THEN "gross" ELSE "klein" END` verwendet das Ergebnis
+der ersten wahren Bedingung. Falsch und unbekannt führen zum nächsten
+Zweig. Ohne Treffer und ELSE ist das Resultat NULL. Alle Ergebnisse müssen
+typ- und einheitenverträglich sein. Das Resultat ist ein berechneter Skalar.
 
 `COALESCE(count, 0)` liefert den ersten von SQL-NULL verschiedenen Skalar.
 Mindestens zwei Argumente müssen typkompatibel sein. Es gelten die

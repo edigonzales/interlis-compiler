@@ -2219,6 +2219,8 @@ class IqlTest {
             assertEquals(List.of("5", 0.0, 0.0, 1.0, 1.0), filtered.parameters());
             assertEquals(List.of("5"), filtered.checks().getFirst().parameters());
             assertNull(runCheck(connection, filtered));
+            assertNull(runCheck(connection, Iql.compile(plan, select +
+                    "CASE WHEN #true THEN #true ELSE " + spatial + " END", 100)));
             assertNull(runCheck(connection, Iql.compile(plan, select + "#false AND " + spatial, 100)));
             assertNull(runCheck(connection, Iql.compile(plan, select + spatial + " OR #true", 100)));
             assertTrue(runCheck(connection, Iql.compile(plan, select + "#false OR " + spatial, 100))

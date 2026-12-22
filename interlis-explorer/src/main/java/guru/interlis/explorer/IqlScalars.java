@@ -233,10 +233,20 @@ final class IqlScalars {
     }
 
     Computed call(Scope scope, IqlSyntax.Call call) {
+        if (!scope.filtering && !scope.caseKeys.isEmpty() && call.name().is("CASE") && !IqlSyntax.containsAggregate(call)) {
+            var key = scope.caseKeys.get(IqlBinder.key(call, sql.bound.paths()));
+            if (key != null) return key;
+        }
         var values = new java.util.ArrayList<String>();
         Kind kind = null;
-        for (var argument : call.arguments()) {
-            if (argument instanceof IqlSyntax.Literal l) {
+        var guards = new java.util.ArrayList<Guard>();
+        for (int i = 0; i < call.arguments().size(); i++) {
+            var argument = call.arguments().get(i);
+            int first = sql.checks.size();
+            if (call.conditionAt(i)) {
+                String condition = sql.predicate(scope, argument, true);
+                values.add(condition);
+            } else if (argument instanceof IqlSyntax.Literal l) {
                 var literal = sql.bound.literals().get(l);
                 kind = literal.kind();
                 if (sql.bound.groups().isEmpty() || IqlSyntax.containsAggregate(call)) {
@@ -259,6 +269,22 @@ final class IqlScalars {
                 }
                 values.add(input);
             }
+            if (call.name().is("CASE")) {
+                for (int j = first; j < sql.checks.size(); j++) sql.checks.get(j).guards().addAll(guards);
+                if (call.conditionAt(i)) {
+                    guards.add(new Guard(scope, "(" + values.getLast() + ") IS TRUE"));
+                } else if (i % 2 == 1) {
+                    guards.removeLast();
+                    guards.add(new Guard(scope, "(" + values.get(i - 1) + ") IS NOT TRUE"));
+                }
+            }
+        }
+        if (call.name().is("CASE")) {
+            var result = new StringBuilder("CASE");
+            for (int i = 0; i < values.size(); i++) {
+                result.append(call.conditionAt(i) ? " WHEN " : i % 2 == 1 ? " THEN " : " ELSE ").append(values.get(i));
+            }
+            return new Computed(kind, result.append(" END").toString());
         }
         if (call.name().is("DATE")) return new Computed(Kind.DATE, "CAST(" + values.getFirst() + " AS DATE)");
         if (!call.name().is("COALESCE")) {

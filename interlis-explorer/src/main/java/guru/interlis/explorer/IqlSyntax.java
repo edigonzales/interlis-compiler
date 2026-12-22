@@ -50,6 +50,11 @@ final class IqlSyntax {
 
     record Call(Token name, List<Expression> arguments) implements Expression {
         Call { arguments = List.copyOf(arguments); }
+
+        // Searched CASE alternates condition/result, followed by an optional fallback.
+        boolean conditionAt(int index) {
+            return name.is("CASE") && index % 2 == 0 && index + 1 < arguments.size();
+        }
     }
 
     record Function(Token name, Path path, int level) implements Expression {
@@ -673,6 +678,18 @@ final class IqlSyntax {
             Expression nested = condition(aggregates);
             require(")");
             return nested;
+        }
+        if (peek().is("CASE") && tokens.get(index + 1).is("WHEN")) {
+            index++;
+            var arguments = new ArrayList<Expression>();
+            while (take("WHEN")) {
+                arguments.add(condition(aggregates));
+                require("THEN");
+                arguments.add(condition(aggregates));
+            }
+            if (take("ELSE")) arguments.add(condition(aggregates));
+            require("END");
+            return new Call(name, arguments);
         }
         if (takeCall("COALESCE") || takeCall("YEAR") || takeCall("MONTH") || takeCall("DAY") || takeCall("DATE")) {
             var arguments = new ArrayList<Expression>();
