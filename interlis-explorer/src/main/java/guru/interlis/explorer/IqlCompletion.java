@@ -233,8 +233,9 @@ final class IqlCompletion {
         if (root != null) {
             var expansions = expansions(root);
             int bracket = openBracket(cursor);
-            int all = openCall("ALL");
-            boolean elementCondition = bracket >= 0 || all >= 0;
+            int quantifier = Math.max(openCall("ALL"), openCall("EXISTS"));
+            if (quantifier >= 0 && at(quantifier + 1, "FROM")) quantifier = -1;
+            boolean elementCondition = bracket >= 0 || quantifier >= 0;
             boolean rowCondition = elementCondition || openCall("COUNT_IF") >= 0;
             for (var expansion : expansions) {
                 if (prefix.left() == expansion.keyword() + 1) {
@@ -250,13 +251,14 @@ final class IqlCompletion {
                 nextClauseSuggestions();
             }
             var visible = scopes(root.source(), expansions);
-            if (all >= 0 && prefix.qualifiers().isEmpty()) {
+            if (quantifier >= 0 && prefix.qualifiers().isEmpty()) {
                 var names = new ArrayList<String>();
-                int next = path(all + 1, names);
+                int next = path(quantifier + 1, names);
                 boolean alias = at(next, "AS") && wordAt(next + 1) && cursor == next + 2;
                 if ((cursor == next || alias) && collection(visible, names) != null) {
                     if (!alias) suggest("AS", "Element alias");
-                    suggest("WHERE", "Condition for every selected element");
+                    suggest("WHERE", at(quantifier - 1, "ALL") ? "Condition for every selected element"
+                            : "Condition for a matching element");
                     return List.copyOf(matches.values());
                 }
             }
@@ -785,7 +787,7 @@ final class IqlCompletion {
         if (names.isEmpty()) return null;
         boolean explicit = at(next, "AS") && wordAt(next + 1);
         int where = explicit ? next + 2 : next;
-        if (!explicit && !at(start - 2, "ALL") || where >= cursor || !at(where, "WHERE")) return null;
+        if (!explicit && !at(start - 2, "ALL") && !at(start - 2, "EXISTS") || where >= cursor || !at(where, "WHERE")) return null;
         var collection = collection(visible, names);
         return collection == null ? null : new Source(collection.type(), collection.value(),
                 explicit ? tokens.get(next + 1).text() : "THIS", collection.description());

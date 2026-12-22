@@ -317,7 +317,7 @@ final class IqlBinder {
                     pathArgument(r.other(), resolve, r.operation()), r.operation());
             case WithinDistance w -> new WithinDistance(pathArgument(w.path(), resolve, "WITHIN_DISTANCE"),
                     w.anchor(), w.x(), w.y(), w.radius(), w.unit());
-            case Exists x -> new Exists(pathArgument(x.path(), resolve, "EXISTS"));
+            case Exists x -> new Exists(pathArgument(x.path(), resolve, "EXISTS"), x.test());
             case All a -> new All(pathArgument(a.path(), resolve, "ALL"), a.test());
             case Path p -> {
                 if (!having && (p.segments().size() != 1 || scope.aliases().containsKey(p.name())
@@ -415,7 +415,7 @@ final class IqlBinder {
             case TextSearch t -> new Key("text", null, List.of(key(t.value(), paths), t.prefix(), t.text().value()));
             case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).toList());
             case All all -> new Key("ALL", paths.get(all.path()), all.test().signature());
-            case Exists e -> new Key("EXISTS", paths.get(e.path()), List.of());
+            case Exists e -> new Key("EXISTS", paths.get(e.path()), e.test() == null ? List.of() : e.test().signature());
             case Intersects i -> new Key(i.operation(), paths.get(i.path()), i.box());
             case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other())));
             case WithinDistance w -> new Key("WITHIN_DISTANCE", paths.get(w.path()), List.of(w.x(), w.y(), w.radius()));
@@ -826,7 +826,11 @@ final class IqlBinder {
                 var item = element(path(scope, all.path(), PathUse.COLLECTION), all.path().last(), false);
                 predicate(scope.with(all.test().alias(), item, true), all.test().condition());
             }
-            case Exists exists -> element(path(scope, exists.path(), PathUse.EXISTS), exists.path().last(), true);
+            case Exists exists -> {
+                var item = element(path(scope, exists.path(), PathUse.EXISTS), exists.path().last(), true);
+                var test = exists.test();
+                if (test != null) predicate(scope.with(test.alias(), item, true), test.condition());
+            }
             case Intersects spatial -> geometry(scope, spatial.path());
             case SpatialRelation relation -> {
                 geometry(scope, relation.path());

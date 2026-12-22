@@ -320,7 +320,7 @@ condition   = NOT "(" predicate ")" | operand
               | (CONTAINS | STARTS_WITH) "(" value "," text ")"
               | IS_DUPLICATE "(" path {"," path} ")"
               | ALL "(" path [AS name] WHERE predicate ")"
-              | EXISTS "(" path [elementFilter] ")"
+              | EXISTS "(" path [[AS name] WHERE predicate] ")"
               | EXISTS "(" FROM [ONLY] qualifiedName [AS] name
                 {EXPAND path AS name [VIA qualifiedName AS name] [AT name]}
                 WHERE predicate ")"
@@ -494,8 +494,21 @@ AT gibt die ursprüngliche Position zurück. Doppelte Werte und Links bleiben
 einzeln erhalten. Für EXISTS und ELEMENT_COUNT ist `[PLZ == :plz]` gleichwertig
 zu `AS e WHERE e->PLZ == :plz`.
 
-Pro Schritt ist nur ein Selektor zulässig. Position und Filter sowie beide
-Filterschreibweisen lassen sich am selben Schritt nicht kombinieren.
+Pro Schritt ist nur ein Selektor zulässig. Bei ELEMENT_COUNT darf man
+Klammerfilter und AS … WHERE am selben Schritt nicht kombinieren.
+
+EXISTS und ALL können die ausgewählten Elemente anschliessend mit WHERE
+prüfen. Ohne AS bezieht sich die Bedingung auf das aktuelle Element.
+`EXISTS(Gebaeudeeingang WHERE EDID == 0)` sucht mindestens einen Treffer.
+FALSE und UNKNOWN zählen dabei nicht. Beide Bedingungen im folgenden
+Beispiel gelten für denselben Eingang.
+
+```sql
+SELECT EGID FROM Gebaeude
+WHERE EXISTS(Gebaeudeeingang[PLZ == 4500] WHERE DEFINED(Hausnummer))
+```
+
+
 Gefilterte Sammlungen lassen sich über EXPAND oder Elementaggregate ausgeben.
 Gruppenaggregate und EXISTS mit eigener FROM-Quelle sind im Filter unzulässig.
 

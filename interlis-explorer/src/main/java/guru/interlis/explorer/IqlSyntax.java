@@ -87,7 +87,7 @@ final class IqlSyntax {
     record Between(Expression value, Literal lower, Literal upper, boolean negated) implements Predicate {}
     record TextSearch(Expression value, Literal text, boolean prefix) implements Predicate {}
     record Junction(Expression left, String operator, Expression right) implements Predicate {}
-    record Exists(Path path) implements Predicate {}
+    record Exists(Path path, ElementFilter test) implements Predicate {}
     record All(Path path, ElementFilter test) implements Predicate {}
     record SpatialExists(Path source, boolean only, Token alias, List<Expansion> expansions,
                          Expression filter) implements Predicate {}
@@ -533,20 +533,25 @@ final class IqlSyntax {
             require(")");
             return new SpatialExists(source, only, alias, List.copyOf(expansions), condition);
         }
-        Path path = filteredPath(path());
+        Path path = path();
+        var test = peek().is("AS") || peek().is("WHERE") ? elementTest("EXISTS") : null;
         require(")");
-        return new Exists(path);
+        return new Exists(path, test);
     }
 
     private All all() {
         var collection = path();
+        var test = elementTest("ALL");
+        require(")");
+        return new All(collection, test);
+    }
+
+    private ElementFilter elementTest(String quantifier) {
         int start = index;
         boolean implicit = !take("AS");
         var alias = implicit ? new Token(Kind.WORD, "THIS", peek().start(), peek().end()) : alias();
-        if (!take("WHERE")) throw peek().error("ALL requires WHERE followed by an element condition");
-        var test = elementFilter(start, alias, implicit);
-        require(")");
-        return new All(collection, test);
+        if (!take("WHERE")) throw peek().error(quantifier + " requires WHERE followed by an element condition");
+        return elementFilter(start, alias, implicit);
     }
 
     private Path filteredPath(Path path) {

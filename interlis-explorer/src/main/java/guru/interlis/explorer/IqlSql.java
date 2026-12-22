@@ -627,16 +627,7 @@ final class IqlSql {
         var field = value(resolve(parent, all.path()), all.path().last());
         String known = knownCollection(parent, field);
         var elements = paths.elements(parent, field, all.path());
-        var scope = elements.scope();
-        // The bracket filter has finished. Its implicit THIS must not shadow an outer element.
-        scope.bindings.remove("THIS");
-        scope.bindings.put(all.test().alias().text(), elements.item());
-        int first = checks.size();
-        String test = predicate(scope, all.test().condition(), true);
-        if (elements.condition() != null) {
-            var selected = new Guard(scope, elements.condition());
-            for (int i = first; i < checks.size(); i++) checks.get(i).guards().add(selected);
-        }
+        String test = elementTest(elements, all.test(), true);
         // One result per occurrence. A counterexample wins over an unknown result.
         String flags = "SELECT " + test + " AS flag FROM " + elements.source();
         String counts = alias();
@@ -649,9 +640,26 @@ final class IqlSql {
         return result;
     }
 
+    private String elementTest(IqlPaths.Elements elements, IqlSyntax.ElementFilter testFilter, boolean distinguishUnknown) {
+        var scope = elements.scope();
+        // The bracket filter has finished. Its implicit THIS must not shadow an outer element.
+        scope.bindings.remove("THIS");
+        scope.bindings.put(testFilter.alias().text(), elements.item());
+        int first = checks.size();
+        String test = predicate(scope, testFilter.condition(), distinguishUnknown);
+        if (elements.condition() != null) {
+            var selected = new Guard(scope, elements.condition());
+            for (int i = first; i < checks.size(); i++) checks.get(i).guards().add(selected);
+        }
+        return test;
+    }
+
     String exists(Scope parent, IqlSyntax.Exists exists) {
         var value = value(resolve(parent, exists.path()), exists.path().last());
-        return exists(parent, value, exists.path());
+        if (exists.test() == null) return exists(parent, value, exists.path());
+        var elements = paths.elements(parent, value, exists.path());
+        var test = elementTest(elements, exists.test(), false);
+        return "EXISTS (SELECT 1 FROM " + elements.source() + " AND (" + test + "))";
     }
 
     private String exists(Scope parent, Value value, IqlSyntax.Path path) {

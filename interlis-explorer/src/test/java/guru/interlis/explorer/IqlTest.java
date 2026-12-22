@@ -69,7 +69,12 @@ class IqlTest {
                             ALL(details[label == "absent"] WHERE #false),
                             ALL(scores WHERE THIS >= :min),
                             ALL(scores[THIS > 2] WHERE THIS >= i->count),
-                            ALL(scores AS s WHERE s == i->count)
+                            ALL(scores AS s WHERE s == i->count),
+                            EXISTS(details WHERE amount > i->count),
+                            EXISTS(details[label == "second"] WHERE amount > 0),
+                            EXISTS(details[#true] AS d WHERE d->amount == 6),
+                            EXISTS(scores[THIS > :min] WHERE THIS == 2),
+                            EXISTS(scores WHERE THIS == i->count)
                      FROM Item i""", QueryOptions.defaults().withParameters(Map.of("min", 2)), RUN)) {
             assertTrue(result.next());
             assertNull(result.getBoolean(0));
@@ -80,8 +85,15 @@ class IqlTest {
             assertTrue(result.getBoolean(4));
             assertTrue(result.getBoolean(5));
             assertFalse(result.getBoolean(6));
+            assertTrue(result.getBoolean(7));
+            assertFalse(result.getBoolean(8));
+            assertTrue(result.getBoolean(9));
+            assertFalse(result.getBoolean(10));
+            assertTrue(result.getBoolean(11));
             assertFalse(result.next());
         }
+        assertTrue(completionTexts(plan, "SELECT EXISTS(details |) FROM Item").containsAll(List.of("AS", "WHERE")));
+        assertTrue(completionTexts(plan, "SELECT EXISTS(details WHERE |) FROM Item").contains("amount"));
         assertEquals(List.of("1"), values(file, plan, """
                 SELECT COUNT_IF(ALL(scores WHERE THIS <= 5)) FROM Item
                 GROUP BY ALL(scores WHERE THIS >= 2) HAVING COUNT_IF(ALL(scores WHERE THIS == 5)) == 0"""));
@@ -387,7 +399,7 @@ class IqlTest {
                 "SELECT * FROM Item WHERE EXISTS(count[THIS > 0])", "count",
                 "SELECT * FROM Item WHERE EXISTS(details[bogus == 1])", "bogus",
                 "SELECT * FROM Item WHERE EXISTS(details[label == \"x\"][FIRST])", "[",
-                "SELECT * FROM Item WHERE EXISTS(details[#true] AS d WHERE #true)", "AS",
+                "SELECT * FROM Item WHERE ELEMENT_COUNT(details[#true] AS d WHERE #true) > 0", "AS",
                 "SELECT * FROM Item WHERE EXISTS(details[EXISTS(FROM Item i WHERE #true)])", "FROM"
         ).entrySet()) {
             var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, entry.getKey(), 10));

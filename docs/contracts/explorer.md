@@ -333,6 +333,11 @@ Elementfilter und unabhängige Quellen behalten ihren eigenen Namensraum.
 Die Erweiterung betrifft IQL 2 und lässt die veröffentlichten Java-Verträge
 und die Projektionsversion 4 unverändert.
 
+EXISTS und ALL binden Auswahl und anschliessende WHERE-Prüfung
+am selben Element. Die SQL-Erzeugung verwendet dafür dieselbe
+Elementrelation mit getrennten Aliasbereichen. Räumliche Vorprüfungen
+der WHERE-Bedingung berücksichtigen die Vorauswahl.
+
 ### Bestandsstatistiken
 
 SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan
