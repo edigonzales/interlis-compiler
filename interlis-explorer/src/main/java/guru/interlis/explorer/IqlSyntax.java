@@ -870,6 +870,9 @@ final class IqlSyntax {
                 if (peek().is("[")) throw peek().error("Use only one position or filter per collection step");
             }
         } while (take("->"));
+        if (peek().is(".") && index + 2 < tokens.size() && tokens.get(index + 2).is("(")) {
+            throw tokens.get(index + 1).error("External INTERLIS functions are not supported in IQL");
+        }
         if (peek().is(".")) throw replace(peek().start(), peek().end(), "->");
         return new Path(segments, selectors);
     }

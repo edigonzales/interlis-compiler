@@ -22,7 +22,12 @@ final class IqlScalars {
 
     private Computed enumerationOrder(Scope scope, IqlSyntax.Path path, String input) {
         var type = (EnumerationType) sql.bound.paths().get(path).type().value();
-        String existing = scope.enumerationOrders.get(input);
+        return enumerationOrder(scope, type, input);
+    }
+
+    private Computed enumerationOrder(Scope scope, EnumerationType type, String input) {
+        var orders = scope.enumerationOrders.computeIfAbsent(input, ignored -> new java.util.LinkedHashMap<>());
+        String existing = orders.get(type.id());
         if (existing != null) return new Computed(Kind.NUMBER, existing);
         var values = new java.util.ArrayList<String>();
         for (int i = 0; i < type.values().size(); i++) {
@@ -41,7 +46,7 @@ final class IqlScalars {
         for (int i = 0; i < values.size(); i++) mapping.add("(" + values.get(i) + ", " + (i + 1) + ")");
         scope.joins.add(" LEFT JOIN (VALUES " + mapping + ") " + alias + "(path, ord) ON " + alias + ".path = " + input);
         String ordinal = alias + ".ord::VARCHAR";
-        scope.enumerationOrders.put(input, ordinal);
+        orders.put(type.id(), ordinal);
         return new Computed(Kind.NUMBER, ordinal);
     }
 
@@ -260,7 +265,14 @@ final class IqlScalars {
         return new Computed(kind, "COALESCE(" + String.join(", ", values) + ")");
     }
 
+    private String ordinal(Scope scope, EnumerationType type, IqlSyntax.Expression value) {
+        return "(" + enumerationOrder(scope, type, operand(scope, value)).sql() + ")::INTEGER";
+    }
+
     String compare(Scope scope, IqlSyntax.Comparison comparison) {
+        var type = sql.bound.orderings().get(comparison);
+        if (type != null) return "(" + ordinal(scope, type, comparison.left()) + " " + comparison.operator().text()
+                + " " + ordinal(scope, type, comparison.right()) + ")";
         return "(" + operand(scope, comparison.left()) + " " + comparison.operator().text() + " "
                 + operand(scope, comparison.right()) + ")";
     }
@@ -285,6 +297,10 @@ final class IqlScalars {
     }
 
     String between(Scope scope, IqlSyntax.Between between) {
+        var type = sql.bound.orderings().get(between);
+        if (type != null) return "(" + ordinal(scope, type, between.value())
+                + (between.negated() ? " NOT BETWEEN " : " BETWEEN ") + ordinal(scope, type, between.lower())
+                + " AND " + ordinal(scope, type, between.upper()) + ")";
         return "(" + operand(scope, between.value()) + (between.negated() ? " NOT BETWEEN " : " BETWEEN ")
                 + literal(between.lower()) + " AND " + literal(between.upper()) + ")";
     }

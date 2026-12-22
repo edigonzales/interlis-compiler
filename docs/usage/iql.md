@@ -258,6 +258,13 @@ LIMIT ist ganzzahlig von 0 bis 2’147’483’647. Pro Abfrage gelten maximal
 Verschachtelungsebenen in Bedingungen und Rechenausdrücken. Pro Ebene
 sind höchstens 16 aufeinanderfolgende Additionen oder Subtraktionen zulässig.
 
+## Geordnete Aufzählungen
+
+`Prioritaet >= #hoch` und `Prioritaet BETWEEN #mittel AND #kritisch`
+verwenden die gemeinsame effektive Modellreihenfolge. Die Aufzählung
+muss ORDERED und nicht zirkulär sein. Unbekannte Lieferwerte ergeben
+UNKNOWN. Für die Darstellung bleibt ENUM_ORDER auch ohne ORDERED möglich.
+
 ## Koordinaten und Einheiten
 
 `Geometrie[1]` bis `Geometrie[3]` wählen eine im COORD-Typ

@@ -55,6 +55,7 @@ final class IqlBinder {
                        String operation, Expression local) {}
     record Bound(Query query, ObjectDescriptor source, Token alias, List<Projection> columns,
                  Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
+                 Map<Expression, EnumerationType> orderings,
                  Map<Literal, List<String>> branches,
                  Map<ClassTest, List<ObjectDescriptor>> classes,
                  Map<SpatialExists, Correlation> correlations,
@@ -63,6 +64,7 @@ final class IqlBinder {
             columns = List.copyOf(columns);
             paths = Map.copyOf(paths);
             literals = Map.copyOf(literals);
+            orderings = Map.copyOf(orderings);
             branches = Map.copyOf(branches);
             classes = Map.copyOf(classes);
             correlations = Map.copyOf(correlations);
@@ -81,6 +83,7 @@ final class IqlBinder {
 
     private final Map<SpatialExists, Correlation> correlations = new HashMap<>();
     private final Map<ClassTest, List<ObjectDescriptor>> classes = new HashMap<>();
+    private final Map<Expression, EnumerationType> orderings = new HashMap<>();
     private final Map<Literal, List<String>> branches = new HashMap<>();
     private final Map<Literal, LiteralValue> literals = new HashMap<>();
     private final IqlModel model;
@@ -237,7 +240,7 @@ final class IqlBinder {
             }
             order.add(new Ordering(expression, match, sort.descending()));
         }
-        return new Bound(query, source, root, columns, paths, literals, branches, classes, correlations, List.copyOf(groups.values()), having, order,
+        return new Bound(query, source, root, columns, paths, literals, orderings, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
@@ -663,8 +666,13 @@ final class IqlBinder {
                 var a = c.left() instanceof Literal l ? bindLiteral(l, right) : left.kind();
                 var b = c.right() instanceof Literal l ? bindLiteral(l, left, c.operator()) : right.kind();
                 if (a != b) throw c.operator().error("Values have incompatible comparison types");
-                if ((a == Kind.ENUMERATION || a == Kind.BOOLEAN) && !List.of("=", "!=", "<>").contains(c.operator().text())) {
-                    throw c.operator().error("This value type supports equality comparisons only");
+                if (!List.of("=", "!=", "<>").contains(c.operator().text())) {
+                    if (a == Kind.BOOLEAN) throw c.operator().error("This value type supports equality comparisons only");
+                    if (a == Kind.ENUMERATION) {
+                        if (left == null && right == null) throw c.operator().error("Expected a model enumeration");
+                        orderings.put(c, model.ordering((EnumerationType) (left == null ? right : left).value(),
+                                (EnumerationType) (right == null ? left : right).value(), c.operator()));
+                    }
                 }
             }
             case In in -> {
@@ -684,7 +692,9 @@ final class IqlBinder {
             }
             case Between between -> {
                 var type = checkScalar(scope, between.value());
-                if (type.kind() != Kind.NUMBER && !temporal(type.kind())) {
+                if (type.value() instanceof EnumerationType enumeration) {
+                    orderings.put(between, model.ordering(enumeration, enumeration, anchor(between.value())));
+                } else if (type.kind() != Kind.NUMBER && !temporal(type.kind())) {
                     throw anchor(between.value()).error("BETWEEN requires a number or ISO date");
                 }
                 bindLiteral(between.lower(), type);

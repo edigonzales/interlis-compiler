@@ -449,6 +449,23 @@ final class IqlModel {
                         && metricUnit(c.unit(), false));
     }
 
+    EnumerationType ordering(EnumerationType left, EnumerationType right, IqlSyntax.Token operator) {
+        if (!left.ordered() || !right.ordered() || left.circular() || right.circular()
+                || types.areComparable(new TypeRef(plan.snapshotId(), left.id()),
+                        new TypeRef(plan.snapshotId(), right.id()), ComparisonOperator.ORDERING)
+                    .known().filter(r -> r.decision() == RelationDecision.ALLOWED).isEmpty()) {
+            throw operator.error("Ordering requires related ORDERED, non-circular enumerations");
+        }
+        var larger = left.values().size() >= right.values().size() ? left : right;
+        var smaller = larger == left ? right : left;
+        int i = 0;
+        for (var node : larger.values()) {
+            if (i < smaller.values().size() && node.path().equals(smaller.values().get(i).path())) i++;
+        }
+        if (i != smaller.values().size()) throw operator.error("No common effective enumeration order");
+        return larger;
+    }
+
     boolean relatedEnumerations(EnumerationType left, EnumerationType right) {
         return types.areComparable(new TypeRef(plan.snapshotId(), left.id()),
                         new TypeRef(plan.snapshotId(), right.id()), ComparisonOperator.EQUALITY)

@@ -815,6 +815,11 @@ class IqlTest {
              var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
             store.importTransfer(reader, RUN);
         }
+        assertEquals(List.of("1"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE priority < #low AND priority BETWEEN #high AND #medium"));
+        assertEquals(List.of("0"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE priority NOT BETWEEN #high AND #low"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT season > #winter FROM Item", 5));
         assertEquals(List.of("4"), values(file, plan, "SELECT ENUM_ORDER(season) FROM Item WHERE DEFINED(season)"));
         assertEquals(List.of("1"), values(file, plan, "SELECT ENUM_ORDER(priority) FROM Item WHERE DEFINED(priority)"));
     }

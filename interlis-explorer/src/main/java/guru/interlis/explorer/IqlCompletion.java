@@ -805,7 +805,8 @@ final class IqlCompletion {
         var kind = IqlBinder.kindOf(value);
         if (kind == QueryCursor.Kind.VALUE || kind == QueryCursor.Kind.GEOMETRY) return true;
         for (String op : List.of("==", "<>", "IN")) suggest(op, "Comparison");
-        if (kind == QueryCursor.Kind.NUMBER || IqlBinder.temporal(kind)) {
+        if (kind == QueryCursor.Kind.NUMBER || IqlBinder.temporal(kind)
+                || value instanceof EnumerationType enumeration && enumeration.ordered() && !enumeration.circular()) {
             for (String op : List.of("<", "<=", ">", ">=", "BETWEEN")) suggest(op, "Comparison");
         }
         return true;

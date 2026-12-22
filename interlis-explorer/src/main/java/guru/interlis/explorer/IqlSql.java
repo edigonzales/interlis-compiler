@@ -95,7 +95,7 @@ final class IqlSql {
         final List<String> pathJoins = new ArrayList<>();
         final Map<Occurrence, String> projectedScalars = new HashMap<>();
         final Map<Occurrence, String> projectedGeometries = new HashMap<>();
-        final Map<String, String> enumerationOrders = new HashMap<>();
+        final Map<String, Map<guru.interlis.model.TypeId, String>> enumerationOrders = new HashMap<>();
         final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
@@ -284,8 +284,7 @@ final class IqlSql {
             var value = scalar(scope, field, anchor(key));
             groupExpressions.add(value.sql());
             // A joined ordinal is uniquely determined by this path, including the unmatched NULL case.
-            String ordinal = scope.enumerationOrders.get(value.sql());
-            if (ordinal != null) groupExpressions.add(ordinal);
+            groupExpressions.addAll(scope.enumerationOrders.getOrDefault(value.sql(), Map.of()).values());
             ordering.add(IqlScalars.ordered(value) + " ASC NULLS LAST");
             String state = state(scope, field);
             if (!state.equals("NULL")) {
