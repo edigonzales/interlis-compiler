@@ -228,8 +228,53 @@ final class IqlScalars {
                 + "error('IQL decimal precision exceeded at " + token.start() + "') ELSE CAST(" + input + " AS DECIMAL(38,18)) END";
     }
 
+    private Computed enumPredicate(Scope scope, IqlSyntax.Call call, IqlBuiltin builtin) {
+        var domain = sql.bound.orderings().get(call);
+        var values = new java.util.ArrayList<String>();
+        var valid = new java.util.StringJoiner(" AND ");
+        for (var argument : call.arguments()) {
+            if (argument instanceof IqlSyntax.Literal literal) {
+                values.add(quote(literal.value().toString()));
+            } else {
+                var input = sql.scalar(scope, sql.resolve(scope, argument), anchor(argument)).sql();
+                var type = sql.bound.orderings().get(argument);
+                var allowed = new java.util.StringJoiner(", ");
+                for (int i = 0; i < type.values().size(); i++) {
+                    if (IqlModel.selectable(type, i)) allowed.add(quote(type.values().get(i).path()));
+                }
+                valid.add(allowed.length() == 0 ? "FALSE" : input + " IN (" + allowed + ")");
+                values.add(input);
+            }
+        }
+        String predicate;
+        if (builtin == IqlBuiltin.SUB_VALUE) {
+            predicate = "starts_with(" + values.getFirst() + ", " + values.get(1) + " || '.')";
+        } else if (!domain.ordered()) {
+            predicate = "FALSE";
+        } else {
+            predicate = ordinal(domain, values.getFirst(), false) + " BETWEEN "
+                    + ordinal(domain, values.get(1), false) + " AND " + ordinal(domain, values.get(2), true);
+        }
+        return new Computed(Kind.BOOLEAN, "(CASE WHEN " + valid + " THEN " + predicate + " END)");
+    }
+
+    private static String ordinal(EnumerationType domain, String input, boolean upper) {
+        var nodes = domain.values();
+        var result = new StringBuilder("CASE ").append(input);
+        for (int i = 0; i < nodes.size(); i++) {
+            var node = nodes.get(i);
+            int end = i;
+            while (upper && end + 1 < nodes.size() && nodes.get(end + 1).path().startsWith(node.path() + ".")) end++;
+            result.append(" WHEN ").append(quote(node.path())).append(" THEN ").append(nodes.get(end).order());
+        }
+        return result.append(" END").toString();
+    }
+
     Computed call(Scope scope, IqlSyntax.Call call) {
         var builtin = IqlBuiltin.qualified(call.name());
+        if (builtin == IqlBuiltin.SUB_VALUE || builtin == IqlBuiltin.IN_RANGE) {
+            return enumPredicate(scope, call, builtin);
+        }
         if (builtin != null) {
             var argument = call.arguments().getFirst();
             String input = argument instanceof IqlSyntax.Literal literal ? constant(sql.bound.literals().get(literal))

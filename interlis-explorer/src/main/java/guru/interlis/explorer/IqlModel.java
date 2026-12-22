@@ -480,6 +480,16 @@ final class IqlModel {
         return larger;
     }
 
+    boolean relatedEnumTrees(EnumerationType left, EnumerationType right) {
+        return relatedEnumerations(enumDomain(left), enumDomain(right));
+    }
+
+    private EnumerationType enumDomain(EnumerationType type) {
+        if (!type.treeValues()) return type;
+        return (EnumerationType) plan.type(new TypeRef(plan.snapshotId(), type.baseType().orElseThrow()))
+                .known().orElseThrow();
+    }
+
     boolean relatedEnumerations(EnumerationType left, EnumerationType right) {
         return types.areComparable(new TypeRef(plan.snapshotId(), left.id()),
                         new TypeRef(plan.snapshotId(), right.id()), ComparisonOperator.EQUALITY)

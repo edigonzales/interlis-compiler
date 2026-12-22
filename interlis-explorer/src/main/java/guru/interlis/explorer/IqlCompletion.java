@@ -939,6 +939,15 @@ final class IqlCompletion {
         int right = prefix.left() - (hash ? 1 : 0);
         int operator = right - 1;
         if (at(operator, "(") || at(operator, ",")) {
+            int open = Math.max(openCall("isEnumSubVal"), openCall("inEnumRange"));
+            if (open >= 0 && at(operator, ",") && at(open - 3, "INTERLIS")) {
+                var names = new ArrayList<String>();
+                path(open + 1, names);
+                if (attributeType(visible, names) instanceof EnumerationType enumeration) {
+                    enumNodes(prefix, hash, enumeration);
+                }
+                return hash;
+            }
             operator = listOperator(operator);
         } else if (at(operator, "AND")) {
             int first = operator - 1;
@@ -963,6 +972,11 @@ final class IqlCompletion {
             return hash;
         }
         if (!(expected instanceof EnumerationType enumeration)) return hash;
+        enumNodes(prefix, hash, enumeration);
+        return hash || at(operator, "IN");
+    }
+
+    private void enumNodes(Prefix prefix, boolean hash, EnumerationType enumeration) {
         int length = prefix.qualifiers().size();
         for (var option : enumeration.values()) {
             List<String> segments = List.of(option.path().split("[.]"));
@@ -975,7 +989,6 @@ final class IqlCompletion {
                     ? "Enumeration value" : "Enumeration branch";
             matches.put(insert, new Iql.Completion(insert, description, start, end));
         }
-        return hash || at(operator, "IN");
     }
 
     private int listOperator(int index) {

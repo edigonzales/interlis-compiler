@@ -5,6 +5,10 @@ import static guru.interlis.explorer.QueryCursor.Kind;
 
 /** Qualified INTERLIS calls. The parser, binder and completion use the same spellings. */
 enum IqlBuiltin {
+    SUB_VALUE("isEnumSubVal", Kind.BOOLEAN, "Strict descendant of an enumeration node",
+            Argument.ENUMERATION, Argument.ENUMERATION),
+    IN_RANGE("inEnumRange", Kind.BOOLEAN, "Inclusive model range between enumeration branches",
+            Argument.ENUM_VALUE, Argument.ENUMERATION, Argument.ENUMERATION),
     LEN("len", Kind.NUMBER, "Canonical length of TEXT", Argument.SINGLE_TEXT),
     LEN_M("lenM", Kind.NUMBER, "Canonical length of MTEXT", Argument.TEXT),
     TRIM("trim", Kind.TEXT, "Strip outer spaces from TEXT", Argument.SINGLE_TEXT),

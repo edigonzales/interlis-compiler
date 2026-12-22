@@ -669,6 +669,17 @@ class IqlTest {
              }) {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
+        assertEquals(List.of("2"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.isEnumSubVal(cover, node)"));
+        assertEquals(List.of("1"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.isEnumSubVal(node, #road)"));
+        assertEquals(List.of("0"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.inEnumRange(cover, #road, #roads)"));
+        assertEquals(List.of("2"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.isEnumSubVal(cover, #road) IS UNKNOWN"));
+        assertEquals(List.of("side"), completionTexts(plan, "SELECT INTERLIS.isEnumSubVal(cover, #road.s|) FROM Item"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT INTERLIS.isEnumSubVal(cover, #bad) FROM Item", 5));
         assertEquals(List.of("road.main", "road.side.north", "road.bridge"), values(file, plan, """
                 SELECT cover AS art, ENUM_ROOT(art) AS root, ENUM_DEPTH(art)
                 FROM Item WHERE root == "road" ORDER BY ENUM_ORDER(art)
@@ -717,6 +728,13 @@ class IqlTest {
                      .withParameters(Map.of("category", new Iql.EnumValue("road.bridge"))), RUN)) {
             assertTrue(rows.next());
             assertEquals("c", rows.getString(0));
+            assertFalse(rows.next());
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query(select + "INTERLIS.isEnumSubVal(cover, :node)", QueryOptions.defaults()
+                     .withParameters(Map.of("node", new Iql.EnumValue("road.side"))), RUN)) {
+            assertTrue(rows.next());
+            assertEquals("b", rows.getString(0));
             assertFalse(rows.next());
         }
         assertEquals(List.of("side"), completionTexts(plan, select + "cover NOT IN #road.si|"));
@@ -855,6 +873,10 @@ class IqlTest {
                 "SELECT COUNT(*) FROM Item WHERE priority < #low AND priority BETWEEN #high AND #medium"));
         assertEquals(List.of("0"), values(file, plan,
                 "SELECT COUNT(*) FROM Item WHERE priority NOT BETWEEN #high AND #low"));
+        assertEquals(List.of("1"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.inEnumRange(priority, #high, #medium)"));
+        assertEquals(List.of("0"), values(file, plan,
+                "SELECT COUNT(*) FROM Item WHERE INTERLIS.inEnumRange(priority, #low, #high)"));
         assertEquals(List.of("autumn"), values(file, plan,
                 "SELECT season FROM Item WHERE DEFINED(season) ORDER BY season, priority"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT season > #winter FROM Item", 5));

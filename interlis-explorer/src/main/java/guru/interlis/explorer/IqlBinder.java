@@ -40,7 +40,7 @@ final class IqlBinder {
     /** Shared checks for bound arguments and unfinished argument lists in completion. */
     enum Argument {
         ANY, COLLECTION, STRUCTURES, ROLE_TARGETS, ELEMENT, NUMBER, EXTREMUM, CALENDAR,
-        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, SINGLE_TEXT, ENUMERATION, ORIGINAL;
+        GEOMETRY, SURFACE, LINE, OBJECT_ALIAS, TEXT, SINGLE_TEXT, ENUM_VALUE, ENUMERATION, ORIGINAL;
 
         boolean accepts(IqlModel model, Type type) {
             return switch (this) {
@@ -61,6 +61,7 @@ final class IqlBinder {
                 case TEXT -> type.kind() == Kind.TEXT;
                 case SINGLE_TEXT -> type.kind() == Kind.TEXT
                         && (!(type.value() instanceof TextType t) || t.textKind() != TextKind.MTEXT);
+                case ENUM_VALUE -> type.value() instanceof EnumerationType e && !e.treeValues();
                 case ENUMERATION -> type.value() instanceof EnumerationType;
             };
         }
@@ -607,7 +608,41 @@ final class IqlBinder {
         return type;
     }
 
+    private Type enumPredicate(Scope scope, Call call, IqlBuiltin builtin) {
+        EnumerationType domain = null;
+        for (int i = 0; i < call.arguments().size(); i++) {
+            var argument = call.arguments().get(i);
+            if (argument instanceof Literal) continue;
+            var type = checkScalar(scope, argument);
+            if (!builtin.arguments.get(i).accepts(model, type)) {
+                throw anchor(argument).error(i == 0 && builtin == IqlBuiltin.IN_RANGE
+                        ? "Expected an enumeration value, not ALL OF" : "Expected an enumeration");
+            }
+            var enumeration = (EnumerationType) type.value();
+            if (domain != null && !model.relatedEnumTrees(domain, enumeration)) {
+                throw anchor(argument).error("Unrelated enumeration domains");
+            }
+            orderings.put(argument, enumeration);
+            if (domain == null) domain = enumeration;
+        }
+        if (domain == null) throw call.name().error("An enumeration argument must provide the model domain");
+        orderings.put(call, domain);
+        for (var argument : call.arguments()) {
+            if (!(argument instanceof Literal literal)) continue;
+            bindLiteral(literal, Type.computed(Kind.ENUMERATION));
+            String node = literal.value().toString();
+            if (IqlModel.branchValues(domain, node).isEmpty() || builtin == IqlBuiltin.IN_RANGE
+                    && argument == call.arguments().getFirst() && !IqlModel.validEnumerationValue(domain, node)) {
+                throw diagnostics.enumeration(domain, literal, true, null);
+            }
+        }
+        return Type.computed(Kind.BOOLEAN);
+    }
+
     private Type builtin(Scope scope, Call call, IqlBuiltin builtin) {
+        if (builtin == IqlBuiltin.SUB_VALUE || builtin == IqlBuiltin.IN_RANGE) {
+            return enumPredicate(scope, call, builtin);
+        }
         var argument = call.arguments().getFirst();
         var type = argument instanceof Literal literal ? Type.computed(bindLiteral(literal, null)) : checkScalar(scope, argument);
         if (!builtin.arguments.getFirst().accepts(model, type)) {

@@ -399,6 +399,20 @@ Knoten selbst. `==` und `IN (...)` vergleichen weiterhin einzelne Werte.
 Für `IN :zweig` übergibt Java einen `Iql.EnumValue`. Bei fehlendem oder
 undefiniertem Wert bleibt auch `NOT IN #zweig` unbekannt.
 
+### Standardfunktionen für Aufzählungen
+
+`INTERLIS.isEnumSubVal(art, #befestigt)` prüft auf echte Nachkommen.
+`art IN #befestigt` schliesst den Knoten selbst ein. Bei `ALL OF` kann auch
+ein innerer Knoten der geprüfte Wert sein.
+
+`INTERLIS.inEnumRange(art, #a, #b)` prüft die inklusive Modellreihenfolge
+vom Beginn des ersten bis zum Ende des letzten Teilbaums. Das erste Argument
+ist ein gewöhnlicher Aufzählungswert. Ungeordnete und umgekehrte Bereiche
+ergeben FALSE. Beide Funktionen akzeptieren modellverwandte Pfade und
+typisierte Aufzählungsparameter. Mindestens ein Argument liefert den
+Modelltyp. Unbekannte Knoten in der Abfrage sind Bindungsfehler, unbekannte
+Lieferwerte und fehlende Argumentwerte ergeben UNKNOWN.
+
 ### Geordnete Aufzählungen
 
 `Prioritaet >= #hoch` und `Prioritaet BETWEEN #mittel AND #kritisch`
