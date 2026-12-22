@@ -416,3 +416,10 @@ Assoziation. Einbettungen behalten den gelieferten Wert am Einbettungspfad.
 Das Zählen der Links benötigt keinen Join auf die Zielobjekte.
 Die Qualifikation der Ausgangsrolle muss von Elementfiltern und Positionen
 abgegrenzt sein. Die bisherigen Regeln für `EXPAND … VIA` bleiben erhalten.
+
+Die Qualifikation `Rolle[Assoziation]` bindet die effektive Ausgangsrolle.
+Bei einer mehrwertigen Beziehung bindet ein direkt folgendes anderes
+Rollenende die Teilnehmernavigation desselben Assoziationswegs. Ein
+Filter auf dem Link selbst erhält hingegen den Link als Element.
+Ein einfacher boolescher Elementfilter behält Vorrang vor der gleichnamigen
+Assoziation. Vollqualifizierte Namen bleiben eindeutig.

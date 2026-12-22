@@ -81,12 +81,21 @@ final class IqlBinder {
     }
 
     record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex,
-                     Map<Integer, PathIndex> indices, BoundFilter filter) {
-        BoundPath { steps = List.copyOf(steps); }
+                     Map<Integer, PathIndex> indices, BoundFilter filter, List<Integer> segments) {
+        BoundPath {
+            steps = List.copyOf(steps);
+            segments = List.copyOf(segments);
+        }
+
+        BoundPath semantic() {
+            return segments.isEmpty() ? this : new BoundPath(root, steps, type, expansionIndex, indices, filter, List.of());
+        }
     }
 
     record LiteralValue(Kind kind, Object value) {}
-    record Key(String function, BoundPath path, List<?> arguments) {}
+    record Key(String function, BoundPath path, List<?> arguments) {
+        Key { if (path != null) path = path.semantic(); }
+    }
     record Ordering(Expression expression, int projection, boolean descending, EnumerationType enumeration) {}
     record BoundExpression(Expression expression, Type type, Token anchor, boolean aggregate, int weight) {}
     record Projection(Selection selection, BoundExpression value, boolean geometry) {
@@ -523,7 +532,7 @@ final class IqlBinder {
         var field = catalog.columns().stream().filter(c -> c.name().equals(name)).findFirst()
                 .orElseThrow(() -> path.last().error("Unknown catalog column " + name));
         var type = Type.computed(field.kind());
-        paths.put(path, new BoundPath(name, List.of(), type, -1, Map.of(), null));
+        paths.put(path, new BoundPath(name, List.of(), type, -1, Map.of(), null, List.of()));
         return type;
     }
 
@@ -547,6 +556,7 @@ final class IqlBinder {
         String root = explicit && !current ? path.first().text() : scope.implicit();
         Type type = scope.aliases().get(root);
         var steps = new ArrayList<IqlModel.Member>();
+        var segments = new ArrayList<Integer>();
         for (int i = explicit ? 1 : 0; i < path.segments().size(); i++) {
             Token token = path.segments().get(i);
             var owner = type.row();
@@ -561,21 +571,57 @@ final class IqlBinder {
                         .orElseThrow(() -> previous.error("No common model type is known for this path"));
             }
             var member = model.member(owner, token.text()).orElse(null);
+            var selection = path.selectors().get(i);
+            if (selection instanceof Qualification qualifier) {
+                var name = qualifier.name();
+                var candidates = model.relationships.qualified(owner, token.text(), name.name());
+                if (qualifier.fallback() != null && (model.booleanFilter(member, name.name())
+                        || candidates.isEmpty() && member != null && model.relationships.outgoing(owner, token.text()).isEmpty())) {
+                    if (qualifier.selection() != null) throw name.last().error("Use only one position or filter per collection step");
+                    selection = qualifier.fallback();
+                } else {
+                    if (candidates.size() != 1) {
+                        throw diagnostics.source(name, candidates.stream().map(IqlModel.Role::association).toList(),
+                                model.relationships.outgoing(owner, token.text()).stream().map(IqlModel.Role::association).toList(),
+                                "association for source role " + token.text());
+                    }
+                    member = candidates.getFirst();
+                    selection = qualifier.selection();
+                }
+            }
             if (member == null) {
                 if (token.text().startsWith("\\")) {
                     var links = model.relationships.links(owner, token.text().substring(1));
                     throw token.error((links.isEmpty() ? "Unknown" : "Ambiguous") + " association access " + token.text());
                 }
-                boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(token.text()));
+                var name = token.text();
+                boolean ambiguous = model.roles(owner).stream().anyMatch(role -> shortName(role.target()).equals(name));
                 if (ambiguous) throw token.error("Ambiguous member " + token.text() + " on " + owner.name().declared());
                 throw diagnostics.member(owner, token, i == 0 ? scope.aliases().keySet() : List.of());
             }
+            // Bind an explicitly selected participant route as one navigation. A
+            // selector on the link itself instead keeps the association as the element.
+            if (member instanceof IqlModel.Role link && link.link() && link.multiple()
+                    && selection == null && i + 1 < path.segments().size()) {
+                var next = path.segments().get(i + 1);
+                var route = model.relationships.participant(owner, link, next.text());
+                if (route != null) {
+                    token = next;
+                    member = route;
+                    selection = path.selectors().get(++i);
+                    if (selection instanceof Qualification q) {
+                        if (q.fallback() == null || q.selection() != null) throw token.error("Expected an element filter");
+                        selection = q.fallback();
+                    }
+                }
+            }
+            segments.add(i);
             steps.add(member);
             type = switch (member) {
                 case IqlModel.Attribute a -> Type.attribute(a.type());
                 case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
-            if (path.selectors().get(i) instanceof PositionSelector position) {
+            if (selection instanceof PositionSelector position) {
                 if (type.value() instanceof CoordinateType coordinate) {
                     type = new Type(Kind.NUMBER, IqlModel.axis(coordinate, position.index(), token),
                             null, null, null, null, model.coordinateSystem((IqlModel.Attribute) member, coordinate));
@@ -588,7 +634,7 @@ final class IqlBinder {
                 if (!ordered) throw token.error("An index requires a LIST or ORDERED multi-valued role. Use EXPAND or a collection filter instead");
                 indices.put(steps.size() - 1, position.index());
                 type = element(type, token, false);
-            } else if (path.selectors().get(i) instanceof ElementFilter selector) {
+            } else if (selection instanceof ElementFilter selector) {
                 if (use == PathUse.VALUE || use != PathUse.ELEMENT_AGGREGATE && i != path.segments().size() - 1) {
                     throw token.error("Use a filtered collection in EXISTS, EXPAND, IS EMPTY or an element aggregate");
                 }
@@ -604,7 +650,7 @@ final class IqlBinder {
             }
         }
         if (use == PathUse.ELEMENT_AGGREGATE && expansionIndex < 0) throw path.last().error("Expected a LIST, BAG or multi-valued role");
-        paths.put(path, new BoundPath(root, steps, type, expansionIndex, Map.copyOf(indices), filter));
+        paths.put(path, new BoundPath(root, steps, type, expansionIndex, Map.copyOf(indices), filter, segments));
         return type;
     }
 

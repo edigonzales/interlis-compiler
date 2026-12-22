@@ -31,16 +31,43 @@ final class IqlRelationships {
     }
 
     List<Role> links(ObjectDescriptor owner, String name) {
-        return roles(owner).stream().filter(r -> r.source() != null && !r.source().role().external()
+        return roles(owner).stream().filter(r -> accessible(owner, r)
                         && shortName(r.target()).equals(name))
                 .map(r -> link(r.association(), r.source(), r.target())).toList();
     }
 
+    List<Role> outgoing(ObjectDescriptor owner, String name) {
+        return roles(owner).stream().filter(r -> accessible(owner, r)
+                        && shortName(r.source()).equals(name))
+                .map(r -> link(r.association(), r.source(), model.roleSlots(r.association()).size() == 2 ? r.target() : null))
+                .distinct().toList();
+    }
+
+    List<Role> qualified(ObjectDescriptor owner, String source, String association) {
+        return outgoing(owner, source).stream()
+                .filter(r -> model.matches(r.association().name().declared(), association)).toList();
+    }
+
     private Role link(ObjectDescriptor association, RoleSlot source, RoleSlot opposite) {
         var slots = model.roleSlots(association);
-        var cardinality = AssociationCardinalities.links(slots.size(), opposite.role().cardinality(),
+        var cardinality = opposite == null ? guru.interlis.model.Cardinality.unboundedFrom(0)
+                : AssociationCardinalities.links(slots.size(), opposite.role().cardinality(),
                 association.associationCardinality().orElseThrow());
         return new Role(association, source, opposite, cardinality, true);
+    }
+
+    private boolean accessible(ObjectDescriptor owner, Role route) {
+        var source = route.source();
+        if (source == null || source.role().external()) return false;
+        if (owner.modifiers().contains(Modifier.EXTENDED) && owner.topic().equals(route.association().topic())) return true;
+        return source.role().targetRoots().stream().map(root -> new SymbolRef(model.plan().snapshotId(), root))
+                .anyMatch(root -> model.derives(owner, root) && model.plan().object(root)
+                        .filter(type -> type.topic().equals(route.association().topic())).isPresent());
+    }
+
+    Role participant(ObjectDescriptor owner, Role link, String name) {
+        return roles(owner).stream().filter(r -> r.association().equals(link.association())
+                && link.source().equals(r.source()) && shortName(r.target()).equals(name)).findFirst().orElse(null);
     }
 
     private boolean accepts(ObjectDescriptor owner, RoleSlot source) {

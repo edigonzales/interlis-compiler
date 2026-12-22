@@ -60,7 +60,9 @@ final class IqlModel {
 
     sealed interface Member permits Attribute, Role {
         default TransferSlot transferSlot() {
-            return this instanceof Attribute a ? a.slot() : ((Role) this).target();
+            if (this instanceof Attribute a) return a.slot();
+            var role = (Role) this;
+            return role.target() == null ? role.source() : role.target();
         }
 
         default String name() { return shortName(transferSlot()); }
@@ -86,6 +88,13 @@ final class IqlModel {
             return target(type(collection.elementType()));
         }
         return target(member);
+    }
+
+    boolean booleanFilter(Member member, String name) {
+        if (member == null || !(member instanceof Role role && role.multiple()
+                || member instanceof Attribute a && a.type() instanceof CollectionType)) return false;
+        return elementTarget(member).flatMap(t -> attribute(t, name))
+                .map(a -> type(a) instanceof guru.interlis.model.BooleanType).orElse(false);
     }
 
     Optional<Member> member(ObjectDescriptor owner, String name) {

@@ -34,7 +34,9 @@ final class IqlSyntax {
     enum LiteralKind { CLASS, TEXT, NUMBER, BOOLEAN, ENUMERATION, TIME, DATETIME }
     enum State { EMPTY, MISSING, UNDEFINED, UNRESOLVED, INCOMPATIBLE, INVALID }
 
-    sealed interface Selector permits PositionSelector, ElementFilter {}
+    sealed interface Selector permits PositionSelector, ElementFilter, Qualification {}
+    // A short name can also be a Boolean element filter. Only the model can decide.
+    record Qualification(Path name, ElementFilter fallback, Selector selection) implements Selector {}
     record PositionSelector(PathIndex index) implements Selector {}
     record ElementFilter(Token alias, Expression condition, List<String> signature, boolean implicit) implements Selector {}
 
@@ -42,7 +44,10 @@ final class IqlSyntax {
         Path(List<Token> segments, Map<Integer, Selector> selectors) { this(segments, selectors, 0); }
         Path { segments = List.copyOf(segments); selectors = Map.copyOf(selectors); }
         Path(List<Token> segments) { this(segments, Map.of()); }
-        boolean indexed() { return selectors.get(segments.size() - 1) instanceof PositionSelector; }
+        boolean indexed() {
+            var last = selectors.get(segments.size() - 1);
+            return last instanceof PositionSelector || last instanceof Qualification q && q.selection() instanceof PositionSelector;
+        }
         Token first() { return segments.getFirst(); }
         Token last() { return segments.getLast(); }
         String name() { return String.join(".", segments.stream().map(Token::text).toList()); }
@@ -560,12 +565,16 @@ final class IqlSyntax {
     private Path filteredPath(Path path) {
         if (!peek().is("AS")) return path;
         int step = path.segments().size() - 1;
-        if (path.selectors().containsKey(step)) throw peek().error("Use either a selector or AS ... WHERE");
+        var previous = path.selectors().get(step);
+        if (previous != null && !(previous instanceof Qualification q && q.selection() == null)) {
+            throw peek().error("Use either a selector or AS ... WHERE");
+        }
         int start = index++;
         Token alias = alias();
         require("WHERE");
         var selectors = new java.util.HashMap<>(path.selectors());
-        selectors.put(step, elementFilter(start, alias, false));
+        var filter = elementFilter(start, alias, false);
+        selectors.put(step, previous instanceof Qualification q ? new Qualification(q.name(), q.fallback(), filter) : filter);
         return new Path(path.segments(), selectors);
     }
 
@@ -947,8 +956,26 @@ final class IqlSyntax {
                 segments.add(new Token(Kind.WORD, "\\" + role.text(), slash.start(), role.end()));
             } else segments.add(word());
             if (take("[")) {
-                selectors.put(segments.size() - 1, selector());
-                require("]");
+                Selector selected;
+                if (!segments.getLast().text().startsWith("\\") && peek().kind() == Kind.WORD
+                        && !peek().is("FIRST") && !peek().is("LAST") && qualifierAhead()) {
+                    var name = qualifiedName();
+                    var first = name.first();
+                    var fallback = name.segments().size() > 1 ? null : new ElementFilter(
+                            new Token(Kind.WORD, "THIS", first.start(), first.end()), name,
+                            List.of("SYMBOL:[", "WORD:" + first.text()), true);
+                    require("]");
+                    Selector selection = null;
+                    if (take("[")) {
+                        selection = selector();
+                        require("]");
+                    }
+                    selected = new Qualification(name, fallback, selection);
+                } else {
+                    selected = selector();
+                    require("]");
+                }
+                selectors.put(segments.size() - 1, selected);
                 if (peek().is("[")) throw peek().error("Use only one position or filter per collection step");
             }
         } while (take("->"));
@@ -957,6 +984,12 @@ final class IqlSyntax {
         }
         if (peek().is(".")) throw replace(peek().start(), peek().end(), "->");
         return new Path(segments, selectors);
+    }
+
+    private boolean qualifierAhead() {
+        int i = index + 1;
+        while (tokens.get(i).is(".") && tokens.get(i + 1).kind() == Kind.WORD) i += 2;
+        return tokens.get(i).is("]");
     }
 
     private Selector selector() {

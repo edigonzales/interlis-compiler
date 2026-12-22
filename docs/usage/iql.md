@@ -429,6 +429,22 @@ Mehrere Vorkommen bei einwertiger Navigation ergeben INVALID.
 Eingebettete Links haben den Basket des Trägers und keine eigene TID
 oder OID. Im Java-Quelltext ist der Backslash doppelt zu schreiben.
 
+Bei mehreren möglichen Ausgangsrollen benennt man die Rolle des
+aktuellen Objekts und die Assoziation ausdrücklich.
+
+```sql
+SELECT TID(p), r->remark FROM Parent p EXPAND p->reviewer[Review] AS r
+SELECT TID(p), TID(i) FROM Parent p EXPAND p->reviewer[Review]->subject AS i
+```
+
+Die erste Abfrage erhält jeden Link. Die zweite folgt dem gewählten
+Rollenende und erreicht nur auflösbare, typkompatible Teilnehmer.
+Bei mehrwertigem Zugriff kann auf die Qualifikation ein Elementfilter
+folgen. Ein gleichnamiges boolesches Elementattribut hat bei einem
+einfachen Namen Vorrang. Mit `reviewer[RelationsDemo.Data.Review]` wird
+die Assoziation eindeutig bezeichnet. Eine verdeckte oder externe
+Ausgangsrolle kann durch Qualifikation nicht sichtbar gemacht werden.
+
 ## Aufzählungen
 
 Boolesche Werte und Aufzählungen unterstützen Gleichheit und Ungleichheit.

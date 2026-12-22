@@ -108,4 +108,73 @@ class IqlAssociationTest {
                     "SELECT COUNT(*) FROM Parent LEFT EXPAND \\subject AS r"));
         }
     }
+
+    @Test
+    void qualifiesTheSourceRoleAndKeepsTheBinaryLinkIdentity() throws Exception {
+        var plan = plan("RelationsDemo");
+        try (var store = open(plan, data())) {
+            assertEquals(List.of(List.of("r1", "reviewed")), rows(store, """
+                    SELECT TID(r), r->remark FROM Parent p EXPAND p->reviewer[Review] AS r"""));
+            assertEquals(List.of(List.of("linked")), rows(store,
+                    "SELECT l->note FROM Parent EXPAND parent[RelationsDemo.Data.Link] AS l"));
+            assertEquals(List.of(List.of("linked"), List.of("NULL")), rows(store,
+                    "SELECT items[Link]->note FROM Item"));
+            assertEquals(rows(store, "SELECT TID(a) FROM Parent EXPAND \\items AS a"),
+                    rows(store, "SELECT TID(a) FROM Parent EXPAND parent[Link] AS a"));
+        }
+        for (var path : List.of("subject[Review]", "reviewer[Parent]", "reviewer[Link]")) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                    "SELECT COUNT(*) FROM Parent EXPAND " + path + " AS r", 10));
+        }
+    }
+
+    @Test
+    void selectsTheActualStartingRoleInAReflexiveAssociation() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject -- {0..*} Item;", "subject -- {0..*} Parent;"));
+        var xml = data().replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"p2\"/>")
+                .replace("</Data>", "<Parent i:tid=\"p2\"/></Data>");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("1", "0"), List.of("0", "1")), rows(store, """
+                    SELECT ELEMENT_COUNT(reviewer[Review]), ELEMENT_COUNT(subject[Review]) FROM Parent"""));
+        }
+    }
+
+    @Test
+    void disambiguatesParticipantsBySourceEvenWhenTheTargetIsUniquePerPair() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("subject -- {0..*} Item;",
+                "subject -- {1} Item; other -- {1} Parent;"));
+        var xml = data().replace("<reviewer", "<other i:ref=\"p2\"/><reviewer")
+                .replace("</Data>", "<Parent i:tid=\"p2\"/></Data>");
+        try (var store = open(plan, xml)) {
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT \\subject FROM Parent", 10));
+            assertEquals(List.of(List.of("1", "0"), List.of("0", "1")), rows(store, """
+                    SELECT ELEMENT_COUNT(reviewer[Review]), ELEMENT_COUNT(other[Review]) FROM Parent"""));
+            assertEquals(List.of(List.of("p2", "i1")), rows(store, """
+                    SELECT TID(p), TID(i) FROM Parent p EXPAND p->other[Review]->subject AS i"""));
+        }
+    }
+
+    @Test
+    void respectsHiddenAndExternalSourceRoles() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("  END Data;", """
+                    CLASS Child EXTENDS Parent = END Child;
+                    ASSOCIATION Narrow EXTENDS Review = reviewer (EXTENDED,HIDING) -- {0..*} Child; END Narrow;
+                  END Data;"""));
+        Iql.compile(plan, "SELECT ELEMENT_COUNT(reviewer[Narrow]) FROM Child", 10);
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT reviewer[Review] FROM Child", 10));
+        var external = plan("RelationsDemo", model().replace("reviewer --", "reviewer (EXTERNAL) --"));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(external, "SELECT reviewer[Review] FROM Parent", 10));
+    }
+
+    @Test
+    void preservesBooleanFiltersWhenTheAssociationHasTheSameName() throws Exception {
+        var plan = plan("RelationsDemo", model().replace("CLASS Parent =", "CLASS Parent = Review : BOOLEAN;")
+                .replace("subject -- {0..*} Item;", "subject -- {0..*} Parent;"));
+        var xml = data().replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"p2\"/>")
+                .replace("</Data>", "<Parent i:tid=\"p2\"><Review>true</Review></Parent></Data>");
+        try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("1", "0"), List.of("0", "1")), rows(store, """
+                    SELECT ELEMENT_COUNT(subject[Review]), ELEMENT_COUNT(subject[RelationsDemo.Data.Review]) FROM Parent"""));
+        }
+    }
 }

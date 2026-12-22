@@ -57,10 +57,9 @@ final class IqlPaths {
     Binding resolve(Scope scope, IqlSyntax.Path path) {
         var pathBinding = sql.bound.paths().get(path);
         Binding binding = scope.alias(pathBinding.root());
-        int index = path.segments().size() - pathBinding.steps().size();
         for (int i = 0; i < pathBinding.steps().size(); i++) {
             Row row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
-            var field = member(scope, row, path.segments().get(index++), pathBinding.steps().get(i));
+            var field = member(scope, row, path.segments().get(pathBinding.segments().get(i)), pathBinding.steps().get(i));
             binding = indexed(scope, field, pathBinding.indices().get(i));
         }
         return binding;
