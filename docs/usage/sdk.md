@@ -239,6 +239,15 @@ geordneten Rolle bleibt erhalten. Für eine Summe ist der Pfad wiederverwendbar,
 der Wert hängt von der aktuellen Zeile ab. Deshalb bleibt
 `deterministic()` in diesem Fall auf `false`.
 
+Für einen Pfad wie `role->names->text` bindet der Provider drei Segmente.
+Der Validator liest die Struktursammlung am Rollenziel und besucht die
+Blattwerte in Lieferreihenfolge. Mehrere Funktionen mit `requiresDataset()`
+können über `context.sessionValue(sourceKey, Index.class, source::openIndex)`
+denselben Index nutzen. Ein unveränderlicher Schlüssel enthält Anbieter und
+Konfiguration. Jede Sitzung übernimmt ihren eigenen Index und schliesst ihn
+bei Implementierung von `AutoCloseable` auch im Abbruchfall. Der Index darf
+den kurzlebigen Aufrufkontext nicht festhalten.
+
 Ein `ValidationFunction.WithObjectSets`-Provider kann mit
 `acceptsPopulation(index)` den direkten Besuch einer `ClassPopulation`
 aktivieren. Mit `args.coveringObjects(index, field, point, context)`

@@ -26,6 +26,14 @@ public final class ElementsFunctions implements ValidationFunctionProvider {
     @Override public void register(FunctionRegistry registry) {
         var version = registry.hasModel(MODEL, PROJECTED) ? PROJECTED : ORIGINAL;
         if (!registry.hasModel(MODEL, version)) return;
+        registry.register(MODEL + ".valuesN", version, List.of(TEXT), COLLECTION,
+                "guru.interlis.elements", "1", new Numbers(null));
+        registry.register(MODEL + ".valuesOfPath", version, List.of(TEXT), COLLECTION,
+                "guru.interlis.elements", "1", new Names(null));
+        registry.register(MODEL + ".existsInList", version, List.of(TEXT, COLLECTION), BOOLEAN,
+                "guru.interlis.elements", "1", ElementsFunctions::contains);
+        registry.register(MODEL + ".existsInListN", version, List.of(NUMERIC, COLLECTION), BOOLEAN,
+                "guru.interlis.elements", "1", ElementsFunctions::contains);
         registry.register(MODEL + ".coalesceN", version, List.of(NUMERIC, NUMERIC), NUMERIC,
                 "guru.interlis.elements", "1", (args, context, token) ->
                         args.getFirst() == INSTANCE ? args.getLast() : args.getFirst());
@@ -33,6 +41,67 @@ public final class ElementsFunctions implements ValidationFunctionProvider {
                 "guru.interlis.elements", "1", new Concat());
         registry.register(MODEL + ".valuesOfPathAnyStructure", version, List.of(COLLECTION, TEXT), COLLECTION,
                 "guru.interlis.elements", "1", new Projection(null, null));
+    }
+
+    private static TransferValue contains(List<TransferValue> args, FunctionContext context, CancellationToken token) {
+        var value = args.getFirst();
+        if (value == INSTANCE) return INSTANCE;
+        if (args.getLast() instanceof TransferValue.Repeated items) {
+            for (var item : items.values()) {
+                context.checkpoint();
+                if (value instanceof TransferValue.NumberValue a && item instanceof TransferValue.NumberValue b
+                        ? a.exactValue().compareTo(b.exactValue()) == 0 : value.equals(item))
+                    return new TransferValue.BooleanValue(true);
+            }
+        }
+        return new TransferValue.BooleanValue(false);
+    }
+
+    private record Numbers(TransferValue constant) implements ValidationFunction {
+        @Override public ValidationFunction prepare(CompiledSchema schema, FunctionCallExpression call) {
+            var arg = schema.semanticGraph().expression(call.children().getFirst()).orElseThrow();
+            if (arg instanceof LiteralExpression literal && literal.textValue().isPresent())
+                return new Numbers(parse(literal.textValue().get(), CancellationToken.none()));
+            return this;
+        }
+
+        private static TransferValue parse(String source, CancellationToken token) {
+            var items = new ArrayList<TransferValue>();
+            try {
+                for (String text : source.split(";", -1)) {
+                    token.throwIfCancellationRequested();
+                    var number = new java.math.BigDecimal(text.strip());
+                    items.add(new TransferValue.NumberValue(number.toString(), number));
+                }
+            } catch (NumberFormatException invalid) {
+                return INSTANCE;
+            }
+            return new TransferValue.Repeated(CollectionKind.LIST, items);
+        }
+
+        @Override public TransferValue evaluate(List<TransferValue> args, FunctionContext context, CancellationToken token) {
+            if (constant != null) return constant;
+            return args.getFirst() instanceof TransferValue.Text text ? parse(text.value(), token) : INSTANCE;
+        }
+    }
+
+    private record Names(FunctionPath path) implements ValidationFunction {
+        @Override public boolean requiresDataset() { return true; }
+        @Override public boolean requiresRelations() { return path == null || path.requiresRelations(); }
+        @Override public boolean dependsOnCurrentRow() { return true; }
+        @Override public ValidationFunction prepare(CompiledSchema schema, FunctionCallExpression call) {
+            return new Names(ValuePaths.literal(schema, call));
+        }
+        @Override public TransferValue evaluate(List<TransferValue> args, FunctionContext context, CancellationToken token) {
+            if (args.getFirst() == INSTANCE) return INSTANCE;
+            if (path == null) return context.unsupported();
+            var values = new ArrayList<TransferValue>();
+            context.forEachValue(path, item -> {
+                if (item instanceof TransferValue.Text) values.add(item);
+                else if (item != INSTANCE) context.unsupported();
+            });
+            return values.isEmpty() ? INSTANCE : new TransferValue.Repeated(CollectionKind.BAG, values);
+        }
     }
 
     private static final class Concat implements ValidationFunction {

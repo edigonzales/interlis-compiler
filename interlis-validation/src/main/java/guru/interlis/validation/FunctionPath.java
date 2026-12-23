@@ -30,22 +30,31 @@ public final class FunctionPath {
     private final SnapshotId snapshot;
     private final Map<SymbolId, Route> routes;
     private final boolean related;
+    private final FunctionPath nested;
+    private final String leafName;
+    private record Selection(ObjectHandle handle, SymbolId field, String leaf) {}
+    private record Values(List<TransferValue> items) {}
 
-    private FunctionPath(SnapshotId snapshot, Map<SymbolId, Route> routes, boolean related) {
+    private FunctionPath(SnapshotId snapshot, Map<SymbolId, Route> routes, boolean related, FunctionPath nested, String leafName) {
+        this.leafName = leafName;
+        this.nested = nested;
         this.snapshot = snapshot;
         this.routes = Map.copyOf(routes);
         this.related = related;
     }
 
     /**
-     * Binds an effective attribute or a binary association role followed by an attribute.
+     * Binds an effective attribute or a binary association role followed by an attribute. A role path may continue
+     * through one structure collection to a leaf attribute, preserving occurrences.
      * Pass non-null parsed names without the optional THIS prefix. A missing or ambiguous
      * route for the actual source class leaves evaluation unsupported.
      * @throws IllegalArgumentException for any other path length
      */
     public static FunctionPath bind(CompiledSchema schema, List<String> names) {
         names = List.copyOf(names);
-        if (names.isEmpty() || names.size() > 2) throw new IllegalArgumentException("Expected [role,] attribute");
+        if (names.isEmpty() || names.size() > 3) throw new IllegalArgumentException("Expected [role,] attribute");
+        var nested = names.size() == 3 ? bind(schema, List.of(names.getLast())) : null;
+        if (nested != null) names = names.subList(0, 2);
         var graph = schema.semanticGraph();
         var fields = new HashMap<SymbolId, SymbolId>();
         for (var symbol : graph.symbols()) {
@@ -86,7 +95,32 @@ public final class FunctionPath {
             }
             ambiguous.forEach(routes::remove);
         }
-        return new FunctionPath(schema.snapshotId(), routes, names.size() == 2);
+        return new FunctionPath(schema.snapshotId(), routes, names.size() == 2, nested, names.getLast());
+    }
+
+    private static TransferValue targetValue(DatasetRuleContext data, ObjectHandle handle, SymbolId field) {
+        var target = data.occurrence(handle);
+        if (target.partial()) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
+        return FunctionContext.readAttribute(data.frame(target), target.data(), field);
+    }
+
+    private Values project(DatasetRuleContext data, ObjectHandle handle, SymbolId field) {
+        var target = data.occurrence(handle);
+        if (target.partial()) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
+        var frame = data.frame(target);
+        var value = FunctionContext.readAttribute(frame, target.data(), field);
+        if (value == TransferValue.Undefined.INSTANCE) return new Values(List.of());
+        if (!(value instanceof TransferValue.Repeated items))
+            throw new FunctionContext.Unavailable(EvaluationResult.Unsupported.INSTANCE);
+        var result = new java.util.ArrayList<TransferValue>();
+        for (var item : items.values()) {
+            data.visit();
+            if (!(item instanceof TransferValue.Structured row) || !nested.routes.containsKey(row.type().symbol()))
+                throw new FunctionContext.Unavailable(EvaluationResult.Unsupported.INSTANCE);
+            var leaf = nested.routes.get(row.type().symbol()).field();
+            result.add(FunctionContext.readAttribute(frame.withCurrent(row), row, leaf));
+        }
+        return new Values(List.copyOf(result));
     }
 
     private static boolean matches(SemanticGraph graph, ClassSymbol type, List<SymbolId> roots) {
@@ -137,9 +171,13 @@ public final class FunctionPath {
         if (objects.blocked().isPresent()) throw new FunctionContext.Unavailable(objects.blocked().orElseThrow());
         Consumer<ObjectHandle> read = handle -> {
             data.visit();
-            var target = data.occurrence(handle);
-            if (target.partial()) throw new FunctionContext.Unavailable(EvaluationResult.MissingContext.POPULATION);
-            visitor.accept(FunctionContext.readAttribute(data.frame(target), target.data(), route.field()));
+            if (nested == null) {
+                visitor.accept(targetValue(data, handle, route.field()));
+                return;
+            }
+            var values = data.functions.value(new Selection(handle, route.field(), nested.leafName), Values.class,
+                    () -> project(data, handle, route.field()));
+            values.items().forEach(visitor);
         };
         var cardinality = hop.to().cardinality();
         if (!hop.to().ordered() && cardinality.lower().signum() == 0

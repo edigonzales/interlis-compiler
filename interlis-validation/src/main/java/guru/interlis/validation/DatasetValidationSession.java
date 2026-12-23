@@ -345,12 +345,15 @@ public final class DatasetValidationSession implements AutoCloseable {
                     .check(hasRequiredAssociations, cancellation);
             var context = new DatasetRuleContext(plan, storage, metadata, objectStore, identities, options,
                     completeDelivery, List.copyOf(primaryTopics), deliveredObjectTypes, references, cancellation);
-            if (hasDeferredChecks) {
-                context.checkDeferredConstraints(local);
+            ArrayList<DatasetRuleCoverage> coverage;
+            try (var resources = context.functions) {
+                if (hasDeferredChecks) {
+                    context.checkDeferredConstraints(local);
+                }
+                new ViewExecutor(context).check(local);
+                coverage = new ArrayList<>(checkDatasetRules(context));
+                coverage.addAll(new GeometryScopeRunner(context).check(local, selectedObjectTypes));
             }
-            new ViewExecutor(context).check(local);
-            var coverage = new ArrayList<>(checkDatasetRules(context));
-            coverage.addAll(new GeometryScopeRunner(context).check(local, selectedObjectTypes));
             cancellation.throwIfCancellationRequested();
             storage.checkpoint();
             var report = local.finishDataset(coverage, options.scope());

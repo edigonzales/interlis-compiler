@@ -160,6 +160,11 @@ final class FunctionInvoker {
                 };
                 continue;
             }
+            // A checked LIST actual may supply a BAG parameter. Keep return checking exact.
+            if (type instanceof guru.interlis.model.CollectionType collection
+                    && collection.collectionKind() == guru.interlis.model.CollectionKind.BAG
+                    && argument instanceof TransferValue.Repeated list && list.kind() == guru.interlis.model.CollectionKind.LIST)
+                argument = new TransferValue.Repeated(collection.collectionKind(), list.values());
             boolean valid = sequences[i] && argument instanceof TransferValue.Repeated repeated
                     ? repeated.values().stream().allMatch(item -> RuntimeTypeChecks.accepts(
                             plan, type, true, item, frame.visit()))

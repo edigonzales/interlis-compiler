@@ -42,6 +42,19 @@ public final class FunctionContext {
                 java.util.Objects.requireNonNull(qualifier), type, factory);
     }
 
+    /**
+     * Shares one non-null value per immutable key and type across functions in this dataset.
+     * Include provider identity and configuration in the key. Do not retain the context.
+     * The session owns each factory result and closes AutoCloseable values after evaluation,
+     * including cancellation. Requires dataset access. Factory exceptions propagate.
+     */
+    public <T> T sessionValue(Object key, Class<T> type, Supplier<T> factory) {
+        checkpoint();
+        if (!call.dataset()) throw new IllegalStateException("Function must declare requiresDataset()");
+        return frame.session().orElseThrow().functions.value(java.util.Objects.requireNonNull(key),
+                java.util.Objects.requireNonNull(type), java.util.Objects.requireNonNull(factory));
+    }
+
     TransferValue.Reference reference;
     DatasetPathContext referenceOrigin;
 

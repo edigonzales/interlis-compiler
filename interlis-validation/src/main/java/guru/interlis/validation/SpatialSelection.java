@@ -21,8 +21,9 @@ final class SpatialSelection {
     // would otherwise pin a fresh copy of the same geometry for every input point.
     private final java.util.Map<Integer, TransferValue.Structured> matched = new java.util.HashMap<>();
     private final LinkedHashMap<Integer, GeometryEngine.SurfaceIndex> prepared = new LinkedHashMap<>(16, .75f, true);
-    private TransferGeometry.Coordinate last;
-    private TransferValue.Repeated result;
+    // Repeated projections over the same dataset visit points in separate passes.
+    private final LinkedHashMap<TransferGeometry.Coordinate, TransferValue.Repeated> recent =
+            new LinkedHashMap<>(16, .75f, true);
 
     SpatialSelection(FunctionArguments args, int position, SymbolRef field, FunctionContext context) {
         this.field = field;
@@ -52,7 +53,8 @@ final class SpatialSelection {
     }
 
     TransferValue matches(TransferGeometry.Coordinate point, FunctionContext context) {
-        if (point.equals(last)) return result;
+        var previous = recent.get(point);
+        if (previous != null) return previous;
         var data = context.frame.session().orElseThrow();
         var hits = new ArrayList<TransferValue>();
         for (int index : bounds.query(point, context::checkpoint)) {
@@ -88,8 +90,11 @@ final class SpatialSelection {
                 }
             }
         }
-        last = point;
-        result = new TransferValue.Repeated(CollectionKind.BAG, hits);
+        var result = new TransferValue.Repeated(CollectionKind.BAG, hits);
+        if (hits.size() <= 1) {
+            if (recent.size() >= 4096) recent.pollFirstEntry();
+            recent.put(point, result);
+        }
         return result;
     }
 }

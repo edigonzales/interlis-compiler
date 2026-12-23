@@ -28,6 +28,10 @@ class LibraryFunctionsTest {
                   FUNCTION substring(a: TEXT; b: NUMERIC; c: NUMERIC): TEXT;
                 END Text_V2.
                 MODEL Elements_V1_0 AT "https://example.org" VERSION "20251015" =
+                  FUNCTION valuesN(s: TEXT): LIST OF NUMERIC;
+                  FUNCTION valuesOfPath(s: TEXT): BAG OF TEXT;
+                  FUNCTION existsInList(a: TEXT; b: BAG OF TEXT): BOOLEAN;
+                  FUNCTION existsInListN(a: NUMERIC; b: BAG OF NUMERIC): BOOLEAN;
                   FUNCTION coalesceN(a: NUMERIC; b: NUMERIC): NUMERIC;
                   FUNCTION valuesOfPathAnyStructure(rows: BAG OF ANYSTRUCTURE; path: TEXT): BAG OF ANYSTRUCTURE;
                   FUNCTION concat(a: BAG OF ANYSTRUCTURE; b: BAG OF ANYSTRUCTURE): BAG OF ANYSTRUCTURE;
@@ -83,6 +87,14 @@ class LibraryFunctionsTest {
                   END Review;
                 END Checks.
                 """.formatted(rules));
+    }
+
+    @Test void listMembershipComparesNumbersExactly() throws Exception {
+        checks("""
+                MANDATORY CONSTRAINT Has: Elements_V1_0.existsInListN(1004,Elements_V1_0.valuesN("1004.0;1005"));
+                MANDATORY CONSTRAINT Absent: NOT(Elements_V1_0.existsInListN(2,Elements_V1_0.valuesN("20;12")));
+                """);
+        assertChecked(2);
     }
 
     @Test void correlatedFilterRetainsDuplicatesAndUsesEachOuterValue() throws Exception {

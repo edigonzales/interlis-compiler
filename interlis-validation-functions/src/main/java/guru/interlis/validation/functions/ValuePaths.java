@@ -29,6 +29,6 @@ final class ValuePaths {
                 || s.associationQualifier().isPresent() || s.index().isPresent())) return null;
         var names = steps.stream().skip(steps.getFirst().name().text().equals("THIS") ? 1 : 0)
                 .map(step -> step.name().text()).toList();
-        return names.isEmpty() || names.size() > 2 ? null : FunctionPath.bind(schema, names);
+        return names.isEmpty() || names.size() > 3 ? null : FunctionPath.bind(schema, names);
     }
 }

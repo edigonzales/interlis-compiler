@@ -468,7 +468,13 @@ die folgenden Modellstände und verwenden dieselben Verträge wie Plugins.
   Zahlenlimits bleiben wirksam. Die Summe berücksichtigt alle definierten
   Vorkommen, auch gleiche Werte. Ohne Summanden ist sie undefiniert.
 - `Elements_V1_0` in Version `20251015` und `20251015-projection.1` unterstützt
-  `coalesceN`, `concat` und `valuesOfPathAnyStructure`. Der Ersatzwert greift
+  `valuesN`, `valuesOfPath`, `existsInList`, `existsInListN`, `coalesceN`,
+  `concat` und `valuesOfPathAnyStructure`. Numerische Listenliterale werden
+  beim Planen in Dezimalwerte zerlegt. Numerische Mitgliedschaft vergleicht
+  den Wert unabhängig von Nachkommastellen. Textpfade liefern die definierten
+  Texte als BAG und bei leerem Ergebnis `UNDEFINED`. Ein statisch zulässiges
+  LIST-Argument bleibt bei Übergabe an BAG geordnet. Die Rückgabeprüfung
+  verlangt weiterhin die deklarierte Sammlungsart. Der Ersatzwert greift
   ausschliesslich bei fachlichem `UNDEFINED`. Die Verkettung erhält Duplikate
   und übernimmt bei einem undefinierten Argument das andere. Die Projektion
   sammelt definierte Strukturwerte und ergibt ohne Treffer `UNDEFINED`.
@@ -478,6 +484,9 @@ die folgenden Modellstände und verwenden dieselben Verträge wie Plugins.
 
 `FunctionPath.bind` bindet effektive Attribute und einen optionalen
 Rollenübergang einer binären Assoziation an denselben Schema-Snapshot.
+Nach einem Rollenübergang darf der Pfad eine Struktursammlung und ein
+Attribut ihrer Elemente auswählen. Projektionen werden pro Zielobjekt,
+Sammlung und Blattattribut während der Sitzung wiederverwendet.
 `sum` und die Projektion parsen dazu literale Textpfade wie
 `THIS->items->amount` in der Planung. Einfache Projektionen beginnen beim
 ursprünglichen Basisobjekt. Dynamische Pfade, Indizes und mehrdeutige
@@ -485,6 +494,12 @@ Rollen bleiben ungeprüft. `FunctionContext.forEachValue` liest über
 den Beziehungsindex. Ungeordnete Rollen der Kardinalität 0..* werden
 direkt mit einem Cursor durchlaufen. Unvollständige Daten, offene
 Populationen und nicht auflösbare Beziehungen ergeben keine Nullsumme.
+`FunctionContext.sessionValue` teilt einen Wert je Schlüssel und Java-Typ
+über Funktionen mit `requiresDataset()` hinweg. Die Auswertung schliesst
+übernommene `AutoCloseable`-Werte auch bei Fehlern und Abbruch. Schlüssel
+müssen stabil sein und Anbieter sowie Konfiguration unterscheiden.
+Die räumliche Suche merkt sich pro Auswahl die letzten 4096 Koordinaten
+mit höchstens einem Treffer. Mehrfachtreffer werden erneut ermittelt.
 Die API-Erweiterung ist additiv und lässt die SDK-Version 0.23 unverändert.
 
 ### ObjectPool und Geometriedienste
