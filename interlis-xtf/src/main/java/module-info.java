@@ -4,6 +4,7 @@ module guru.interlis.xtf {
     requires guru.interlis.model;
     requires transitive guru.interlis.transfer;
 
+    exports guru.interlis.xtf;
     exports guru.interlis.xtf23;
     exports guru.interlis.xtf24;
 }

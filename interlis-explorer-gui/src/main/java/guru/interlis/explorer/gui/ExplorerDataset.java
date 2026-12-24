@@ -3,8 +3,16 @@ package guru.interlis.explorer.gui;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.explorer.DuckDbStore.StoredObject;
 import guru.interlis.explorer.DuckDbStore;
+import guru.interlis.explorer.host.ExplorerSession;
 import guru.interlis.model.QualifiedName;
 import guru.interlis.model.SymbolKind;
+import guru.interlis.repository.FetchPolicy;
+import guru.interlis.repository.HostRepositories;
+import guru.interlis.repository.RepositoryBase;
+import guru.interlis.repository.RepositoryCacheConfiguration;
+import guru.interlis.repository.RepositoryConfig;
+import guru.interlis.repository.RepositorySource;
+import guru.interlis.repository.SourceLocator;
 import guru.interlis.transfer.ObjectDescriptor;
 import guru.interlis.transfer.RoleSlot;
 import guru.interlis.transfer.TransferEvent;
@@ -21,16 +29,12 @@ import guru.interlis.validation.ValidationPlanningResult;
 import guru.interlis.validation.ValidationProfile;
 import guru.interlis.validation.ValidationReport;
 import guru.interlis.validation.jts.JtsGeometryEngine;
-import guru.interlis.xtf24.Xtf24Limits;
-import guru.interlis.xtf24.Xtf24ReadProfile;
-import guru.interlis.xtf24.Xtf24Reader;
 
 import java.io.IOException;
-import java.nio.file.Files;
+import java.net.URI;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,9 +42,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Owns the plans and temporary store for one opened dataset. */
-record ExplorerDataset(TransferPlan plan, DuckDbStore store, Path directory,
-                       ValidationPlanningResult validationPlanning, Set<QualifiedName> storedObjectTypes)
+/** Adapts an imported session for Swing display and local validation. */
+record ExplorerDataset(ExplorerSession session, ValidationPlanningResult validationPlanning)
         implements AutoCloseable {
     static final int OBJECT_LIMIT = 100;
 
@@ -63,49 +66,62 @@ record ExplorerDataset(TransferPlan plan, DuckDbStore store, Path directory,
 
     static ExplorerDataset open(List<Path> models, Path xtf, CancellationToken cancellation)
             throws IOException, SQLException {
-        return open(models, xtf, cancellation, false, ExplorerModels.defaults());
+        return open(models, xtf, cancellation, false);
     }
 
     static ExplorerDataset openWithSpatial(List<Path> models, Path xtf, CancellationToken cancellation)
             throws IOException, SQLException {
-        return open(models, xtf, cancellation, true, ExplorerModels.defaults());
+        return open(models, xtf, cancellation, true);
     }
 
-    static ExplorerDataset open(List<Path> models, Path xtf, CancellationToken cancellation, boolean spatial,
-                                ExplorerModels resolver)
+    private static ExplorerDataset open(List<Path> models, Path xtf, CancellationToken cancellation, boolean spatial)
             throws IOException, SQLException {
-        var plan = resolver.compile(models, xtf, cancellation);
-        cancellation.throwIfCancellationRequested();
-        var bindings = RuntimeBindings.empty().withGeometry(JtsGeometryEngine.standard());
-        var validation = ValidationPlanner.plan(plan, ValidationProfile.LOCAL_ONLY, bindings);
-        cancellation.throwIfCancellationRequested();
-        var directory = Files.createTempDirectory("interlis-explorer-");
-        var database = directory.resolve("transfer.duckdb");
-        DuckDbStore opened = null;
+        var configured = new RepositoryConfig(List.of(modelRepository("https://models.geo.admin.ch/"),
+                modelRepository("https://models.interlis.ch/")), FetchPolicy.defaults());
+        ExplorerSession session;
+        try (var repositories = HostRepositories.createObserved(Path.of("").toAbsolutePath(),
+                RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> {})) {
+            session = ExplorerSession.open(xtf, models, repositories, configured, spatial, cancellation);
+        }
         try {
-            try (var store = spatial ? DuckDbStore.openWithSpatial(database, plan) : DuckDbStore.open(database, plan);
-                 var input = Files.newInputStream(xtf);
-                 var reader = new Xtf24Reader(plan, input, Optional.of(ExplorerModels.sourceId(xtf)), Xtf24Limits.defaults(),
-                         Xtf24ReadProfile.DMAV_1_1)) {
-                store.importTransfer(reader, cancellation, DuckDbStore.ImportMode.INSPECT);
-            }
             cancellation.throwIfCancellationRequested();
-            opened = DuckDbStore.openReadOnly(database, plan);
-            var objectTypes = opened.storedObjectTypes();
+            var bindings = RuntimeBindings.empty().withGeometry(JtsGeometryEngine.standard());
+            var validation = ValidationPlanner.plan(session.plan(), ValidationProfile.LOCAL_ONLY, bindings);
             cancellation.throwIfCancellationRequested();
-            return new ExplorerDataset(plan, opened, directory, validation, objectTypes);
-        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            return new ExplorerDataset(session, validation);
+        } catch (RuntimeException | Error failure) {
             try {
-                release(opened, directory);
-            } catch (IOException | SQLException cleanup) {
+                session.close();
+            } catch (IOException | SQLException | RuntimeException cleanup) {
                 failure.addSuppressed(cleanup);
             }
             throw failure;
         }
     }
 
+    private static RepositorySource modelRepository(String url) {
+        var base = URI.create(url);
+        return new RepositorySource(new RepositoryBase(base), new SourceLocator(base.resolve("ilimodels.xml").toString()));
+    }
+
+    TransferPlan plan() {
+        return session.plan();
+    }
+
+    DuckDbStore store() {
+        return session.store();
+    }
+
+    Path directory() {
+        return session.directory();
+    }
+
+    Set<QualifiedName> storedObjectTypes() {
+        return session.storedObjectTypes();
+    }
+
     List<StoredObject> objects(ObjectDescriptor type) throws SQLException {
-        return store.objects(type.name().declared(), OBJECT_LIMIT);
+        return store().objects(type.name().declared(), OBJECT_LIMIT);
     }
 
     List<StoredObject> objectsIncluding(ObjectDescriptor type, StoredObject selected) throws SQLException {
@@ -128,7 +144,7 @@ record ExplorerDataset(TransferPlan plan, DuckDbStore store, Path directory,
         var positions = anonymous.stream().map(StoredObject::position).collect(Collectors.toSet());
         var slots = roles.stream().map(role -> role.name().declared()).collect(Collectors.toSet());
         var targets = new HashMap<ReferenceKey, Long>();
-        for (var entry : store.resolvedReferences(positions, slots)) {
+        for (var entry : store().resolvedReferences(positions, slots)) {
             targets.put(new ReferenceKey(entry.sourcePosition(), entry.slot(), entry.reference()), entry.targetPosition());
         }
         var labels = new HashMap<Long, LinkedText>();
@@ -172,7 +188,7 @@ record ExplorerDataset(TransferPlan plan, DuckDbStore store, Path directory,
             case ValidationPlanningResult.Rejected rejected -> throw new IllegalStateException(rejected.problems().stream()
                     .map(PlanningProblem::message).collect(Collectors.joining("\n", "Validation plan unavailable.\n", "")));
         };
-        var context = store.objectContext(selected.position())
+        var context = store().objectContext(selected.position())
                 .orElseThrow(() -> new IllegalStateException("The selected object could not be found."));
         return new ObjectValidation(validationPlan, context.basket(),
                 new TransferEvent.ObjectEvent(selected.object(), Optional.empty(), context.consistency()));
@@ -180,20 +196,6 @@ record ExplorerDataset(TransferPlan plan, DuckDbStore store, Path directory,
 
     @Override
     public void close() throws IOException, SQLException {
-        release(store, directory);
-    }
-
-    private static void release(DuckDbStore store, Path directory) throws IOException, SQLException {
-        try (store) {
-            // Close the database before removing its files.
-        } finally {
-            List<Path> paths;
-            try (var files = Files.walk(directory)) {
-                paths = files.sorted(Comparator.reverseOrder()).toList();
-            }
-            for (var path : paths) {
-                Files.deleteIfExists(path);
-            }
-        }
+        session.close();
     }
 }

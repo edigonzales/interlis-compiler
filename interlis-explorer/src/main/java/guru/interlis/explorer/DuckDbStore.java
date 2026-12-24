@@ -19,11 +19,11 @@ import guru.interlis.xtf23.Xtf23Writer;
 import guru.interlis.xtf24.Xtf24Writer;
 import org.duckdb.DuckDBAppender;
 import org.duckdb.DuckDBConnection;
+import org.duckdb.DuckDBDriver;
 
 import java.io.OutputStream;
 import java.nio.file.Path;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -102,7 +102,8 @@ public final class DuckDbStore implements AutoCloseable {
     private static DuckDbStore open(Path file, TransferPlan plan, boolean provisionSpatial) throws SQLException {
         Objects.requireNonNull(plan, "plan");
         var path = file.toAbsolutePath().toString();
-        var connection = DriverManager.getConnection("jdbc:duckdb:");
+        // Use the local driver even if JDBC service discovery already ran in another class loader.
+        var connection = new DuckDBDriver().connect("jdbc:duckdb:", null);
         // ROW_GROUP_SIZE is an ATTACH option. Smaller groups let DuckDB write large
         // object and geometry columns to disk before the import transaction commits.
         try (var attach = connection.prepareStatement("ATTACH ? AS explorer (ROW_GROUP_SIZE 16384)");
@@ -150,7 +151,7 @@ public final class DuckDbStore implements AutoCloseable {
         properties.setProperty("access_mode", "READ_ONLY");
         // The JDBC driver can cancel execution, but cannot interrupt a streaming result fetch.
         properties.setProperty("jdbc_stream_results", "false");
-        var connection = DriverManager.getConnection(url, properties);
+        var connection = new DuckDBDriver().connect(url, properties);
         try (var statement = connection.createStatement()) {
             Spatial spatial = loadSpatial(connection, false);
             var store = new DuckDbStore(connection, plan, spatial);
@@ -218,7 +219,7 @@ public final class DuckDbStore implements AutoCloseable {
     /** Reads the selected occurrence from this store and its links up to the nonnegative association limit.
      * The supplied object must come from this store. Identity matches include incompatible targets. */
     public ObjectRelationships relationships(StoredObject selected, int limit) throws SQLException {
-        return ObjectRelationships.read(plan, this, selected, limit);
+        return ObjectRelationships.read(plan, codec, this, selected, limit);
     }
 
     /** Opens a forward-only IQL cursor on a read-only store. Close the cursor before the store. */

@@ -3,6 +3,7 @@ package guru.interlis.explorer.gui;
 import guru.interlis.explorer.DuckDbStore.StoredObject;
 import guru.interlis.explorer.ExplorerQueries;
 import guru.interlis.explorer.ExplorerQueries.Occurrence;
+import guru.interlis.explorer.ObjectRelationships;
 import guru.interlis.explorer.gui.ExplorerDataset.Link;
 import guru.interlis.explorer.gui.ExplorerDataset.LinkedText;
 import guru.interlis.model.QualifiedName;
@@ -16,7 +17,6 @@ import guru.interlis.validation.DataLocation;
 import guru.interlis.validation.UncheckedRuleInfo;
 import guru.interlis.validation.ValidationCoverage;
 import guru.interlis.validation.ValidationReport;
-import guru.interlis.xtf24.Xtf24Exception;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -94,10 +94,11 @@ import java.util.function.Consumer;
 import java.util.prefs.Preferences;
 
 final class ExplorerFrame extends JFrame {
+    private static final int RELATIONSHIP_LIMIT = 100;
     private static final String LAST_TRANSFER_DIRECTORY = "lastTransferDirectory";
     private static final String SELECT_OBJECT_TYPE = "Select a class or association";
 
-    private record Visit(long objectPosition, TreePath typePath, List<Integer> rowPath) {}
+    private record Visit(long objectPosition, TreePath typePath, Optional<String> rowPath) {}
 
     private record OpenedDataset(ExplorerDataset dataset, ExplorerQueries queries, ExplorerQueries.SqlCatalog catalog,
                                  Set<SymbolRef> basketTopics) {}
@@ -105,7 +106,7 @@ final class ExplorerFrame extends JFrame {
     private final JButton back = new JButton("Back");
     private final ArrayDeque<Visit> history = new ArrayDeque<>();
     private final JButton open = new JButton("Open dataset…");
-    private final JLabel status = new JLabel("Choose the local model files and an XTF 2.4 FULL transfer.");
+    private final JLabel status = new JLabel("Choose the local model files and an XTF 2.3 or 2.4 FULL transfer.");
     private final JTree tree = new JTree(new DefaultMutableTreeNode());
     private final JCheckBox showAllModels = new JCheckBox("Show all models");
     private final JLabel classTitle = new JLabel(SELECT_OBJECT_TYPE);
@@ -383,7 +384,7 @@ final class ExplorerFrame extends JFrame {
                     var point = event.getPoint();
                     objectLinkAt(point).ifPresent(link -> {
                         var source = objectList.getModel().getElementAt(objectList.locationToIndex(point));
-                        follow(source, link.targetPosition(), List.of());
+                        follow(source, link.targetPosition(), Optional.empty());
                     });
                 }
             }
@@ -478,7 +479,7 @@ final class ExplorerFrame extends JFrame {
             var targets = new JMenu("Go to target");
             for (var link : label.links()) {
                 var item = new JMenuItem(link.menuLabel());
-                item.addActionListener(event -> follow(object, link.targetPosition(), List.of()));
+                item.addActionListener(event -> follow(object, link.targetPosition(), Optional.empty()));
                 targets.add(item);
             }
             objectMenu.add(targets);
@@ -614,7 +615,7 @@ final class ExplorerFrame extends JFrame {
         var files = Arrays.stream(modelChooser.getSelectedFiles()).map(File::toPath).toList();
 
         var transferChooser = new JFileChooser(modelChooser.getCurrentDirectory());
-        transferChooser.setDialogTitle("Select an XTF 2.4 FULL transfer");
+        transferChooser.setDialogTitle("Select an XTF 2.3 or 2.4 FULL transfer");
         transferChooser.setAcceptAllFileFilterUsed(false);
         transferChooser.setFileFilter(new FileNameExtensionFilter("INTERLIS transfer (*.xtf)", "xtf"));
         if (transferChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
@@ -681,8 +682,7 @@ final class ExplorerFrame extends JFrame {
                         status.setText(dataset == null ? "Dataset could not be opened."
                                 : "Dataset could not be opened. The previous dataset is still open.");
                         var cause = failure.getCause();
-                        var context = cause instanceof Xtf24Exception ? "Expected an XTF 2.4 FULL transfer.\n" : "";
-                        showError("Open dataset", context + cause.getMessage());
+                        showError("Open dataset", cause.getMessage());
                     } else if (failure.getCause().getSuppressed().length > 0) {
                         showError("Clean up dataset", failure.getCause().getSuppressed()[0].getMessage());
                     }
@@ -824,10 +824,10 @@ final class ExplorerFrame extends JFrame {
         }
         objectTitle.setText(ExplorerDataset.objectLabel(selected));
         try {
-            var relationships = InspectorRelationships.read(dataset.plan(), dataset.store(), selected);
-            attributes.show(dataset.plan(), selected.object().data(), relationships);
+            var relationships = dataset.store().relationships(selected, RELATIONSHIP_LIMIT);
+            attributes.show(dataset.plan(), selected, relationships);
         } catch (SQLException | RuntimeException failure) {
-            attributes.show(dataset.plan(), selected.object().data(), InspectorRelationships.EMPTY);
+            attributes.show(dataset.plan(), selected, new ObjectRelationships(Map.of(), List.of(), false));
             showError("Read relationships", failure.getMessage());
         }
     }
@@ -872,7 +872,7 @@ final class ExplorerFrame extends JFrame {
         navigationTarget(row).ifPresent(target -> follow(objectList.getSelectedValue(), target, attributes.pathTo(row)));
     }
 
-    private void follow(StoredObject source, long target, List<Integer> rowPath) {
+    private void follow(StoredObject source, long target, Optional<String> rowPath) {
         if (!canNavigate() || source == null || source.position() == target) {
             return;
         }
@@ -895,7 +895,7 @@ final class ExplorerFrame extends JFrame {
         if (visit.rowPath().isEmpty()) {
             objectList.requestFocusInWindow();
         } else {
-            selectInspectorRow(attributes.reveal(visit.rowPath()));
+            selectInspectorRow(attributes.reveal(visit.rowPath().orElseThrow()));
         }
     }
 
@@ -908,8 +908,7 @@ final class ExplorerFrame extends JFrame {
             objectList.requestFocusInWindow();
             return;
         }
-        var selected = objectList.getSelectedValue();
-        int row = selected == null ? -1 : attributes.revealOccurrence(selected.object().data(), occurrence.valuePath());
+        int row = attributes.revealOccurrence(occurrence);
         if (row < 0) {
             showError("Open in Inspector", "The result entry is unavailable.");
         } else {

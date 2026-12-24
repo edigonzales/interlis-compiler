@@ -33,7 +33,7 @@ final class IqlCompletion {
     private final Map<String, IqlBinder.Projection> aliases = new LinkedHashMap<>();
     private final IqlCatalog descriptions;
 
-    private static final List<String> KEYWORDS = List.of("SELECT", "CASE", "WHEN", "THEN", "ELSE", "END", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
+    static final List<String> KEYWORDS = List.of("SELECT", "CASE", "WHEN", "THEN", "ELSE", "END", "FROM", "AS", "WHERE", "AND", "OR", "NOT", "IS", "OF",
             "LEFT", "EXPAND", "IN", "BETWEEN", "MISSING", "DEFINED", "UNDEFINED", "UNRESOLVED", "INCOMPATIBLE", "INVALID", "#true", "#false", "EXISTS", "IS_DUPLICATE", "INTERSECTS",
             "WITHIN_DISTANCE", "WITHIN", "DISJOINT", "ONLY", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "CONTAINS", "STARTS_WITH", "COUNT", "GROUP", "HAVING", "ORDER", "BY", "ASC", "DESC", "LIMIT");
 

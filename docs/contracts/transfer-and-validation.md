@@ -16,9 +16,18 @@ Plan bleiben Regeln ausserhalb des gewählten Prüfumfangs sichtbar.
 
 ## XTF 2.4 verwenden
 
-Das Modul `guru.interlis.xtf` exportiert `guru.interlis.xtf23` und
-`guru.interlis.xtf24` und macht den Transferkern transitiv lesbar. Der Compiler
-wird zum Erstellen des Schemas benötigt.
+Das Modul `guru.interlis.xtf` exportiert `guru.interlis.xtf`,
+`guru.interlis.xtf23` und `guru.interlis.xtf24` und macht den Transferkern
+transitiv lesbar. Der Compiler wird zum Erstellen des Schemas benötigt.
+
+Vor der Planung kann `guru.interlis.xtf.XtfHeaderProbe` die Kodierung und
+die geordneten Modellnamen aus XTF 2.3 oder 2.4 lesen, bei XTF 2.3 auch
+deren Versionsangaben. Die Abfrage endet nach der Modellliste, sperrt DTD
+und externe Entities und begrenzt die Modellanzahl, Namenslänge und
+Parserzugriffe. Der Stream bleibt offen und wird für den vollständigen
+Reader neu geöffnet. Die Vorabfrage ersetzt die Wire- und Planprüfungen des
+Readers nicht. `Xtf24Reader.readModelNames` bleibt für eine bekannte
+XTF-2.4-Kodierung verfügbar.
 
 ```java
 var result = TransferPlanner.plan(schema, TransferPlanner.Names.DECLARED);

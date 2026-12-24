@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeMap;
 
 /** Immutable identity matches and link occurrences in transfer order. Targets are database-local positions.
@@ -26,13 +28,25 @@ public record ObjectRelationships(Map<Reference, Long> targets, List<Association
     }
 
     /** Original participant or link, effective association and its payload. The embedded owner is null
-     * for a standalone link. Targets include all uniquely matched references on the source occurrence. */
+     * for a standalone link. Targets include all uniquely matched references on the source occurrence.
+     * The stored value path is empty for a standalone link and absent for a caller-supplied link
+     * with no known path. A bare reference is stored at the link path itself. */
     public record Association(StoredObject source, ObjectDescriptor type, Structured data,
-                              RoleSlot embeddedOwner, Map<Reference, Long> targets) {
-        public Association { targets = Map.copyOf(targets); }
+                              RoleSlot embeddedOwner, Map<Reference, Long> targets,
+                              Optional<String> valuePath, boolean bareReference) {
+        public Association {
+            targets = Map.copyOf(targets);
+            Objects.requireNonNull(valuePath);
+        }
+
+        public Association(StoredObject source, ObjectDescriptor type, Structured data,
+                           RoleSlot embeddedOwner, Map<Reference, Long> targets) {
+            this(source, type, data, embeddedOwner, targets,
+                    embeddedOwner == null ? Optional.of("") : Optional.empty(), false);
+        }
     }
 
-    static ObjectRelationships read(TransferPlan plan, DuckDbStore store, StoredObject selected, int limit)
+    static ObjectRelationships read(TransferPlan plan, StoreCodec codec, DuckDbStore store, StoredObject selected, int limit)
             throws SQLException {
         if (limit < 0) throw new IllegalArgumentException("Negative relationship limit");
         var selectedTargets = targets(store, selected.position());
@@ -46,7 +60,7 @@ public record ObjectRelationships(Map<Reference, Long> targets, List<Association
         for (var source : sources.values()) {
             boolean own = source.position() == selected.position();
             var targets = own ? selectedTargets : targets(store, source.position());
-            for (var association : associations(plan, source, targets)) {
+            for (var association : associations(plan, codec, source, targets)) {
                 if (own || refersTo(association, selected.position())) {
                     if (associations.size() == limit) {
                         return new ObjectRelationships(selectedTargets, associations, true);
@@ -67,7 +81,8 @@ public record ObjectRelationships(Map<Reference, Long> targets, List<Association
         return Map.copyOf(result);
     }
 
-    private static List<Association> associations(TransferPlan plan, StoredObject source, Map<Reference, Long> targets) {
+    private static List<Association> associations(TransferPlan plan, StoreCodec codec, StoredObject source,
+                                                  Map<Reference, Long> targets) {
         var data = source.object().data();
         var type = plan.object(data.type()).orElseThrow();
         if (type.kind() == SymbolKind.ASSOCIATION) {
@@ -81,21 +96,24 @@ public record ObjectRelationships(Map<Reference, Long> targets, List<Association
                 continue;
             }
             var owner = new SymbolRef(plan.snapshotId(), declaration.owner().orElseThrow());
-            addEmbedded(plan, source, targets, relations, owner, field.getValue());
+            addEmbedded(plan, source, targets, relations, owner, "/" + codec.slotName(field.getKey()), field.getValue());
         }
         return relations;
     }
 
     private static void addEmbedded(TransferPlan plan, StoredObject source, Map<Reference, Long> targets,
-                                    List<Association> relations, SymbolRef owner, TransferValue value) {
+                                    List<Association> relations, SymbolRef owner, String path, TransferValue value) {
         if (value instanceof TransferValue.Repeated list) {
-            for (var item : list.values()) addEmbedded(plan, source, targets, relations, owner, item);
+            for (int index = 0; index < list.values().size(); index++) {
+                addEmbedded(plan, source, targets, relations, owner, path + '/' + index, list.values().get(index));
+            }
         } else if (value instanceof Structured || value instanceof Reference || value instanceof TransferValue.InvalidReference) {
             var actual = value instanceof Structured payload ? payload.type() : owner;
             var placement = plan.embeddedAssociation(actual).orElseThrow();
             var data = value instanceof Structured payload ? payload
                     : new Structured(actual, Map.of(placement.opposite().symbol(), value));
-            relations.add(new Association(source, placement.association(), data, placement.owner(), targets));
+            relations.add(new Association(source, placement.association(), data, placement.owner(), targets,
+                    Optional.of(path), !(value instanceof Structured)));
         }
     }
 

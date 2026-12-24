@@ -33,6 +33,16 @@ class IqlSyntaxCompletionTest {
     }
 
     @Test
+    void highlightsUseTheIqlLexerEvenForIncompleteScripts() {
+        String text = "/* SELECT 4 */ select 1.25e2, \"😀\\\"text from Item";
+        var highlights = Iql.highlights(text);
+        assertEquals(List.of(Iql.HighlightKind.KEYWORD, Iql.HighlightKind.NUMBER, Iql.HighlightKind.STRING),
+                highlights.stream().map(Iql.Highlight::kind).toList());
+        assertEquals(List.of("select", "1.25e2", "\"😀\\\"text from Item"), highlights.stream()
+                .map(highlight -> text.substring(highlight.start(), highlight.end())).toList());
+    }
+
+    @Test
     void parsesContextualFunctionsGroupedKeysAndLiteralPredicates() {
         var query = parseQuery("""
                 SELECT TID(u) AS id, COUNT(*) AS total

@@ -7,12 +7,10 @@ module guru.interlis.explorer.gui {
     requires org.fife.RSyntaxTextArea;
     requires org.fife.AutoComplete;
     requires guru.interlis.model;
-    requires guru.interlis.compiler;
-    requires guru.interlis.workspace;
     requires guru.interlis.repository;
     requires guru.interlis.transfer;
-    requires guru.interlis.xtf;
     requires guru.interlis.explorer;
+    requires guru.interlis.explorer.host;
     requires guru.interlis.validation;
     requires guru.interlis.validation.jts;
 }

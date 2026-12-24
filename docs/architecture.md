@@ -27,7 +27,8 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |
 | `interlis-explorer` | model, transfer, xtf | [Lokaler DuckDB-Store](contracts/explorer.md) für XTF 2.3 und 2.4 FULL, typisierte IQL und schreibgeschützte SQL-Abfragen |
-| `interlis-explorer-gui` | model, compiler, workspace, repository, transfer, xtf, explorer, validation, validation-jts | Lokaler Swing-Host für Modellauflösung, Import, Objektinspektion, Abfragen und Einzelobjektprüfung |
+| `interlis-explorer-host` | model, compiler, workspace, repository, transfer, xtf, explorer | Modellbeschaffung, Transferplanung und temporäre XTF-Importsitzung ohne Desktop |
+| `interlis-explorer-gui` | model, repository, transfer, explorer, explorer-host, validation, validation-jts | Swing-Adapter für Objektinspektion, Abfragen, Navigation und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
@@ -37,6 +38,32 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 Gradle baut alle JVM-Module. TeaVM und Web Image beziehen ihre
 Laufzeitclosure aus direkten Gradle-Projektabhängigkeiten. Der Browserharness prüft den Compiler und zeigt Diagramm-DTOs.
 Der produktive Renderer liegt im Repository der VS-Code-Extension.
+
+`interlis-dbeaver` ist ein OSGi-Bundle für DBeaver CE 26.2.4 mit Java 25.
+Es verwendet den Explorer-Host, Core, Modell, Transferplan und Repository-Dienste.
+Der Verbindungstyp INTERLIS importiert im DBeaver-Verbindungsjob. Die Datenquelle
+besitzt die Sitzung und veröffentlicht den aus Transferplan und Store erstellten
+Navigator erst nach erfolgreichem Import. Navigatorzugriffe lesen nur diesen
+unveränderlichen Stand; Store-Zugriffe laufen je Sitzung serialisiert.
+Der IQL-Editor bindet Vorschläge an Dokumentrevision, Cursor und aktive
+Sitzung. Syntaxfarben und Vorschläge verwenden die IQL-Dienste des Cores;
+dafür liest der Editor nur den bereits importierten Transferplan.
+Die IQL-Ausführung leiht den Store im Abfragejob aus und übernimmt eine
+begrenzte typisierte Vorschau aus dem Cursor. Das native DBeaver-Raster
+sortiert und filtert diese Vorschau lokal. Seine Zeilen tragen die Herkunft
+aus der erzeugenden Sitzung; Zellherkunft bleibt separat.
+Der Objektinspektor zeigt die gemeinsame Inspektionshierarchie an. Ein
+Sprung lädt die eindeutige Zielposition im Objektjob derselben Sitzung.
+Die View übernimmt nur erfolgreiche, noch aktuelle Ladevorgänge. Ihr Verlauf
+speichert Objektposition, expandierte Pfade und Detailauswahl pro Besuch.
+Die Rasterauswahl bleibt dabei unverändert und bestimmt den Ausgangspunkt
+eines neuen Verlaufs.
+Das Bundle packt die privaten Laufzeitabhängigkeiten einschliesslich DuckDB JDBC
+und seiner nativen Bibliotheken ein. Der Explorer-Store wählt den Treiber aus
+seinem eigenen Klassenlader. Eclipse, DBeaver und Gson 2.14.0 kommen von der
+Target-Plattform. Das Plugin importiert das Gson-Paket explizit.
+[Plugin-Tests und p2-Paketierung](usage/dbeaver.md)
+werden unabhängig vom regulären JVM-Check aufgerufen.
 
 Artefaktkoordinate, Dateiname und Modulname sind getrennte Identitäten.
 Die JVM-Deskriptoren bestimmen die tatsächlichen Packageexports.
@@ -49,6 +76,11 @@ melden nicht unterstützte Kodierungen explizit. Modellbasierte Datenvalidierung
 ist eine separate Aufgabe; dekodierbare Verstösse bleiben als Transferwerte erhalten.
 `interlis-xtf` erhält auch abgrenzbare Darstellungsfehler in bekannten
 Feldern als Wertzustand und setzt die Ereignisfolge fort.
+Die planunabhängige XTF-Headerabfrage liegt ebenfalls im Codec. Der
+Explorer-Host verwendet sie für Modellbeschaffung und Readerwahl. Er
+kompiliert über das Compiler-Gate und besitzt pro Sitzung einen temporären
+Store. Swing verwendet dieselbe Sitzung für die Anzeige und erstellt
+seinen lokalen Validierungsplan aus ihrem Transferplan.
 `interlis-validation` bindet Regeln an denselben Schema-Snapshot und prüft
 neutrale Transferereignisse. Der Plan ist unveränderlich. Die lokale Sitzung
 hält Basketkontext, Zähler und begrenzte Diagnosebeispiele. Die
@@ -66,10 +98,10 @@ wählen. Dieses Modul besitzt die temporären Dateien und bindet H2 MVStore.
 Der [Validierungshost](usage/sdk.md#konfiguration-und-referenzdaten) löst
 die Konfiguration vor der Modellplanung auf. Er verwendet die lokalen
 DatasetIdx16-Kataloge aus `interlis-repository`. Für die Versionswahl teilen
-sich Repository und Validator-CLI die Headerabfrage über den qualifizierten
-Export `guru.interlis.repository.header`. Das Repository bereitet für jede
-verwendete Modellversion einen eigenen Transferplan mit gebundenen Feldern
-vor. Nur der Plan ist über Kataloge hinweg wiederverwendbar.
+sich Repository und Validator-CLI die Headerabfrage des XTF-Codecs über den
+qualifizierten Repository-Export `guru.interlis.repository.header`. Das
+Repository bereitet für jede verwendete Modellversion einen eigenen Transferplan
+mit gebundenen Feldern vor. Nur der Plan ist über Kataloge hinweg wiederverwendbar.
 Das unabhängige Mapping-Schema
 enthält die unveränderte ilitools-Quelle `IliVRefData_V1_0` vom 1. Oktober 2025.
 Die Primärtopics entstehen bei der Dekodierung. Das gebundene Fachschema bleibt

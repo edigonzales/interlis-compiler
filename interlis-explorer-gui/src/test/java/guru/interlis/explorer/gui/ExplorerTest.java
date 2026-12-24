@@ -2,6 +2,9 @@ package guru.interlis.explorer.gui;
 
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.explorer.DuckDbStore.StoredObject;
+import guru.interlis.explorer.ExplorerQueries.Occurrence;
+import guru.interlis.explorer.ObjectRelationships;
+import guru.interlis.explorer.QueryOptions;
 import guru.interlis.model.QualifiedName;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.transfer.ModelDescriptor;
@@ -36,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExplorerTest {
     private static final CancellationToken RUN = CancellationToken.none();
     private static final Path FIXTURES = Path.of(System.getProperty("testdata.dir"), "reference", "iox", "ili24");
+    private static final ObjectRelationships NO_RELATIONSHIPS = new ObjectRelationships(Map.of(), List.of(), false);
 
     @TempDir Path temp;
 
@@ -162,7 +166,7 @@ class ExplorerTest {
             var object = objects.getFirst().object();
             assertEquals("i1", object.identity().tid().orElseThrow().value());
             var inspector = new InspectorTableModel();
-            inspector.show(dataset.plan(), object.data(), InspectorRelationships.EMPTY);
+            inspector.show(dataset.plan(), objects.getFirst(), NO_RELATIONSHIPS);
             var collapsed = List.of(
                     Map.entry("required", "yes"),
                     Map.entry("details", "LIST OF Reference24.Detail (2)"),
@@ -192,7 +196,7 @@ class ExplorerTest {
             assertEquals(collapsed, rows(inspector));
             inspector.toggle(1);
             assertFalse(inspector.expanded(2));
-            inspector.show(dataset.plan(), object.data(), InspectorRelationships.EMPTY);
+            inspector.show(dataset.plan(), objects.getFirst(), NO_RELATIONSHIPS);
             assertFalse(inspector.expanded(1));
         }
         assertFalse(Files.exists(dataset.directory()));
@@ -235,8 +239,8 @@ class ExplorerTest {
                     .filter(type -> type.name().declared().equals(QualifiedName.of("Nested", "Data", "Item")))
                     .findFirst().orElseThrow();
             var inspector = new InspectorTableModel();
-            var data = dataset.objects(item).getFirst().object().data();
-            inspector.show(dataset.plan(), data, InspectorRelationships.EMPTY);
+            var selected = dataset.objects(item).getFirst();
+            inspector.show(dataset.plan(), selected, NO_RELATIONSHIPS);
             var collapsed = List.of(Map.entry("payload", "Nested.Child"), Map.entry("tail", "after"));
             assertEquals(collapsed, rows(inspector));
 
@@ -255,10 +259,11 @@ class ExplorerTest {
             inspector.toggle(0);
             assertEquals(collapsed, rows(inspector));
             String alphaPath = "/Nested.Data.Item.payload/Nested.Child.alpha/";
-            assertEquals(-1, inspector.revealOccurrence(data, alphaPath + "2/Nested.Leaf.label"));
+            assertEquals(-1, inspector.revealOccurrence(new Occurrence(selected.position(), alphaPath + "2/Nested.Leaf.label")));
             assertEquals(collapsed, rows(inspector));
-            int secondDuplicate = inspector.revealOccurrence(data, alphaPath + "1/Nested.Leaf.label");
-            assertEquals(List.of(0, 1, 1, 0), inspector.pathTo(secondDuplicate));
+            int secondDuplicate = inspector.revealOccurrence(
+                    new Occurrence(selected.position(), alphaPath + "1/Nested.Leaf.label"));
+            assertEquals(Optional.of(alphaPath + "1/Nested.Leaf.label"), inspector.pathTo(secondDuplicate));
             assertEquals(Map.entry("label", "duplicate"), rows(inspector).get(secondDuplicate));
         }
     }
@@ -274,7 +279,7 @@ class ExplorerTest {
             show(dataset, inspector, item);
             inspector.toggle(1);
             assertEquals(Map.entry("owner", "TID p1"), rows(inspector).get(2));
-            var path = inspector.pathTo(2);
+            var path = inspector.pathTo(2).orElseThrow();
             var parent = dataset.store().objectAt(inspector.target(2).orElseThrow()).orElseThrow();
 
             show(dataset, inspector, parent);
@@ -288,6 +293,15 @@ class ExplorerTest {
                     Map.entry("remark", "reviewed")), rows(inspector).subList(7, 10));
             assertEquals(OptionalLong.of(item.position()), inspector.target(4));
             assertEquals(OptionalLong.of(item.position()), inspector.target(7));
+
+            show(dataset, inspector, item);
+            try (var query = dataset.store().query("SELECT a->note FROM Parent EXPAND \\items AS a",
+                    QueryOptions.defaults(), RUN)) {
+                assertTrue(query.next());
+                int note = inspector.revealOccurrence(query.occurrence(0).orElseThrow());
+                assertEquals(Map.entry("note", "linked"), rows(inspector).get(note));
+                assertEquals(1, inspector.depth(note));
+            }
 
             show(dataset, inspector, item);
             int restored = inspector.reveal(path);
@@ -503,8 +517,8 @@ class ExplorerTest {
 
     private static void show(ExplorerDataset dataset, InspectorTableModel inspector,
                              StoredObject object) throws Exception {
-        var relationships = InspectorRelationships.read(dataset.plan(), dataset.store(), object);
-        inspector.show(dataset.plan(), object.object().data(), relationships);
+        var relationships = dataset.store().relationships(object, 100);
+        inspector.show(dataset.plan(), object, relationships);
     }
 
     private static List<Map.Entry<String, String>> rows(InspectorTableModel inspector) {

@@ -10,12 +10,10 @@ application {
 
 dependencies {
     implementation project(':interlis-model')
-    implementation project(':interlis-compiler')
-    implementation project(':interlis-workspace')
     implementation project(':interlis-repository')
     implementation project(':interlis-transfer')
-    implementation project(':interlis-xtf')
     implementation project(':interlis-explorer')
+    implementation project(':interlis-explorer-host')
     implementation project(':interlis-validation')
     implementation project(':interlis-validation-jts')
     implementation 'com.formdev:flatlaf:3.7'

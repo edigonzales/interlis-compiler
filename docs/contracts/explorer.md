@@ -1,21 +1,39 @@
 # INTERLIS Object Explorer
 
 Der Explorer bindet eine lokale DuckDB-Datei an einen unveränderlichen
-`TransferPlan`. Die Anwendung liefert den Plan und den Reader. Die
+`TransferPlan`. Die Anwendung kann Plan und Reader liefern oder den
+gemeinsamen Host für eine lokale XTF-Datei verwenden. Die
 [Java-Anleitung](../usage/explorer-sdk.md) beschreibt den Lebenszyklus,
 die [Sprachreferenz](../usage/iql.md) die Abfragesemantik.
 
 ## Modulgrenzen
 
 `interlis-explorer` verwendet Modell, Transferkern, XTF-Codecs, DuckDB JDBC
-und Gson. Compiler, Repository, Workspace und Validator sind Dienste des
-jeweiligen Hosts. Im Desktop-Host bündelt `ExplorerModels` Modellquellen,
-Repository-Zugriff und Beschaffungsrichtlinie. `ExplorerDataset` besitzt
-Pläne, temporäres Verzeichnis und Store. Der Host legt Beschriftungen und
-Anzeigelimits fest. `ObjectRelationships` im Kern liefert eigenständige und
-eingebettete Assoziationen mit ihren effektiven Rollen. Der Host erfasst
-den ursprünglichen Basket und die Objektkonsistenz vor einer Einzelprüfung.
+und Gson. `interlis-explorer-host` bündelt Modellquellen, Repository-Zugriff,
+Compiler-Gate, Transferplanung und Import. `ExplorerSession` besitzt den
+temporären Store und sein Verzeichnis; die Sitzung stellt den unveränderlichen
+Plan und einen geliehenen schreibgeschützten Store bereit. Gleichzeitige
+Sitzungen verwenden getrennte Stores. Aufrufer schliessen offene Cursor vor
+der Sitzung. Schliessen, Importfehler und erkannter Abbruch geben die
+sitzungseigenen Ressourcen frei. Modellquellen und Repository-Dienste
+bleiben beim Aufrufer.
+
+Die zusätzliche `ExplorerSession.open`-Überladung akzeptiert lokale
+Suchverzeichnisse für Header-Modelle und fehlende Imports. Verzeichnisse
+werden nicht rekursiv durchsucht; ihre Dateien werden nicht automatisch zu
+Compilerwurzeln. `ExplorerSession.ModelFailure` kennzeichnet Fehler der
+Modellbeschaffung, Kompilierung oder Planung als Untertyp von `IOException`.
+Die Erweiterung ist additiv und gehört zum lokalen Explorer-Host. Die
+veröffentlichten Vertragsversionen und die Speicherprojektion bleiben gleich.
+
+Swing legt Beschriftungen und Anzeigelimits fest. Der Kern liefert die
+gemeinsame [Inspektionshierarchie](#objektinspektion) aus Objektwerten und
+geladenen Beziehungen. Swing erfasst den ursprünglichen Basket und die
+Objektkonsistenz vor einer Einzelprüfung.
 Die unabhängige Prüfung kann nach Schliessen des Stores laufen.
+Die neue Host-API und die XTF-Headerabfrage sind additive JVM-Einstiege.
+Die veröffentlichten Compilerverträge und das Explorer-Speicherformat
+bleiben gleich.
 
 Die Signaturen der qualifizierten IQL-Standardfunktionen werden gemeinsam
 für Parser, Bindung und Vorschläge beschrieben. Die Textlänge verwendet
@@ -28,6 +46,48 @@ numerischen Typ mit der Zieleinheit und ohne erfundene Modellgrenzen.
 Klassenwerte bleiben innerhalb der IQL typisiert und erscheinen im Cursor
 als voll qualifizierter Name. Die Java-Schnittstelle und die physischen
 Projektionen bleiben unverändert.
+
+## Objektinspektion
+
+`ObjectInspection` bindet ein `StoredObject`, seinen `TransferPlan` und
+das Ergebnis von `DuckDbStore.relationships` aus derselben Sitzung.
+`attributes()` folgt der effektiven Modellreihenfolge, auch in konkreten
+Unterstrukturen. Die unveränderlichen Einträge unterscheiden fehlende,
+explizit undefinierte und fehlerhafte Transferwerte. LIST und BAG behalten
+Lieferreihenfolge und Mehrfachvorkommen; nur LIST-Elemente werden einsbasiert
+beschriftet. `links()` enthält eingebettete und eigenständige Links in
+der Reihenfolge der Beziehungsabfrage. Ihre Kinder tragen effektive Rollen
+und Linkattribute. `linksLimited()` gilt auch bei einer Grenze von null.
+
+`Entry.path()` identifiziert einen Eintrag innerhalb des inspizierten Objekts
+und bleibt beim erneuten Laden desselben Objekts in derselben Sitzung stabil.
+Attributpfade verwenden qualifizierte Slotnamen und nullbasierte Indizes.
+Ein Linkpfad bezieht die Position seines Trägers und den Einbettungspfad ein;
+bei einem eigenständigen Link genügt die eigene Objektposition.
+`Entry.occurrence()` liefert für gespeicherte Werte die Trägerposition
+und den exakten `Occurrence.valuePath()` aus der Abfrageherkunft.
+`pathTo(occurrence)` übersetzt diese Herkunft in den Inspektionspfad.
+Bei einem eigenständigen Link hat das direkt angezeigte Attribut Vorrang
+vor seiner Kopie unter dem Linkeintrag. Eine implizite Rolle hat keinen
+gespeicherten Wert. Bei einer blossen eingebetteten Referenz teilen sich der
+Linkeintrag und seine explizite Rolle dieselbe Herkunft; die Zuordnung wählt
+den Linkeintrag.
+
+`children()` berechnet nur die nächste Ebene aus geladenen Daten. Eindeutige
+Identitätstreffer liefern die Zielposition, auch wenn die Zielklasse nicht
+modellkompatibel ist. Unaufgelöste und mehrdeutige Referenzen behalten ihren
+Originalwert ohne Zielposition. Der Client lädt das Ziel erst auf Benutzeraktion.
+DBeaver verwendet dafür `Entry.targetPosition()` auch bei verschachtelten
+Referenzen und Assoziationsrollen. Der Verlauf ist UI-Zustand der jeweiligen
+Sitzung und stellt Expansion und Auswahl anhand von `Entry.path()` wieder
+her. Die öffentliche Explorer-API und die Speicherprojektion bleiben durch
+diese Plugin-Funktion unverändert.
+Die JVM-API ergänzt den lokalen Explorer-Vertrag. `ObjectRelationships.Association`
+behält seine bisherigen Accessors und seinen fünfparametrigen Konstruktor.
+Die zusätzlichen Record-Komponenten `valuePath` und `bareReference` gehen
+in den Record-Vergleich ein. Die veröffentlichte Compiler-SDK-API enthält
+den Explorer nicht; ihre Vertragsversion und die Projektionsversion 4
+bleiben gleich.
 
 ## Profile
 
@@ -43,12 +103,12 @@ OIDSPACE-Aliase und LINEATTR-Nutzdaten liegen ausserhalb des Profils.
 Die Quellkodierung gemäss `TransferReader.xtfEncoding()` bleibt erhalten.
 Ein Export ist eine erneute Kodierung der Ereignisse. Der Writer darf
 darstellungsfehlerhafte Werte ablehnen. Ein abgebrochener Export kann einen
-Teil des Zielstroms beschrieben haben. Der Desktop-Host öffnet weiterhin
-XTF 2.4 mit dem Leseprofil DMAV 1.1.
+Teil des Zielstroms beschrieben haben. Der gemeinsame Host wählt den Reader
+anhand des XTF-Headers und öffnet XTF 2.4 mit dem Leseprofil DMAV 1.1.
 
 Die Standardmethode verwendet `ImportMode.STRICT` und verwirft den ganzen
 Import bei Darstellungsfehlern oder ungültigen Ordnungspositionen.
-`INSPECT` bewahrt diese Werte samt Fehlerdaten auf. Der Desktop verwendet
+`INSPECT` bewahrt diese Werte samt Fehlerdaten auf. Der gemeinsame Host verwendet
 INSPECT. Syntax-, Protokoll- und Ressourcenfehler des Readers bleiben
 in beiden Modi wirksam. Die fachliche Prüfung erfolgt separat gemäss
 [Transfer- und Validierungsvertrag](transfer-and-validation.md).
@@ -366,7 +426,11 @@ Die Autovervollständigung nutzt die Argumentprüfungen des Binders und
 Typbeschreibungen des Katalogs. Sie kann vollständige frühere SELECT-Spalten
 mit der aktuellen Quelle separat binden. Dafür sind weder eine vollständige
 Abfrage noch ein Store nötig. Diagnose- und Ersetzungsbereiche beziehen
-sich auf die aktuelle Eingabe. Die öffentliche Completion-API bleibt gleich.
+sich auf die aktuelle Eingabe. `Iql.highlights(text)` ergänzt die Editor-API
+um lexikalische Bereiche für Schlüsselwörter, Zahlen und Zeichenketten.
+Die Scan-Reihenfolge und halboffenen UTF-16-Offsets gelten auch für
+unvollständige Eingaben. Die Ergänzung ist additiv im lokalen Explorer;
+veröffentlichte Vertragsversionen und Speicherprojektion 4 bleiben gleich.
 
 ### Bestandsstatistiken
 

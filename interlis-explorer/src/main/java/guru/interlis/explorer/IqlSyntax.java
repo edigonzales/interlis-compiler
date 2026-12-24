@@ -141,7 +141,9 @@ final class IqlSyntax {
     record Order(Expression expression, boolean descending) {}
     sealed interface Body permits Query, Catalog {}
     record Statement(Path context, Body body) {}
-    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE, PROFILE }
+    enum Listing { MODELS, TOPICS, CLASSES, STRUCTURES, ASSOCIATIONS, VIEWS, DOMAINS, RELATIONSHIPS, ENUM, DESCRIBE, PROFILE;
+        static final List<String> KEYWORDS = java.util.Arrays.stream(values()).map(Listing::name).toList();
+    }
     record Catalog(Listing listing, Path path, boolean counts) implements Body {
         Catalog(Listing listing, Path path) { this(listing, path, false); }
     }

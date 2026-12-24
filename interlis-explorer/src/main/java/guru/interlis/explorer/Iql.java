@@ -3,13 +3,19 @@ package guru.interlis.explorer;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.transfer.TransferPlan;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** Read-only, model-bound queries for one Native Store transfer plan. */
 public final class Iql {
     private static final int MAX_QUERY_LENGTH = 32_768;
+    private static final Set<String> CATALOG_AND_PATH_KEYWORDS = Set.of(
+            "USING", "SHOW", "WITH", "COUNTS", "DESCRIBE", "PROFILE", "AT", "VIA",
+            "ALL", "THIS", "FIRST", "LAST", "EMPTY", "UNKNOWN", "TRUE", "FALSE");
 
     private Iql() {}
 
@@ -53,6 +59,38 @@ public final class Iql {
 
     /** Suggested text, description and replacement range in UTF-16 editor offsets. */
     public record Completion(String text, String description, int start, int end) {}
+
+    public enum HighlightKind { KEYWORD, NUMBER, STRING }
+
+    /** A lexical highlight with half-open UTF-16 offsets in the supplied text. */
+    public record Highlight(HighlightKind kind, int start, int end) {}
+
+    /**
+     * Returns immutable highlights in source order for possibly incomplete text.
+     * Comments are skipped. Inputs longer than the query limit return no highlights.
+     */
+    public static List<Highlight> highlights(String text) {
+        Objects.requireNonNull(text);
+        if (text.length() > MAX_QUERY_LENGTH) return List.of();
+        var highlights = new ArrayList<Highlight>();
+        boolean inListing = false;
+        for (var token : IqlSyntax.scan(text, false)) {
+            var kind = switch (token.kind()) {
+                case STRING -> HighlightKind.STRING;
+                case NUMBER -> HighlightKind.NUMBER;
+                case WORD -> {
+                    String word = token.text().toUpperCase(Locale.ROOT);
+                    boolean keyword = IqlCompletion.KEYWORDS.contains(word) || CATALOG_AND_PATH_KEYWORDS.contains(word)
+                            || inListing && IqlSyntax.Listing.KEYWORDS.contains(word);
+                    inListing = word.equals("SHOW");
+                    yield keyword ? HighlightKind.KEYWORD : null;
+                }
+                default -> null;
+            };
+            if (kind != null) highlights.add(new Highlight(kind, token.start(), token.end()));
+        }
+        return List.copyOf(highlights);
+    }
 
     /** One replacement in the original query, using half-open UTF-16 offsets. Equal offsets insert text. */
     public record TextEdit(int start, int end, String replacement) implements java.io.Serializable {

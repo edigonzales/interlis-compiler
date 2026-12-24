@@ -1,16 +1,51 @@
 # INTERLIS Object Explorer in Java verwenden
 
 Im Gradle-Build dieses Projekts verwendet eine Anwendung Java 25 und
-direkte Abhängigkeiten auf die eingesetzten Module. Für das Beispiel
-genügen `interlis-explorer`, `interlis-transfer`, `interlis-model` und
-`interlis-xtf`. Auf dem Modulpfad heisst der Explorer
-`guru.interlis.explorer`. Für DuckDB JDBC ist die JVM-Option
+direkte Abhängigkeiten auf die eingesetzten Module. Auf dem Modulpfad
+heisst der Explorer `guru.interlis.explorer`. Für DuckDB JDBC ist die JVM-Option
 `--enable-native-access=duckdb.jdbc` vorgesehen. Das Modul lässt sich
 mit `./gradlew :interlis-explorer:jar` lokal bauen. Die Anwendung stellt
 die Laufzeitabhängigkeiten bereit.
 
+## Lokale Lieferung öffnen
+
+`interlis-explorer-host` (`guru.interlis.explorer.host`) bietet denselben
+Importschritt wie Swing ohne Desktop. Dieses Beispiel verwendet das
+XTF-2.3-FULL-Fixture-Paar C: [Reference23.ili](../../testdata/reference/iox/ili23/Reference23.ili)
+und [identity.xtf](../../testdata/reference/iox/ili23/identity.xtf).
+Die Typen stammen aus `guru.interlis.explorer.host`, `guru.interlis.repository`,
+`guru.interlis.model`, `guru.interlis.execution`, `java.nio.file` und `java.util`.
+
+```java
+var fixtures = Path.of("testdata/reference/iox/ili23").toAbsolutePath();
+var localOnly = new RepositoryConfig(List.of(), FetchPolicy.defaults());
+try (var repositories = HostRepositories.createObserved(fixtures,
+         RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> {});
+     var session = ExplorerSession.open(fixtures.resolve("identity.xtf"),
+         List.of(fixtures.resolve("Reference23.ili")), repositories, localOnly,
+         false, CancellationToken.none())) {
+    var type = QualifiedName.of("Reference23", "Records", "Item");
+    System.out.println(session.store().objects(type, 10).size()); // 2
+}
+```
+
+Die leere Repositoryliste erlaubt zusammen mit lokalen Modellpfaden ein
+Öffnen ohne Repository-Netzwerkzugriff. `false` schaltet die Installation
+von DuckDB Spatial aus. Der Host erkennt XTF 2.3 und 2.4 im Header,
+kompiliert die Modelle und importiert in `INSPECT`. `session.plan()`
+liefert den unveränderlichen Plan. `session.store()` ist geliehen und
+schreibgeschützt. Schliesse Cursor vor der Sitzung; diese schliesst den
+Store und löscht dessen temporäres Verzeichnis. Die Repository-Dienste
+werden nur beim Öffnen verwendet und separat vom Aufrufer geschlossen.
+Die Überladung mit einer zusätzlichen `List<Path>` nach den expliziten
+ILI-Dateien durchsucht lokale Modellverzeichnisse nicht rekursiv. Fehler
+bei der Beschaffung, Kompilierung oder Transferplanung eines Modells werden
+als `ExplorerSession.ModelFailure` (ein `IOException`-Untertyp) gemeldet.
+
 ## Import
 
+Für einen selbst verwalteten Store genügen `interlis-explorer`,
+`interlis-transfer`, `interlis-model` und `interlis-xtf`.
 Aus einem [kompilierten Schema](sdk.md#compiler) erhältst du den Plan mit
 `TransferPlanner.plan(schema, TransferPlanner.Names.DECLARED)`. Verwende bei
 `TransferPlanningResult.Ready` dessen `plan()`. Behandle bei
@@ -119,6 +154,10 @@ try (var store = DuckDbStore.openReadOnly(file, plan);
 try (var store = DuckDbStore.openReadOnly(file, plan)) {
     var selected = store.objectAt(position).orElseThrow();
     var links = store.relationships(selected, 100);
+    var inspection = new ObjectInspection(selected, plan, links);
+    for (var entry : inspection.attributes()) {
+        System.out.println(entry.label() + ": " + entry.value());
+    }
     var context = store.objectContext(position).orElseThrow();
     var event = new TransferEvent.ObjectEvent(selected.object(),
             Optional.empty(), context.consistency());
@@ -131,6 +170,24 @@ Hier stammt `long position` aus `occurrence().sourcePosition()` nach
 Auflösen des Optional. `links.associations()` enthält die Links in
 Transferreihenfolge, `links.limited()` meldet eine Begrenzung.
 `links.targets()` enthält eindeutige Identitätstreffer.
+
+`inspection.links()` liefert die einzelnen Linkvorkommen.
+`inspection.linksLimited()` zeigt an, ob weitere Links fehlen.
+Verwende `entry.hasChildren()` und `entry.children()` zum Aufklappen.
+Die Kinder bleiben auch nach dem Schliessen des Stores lesbar.
+`entry.slot()` liefert unter anderem den effektiven `RoleSlot`;
+`entry.implicitParticipant()` liefert bei einer eingebetteten impliziten
+Rolle den bereits geladenen Träger. `entry.value()` unterscheidet fehlende
+Werte (`Optional.empty()`) von `Undefined` und `Malformed`.
+Erst wenn der Benutzer einer Referenz folgt, lade die von
+`entry.targetPosition()` gelieferte Position mit `store.objectAt(...)`.
+
+Für eine Zellherkunft kannst du `inspection.pathTo(occurrence)` aufrufen
+und den so gefundenen `Entry.path()` auswählen. Die `sourcePosition()` muss
+zum gespeicherten Wert passen; bei einem Link ist dies die Position des
+Links oder seines Trägers. Der [Explorer-Vertrag](../contracts/explorer.md#objektinspektion)
+beschreibt die Pfade und die Auswahl eingebetteter Links.
+
 Für die optionale [Validierung](sdk.md#validator) kommt der lokale
 `validationPlan` aus demselben Transferplan. Der Host kann Basket und
 Ereignis vor dem Schliessen erfassen und anschliessend unabhängig prüfen.

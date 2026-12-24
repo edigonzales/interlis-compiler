@@ -16,6 +16,7 @@
 
 - [IQL-Sprachreferenz](usage/iql.md)
 - [Explorer in Java verwenden](usage/explorer-sdk.md)
+- [INTERLIS Object Explorer in DBeaver CE: Installation, IQL und Objektnavigation](usage/dbeaver.md)
 - [Architektur, Speicherformat und Transferprofile](contracts/explorer.md)
 
 ## Fachliche Verträge
