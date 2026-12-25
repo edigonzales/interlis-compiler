@@ -179,6 +179,23 @@ class IqlSyntaxCompletionTest {
         return Iql.complete(plan, marked.replace("|", ""), marked.indexOf('|'));
     }
 
+    @Test
+    void offersSingleObjectsForIdentityComparisons() {
+        var plan = plan();
+        String query = "SELECT * FROM Unique u EXPAND u->members AS m WHERE u == ";
+        assertTrue(texts(plan, query + "|").contains("u"));
+        assertTrue(texts(plan, query + "m->|").contains("owner"));
+        assertFalse(texts(plan, query + "m->|").contains("label"));
+        assertFalse(texts(plan, query + "u->|").contains("members"));
+        for (var operand : List.of("u < m", "u == \"u\"", "u->members == m")) {
+            var text = query.substring(0, query.indexOf("u ==")) + operand;
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, text, 10));
+            assertEquals(Iql.Code.BINDING, error.code());
+            assertEquals(operand.contains("members") ? "members" : operand.contains("<") ? "<" : "\"u\"",
+                    text.substring(error.start(), error.end()));
+        }
+    }
+
     private static TransferPlan plan() {
         String name = "QueryCompletion";
         var source = new SourceText(new SourceId("fixture:/QueryCompletion.ili"), new SourceRevision(1), """

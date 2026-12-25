@@ -24,7 +24,19 @@ final class IqlPaths {
     IqlPaths(IqlSql sql) { this.sql = sql; }
 
     Identity identity(Scope scope, IqlSyntax.Path path) {
+        return identity(scope, resolve(scope, path));
+    }
+
+    String comparisonKey(Scope scope, IqlSyntax.Path path) {
         var binding = resolve(scope, path);
+        String position = identity(scope, binding).objectTable() + ".position";
+        if (binding instanceof Value v && v.role() != null) {
+            return "CASE WHEN NOT " + endpoint(scope, v) + ".invalid THEN " + position + " END";
+        }
+        return position;
+    }
+
+    private Identity identity(Scope scope, Binding binding) {
         if (binding instanceof Value link && link.role() != null && link.role().link()) binding = traverse(scope, link);
         if (binding instanceof Value field) {
             var roots = field.role() == null ? ((ReferenceType) field.type()).targetRoots()

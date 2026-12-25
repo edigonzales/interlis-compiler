@@ -394,6 +394,11 @@ final class IqlScalars {
     }
 
     String compare(Scope scope, IqlSyntax.Comparison comparison) {
+        if (sql.bound.objectComparisons().contains(comparison)) {
+            String left = sql.paths.comparisonKey(scope, (IqlSyntax.Path) comparison.left());
+            String right = sql.paths.comparisonKey(scope, (IqlSyntax.Path) comparison.right());
+            return "(" + left + " " + comparison.operator().text() + " " + right + ")";
+        }
         var type = sql.bound.orderings().get(comparison);
         if (type != null) return "(" + ordinal(scope, type, comparison.left()) + " " + comparison.operator().text()
                 + " " + ordinal(scope, type, comparison.right()) + ")";

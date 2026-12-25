@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static guru.interlis.explorer.IqlModel.shortName;
 import static guru.interlis.explorer.IqlSyntax.*;
@@ -121,7 +122,7 @@ final class IqlBinder {
                  IqlKeys keys, Map<Literal, LiteralValue> literals,
                  Map<Expression, EnumerationType> orderings, Map<Call, IqlConversion> conversions,
                  Map<Literal, List<String>> branches,
-                 Map<ClassTest, List<ObjectDescriptor>> classes,
+                 Map<ClassTest, List<ObjectDescriptor>> classes, Set<Comparison> objectComparisons,
                  Map<SpatialExists, Correlation> correlations,
                  List<Expression> groups, Expression having, List<Ordering> order, boolean aggregate, boolean navigable) {
         Map<Path, BoundPath> paths() { return keys.paths(); }
@@ -134,6 +135,7 @@ final class IqlBinder {
             conversions = Map.copyOf(conversions);
             branches = Map.copyOf(branches);
             classes = Map.copyOf(classes);
+            objectComparisons = Set.copyOf(objectComparisons);
             correlations = Map.copyOf(correlations);
             groups = List.copyOf(groups);
             order = List.copyOf(order);
@@ -149,6 +151,7 @@ final class IqlBinder {
     }
 
     private final Map<SpatialExists, Correlation> correlations = new HashMap<>();
+    private final Set<Comparison> objectComparisons = new java.util.HashSet<>();
     private final Map<ClassTest, List<ObjectDescriptor>> classes = new HashMap<>();
     private final Map<Call, IqlConversion> conversions = new HashMap<>();
     private final Map<Expression, EnumerationType> orderings = new HashMap<>();
@@ -338,7 +341,7 @@ final class IqlBinder {
             order.add(new Ordering(expression, match, sort.descending(),
                     type.value() instanceof EnumerationType enumeration ? enumeration : null));
         }
-        return new Bound(query, catalog, source, root, columns, keys, literals, orderings, conversions, branches, classes, correlations, List.copyOf(groups.values()), having, order,
+        return new Bound(query, catalog, source, root, columns, keys, literals, orderings, conversions, branches, classes, objectComparisons, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
@@ -688,7 +691,34 @@ final class IqlBinder {
 
     private Type comparisonOperand(Scope scope, Expression operand) {
         if (contextual(operand) || operand instanceof Literal l && l.kind() != IqlSyntax.LiteralKind.CLASS) return null;
+        if (operand instanceof Path path) {
+            var type = expression(scope, path);
+            if (type.scalar() || Argument.OBJECT_ALIAS.accepts(model, type)) return type;
+            if (type.role() != null && type.role().multiple() || type.value() instanceof CollectionType) {
+                throw path.last().error("Compare a single element using EXISTS, EXPAND or a position");
+            }
+            throw path.last().error("Expected a scalar or an individual object");
+        }
         return checkScalar(scope, operand);
+    }
+
+    private boolean bindObjectComparison(Comparison comparison, Type left, Type right) {
+        boolean a = left != null && Argument.OBJECT_ALIAS.accepts(model, left);
+        boolean b = right != null && Argument.OBJECT_ALIAS.accepts(model, right);
+        if (!a && !b) return false;
+        if (!a || !b) throw anchor(a ? comparison.right() : comparison.left()).error(
+                "Compare two objects or use TID or OID to compare an identifier");
+        if (!List.of("=", "!=", "<>").contains(comparison.operator().text())) {
+            throw comparison.operator().error("Objects support only ==, <> and !=");
+        }
+        for (var type : List.of(left, right)) {
+            if (type.row() != null && type.row().kind() == SymbolKind.ASSOCIATION
+                    || type.role() != null && type.role().link()) {
+                throw comparison.operator().error("Expected a class object");
+            }
+        }
+        objectComparisons.add(comparison);
+        return true;
     }
 
     private Type conversionTarget(Expression operand, Type bound) {
@@ -982,6 +1012,7 @@ final class IqlBinder {
                 }
                 Type left = comparisonOperand(scope, c.left());
                 Type right = comparisonOperand(scope, c.right());
+                if (bindObjectComparison(c, left, right)) return;
                 if (contextual(c.left())) left = convert(scope, (Call) c.left(), conversionTarget(c.right(), right));
                 if (contextual(c.right())) right = convert(scope, (Call) c.right(), conversionTarget(c.left(), left));
                 if (left != null && right != null) validateComparison(left, right, c.operator());

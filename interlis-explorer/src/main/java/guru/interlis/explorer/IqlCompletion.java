@@ -333,6 +333,12 @@ final class IqlCompletion {
                 if (source != null && source.type() != null) suggest("*", "All transferable slots of " + source.alias());
             }
             if (bracket < 0 && openCall("ALL") < 0 && at(cursor - 1, "(") && at(cursor - 2, "EXISTS")) suggest("FROM", "Independent spatial source");
+            int operator = prefix.left() - 1;
+            if ((at(operator, "==") || at(operator, "<>") || at(operator, "!="))
+                    && objectOperand(visible, before(operator).qualifiers())) {
+                pathSuggestions(prefix, visible, Argument.OBJECT_ALIAS);
+                return List.copyOf(matches.values());
+            }
             var kind = fieldKind(prefix);
             if (!elementCondition && prefix.qualifiers().isEmpty()) selectAliasSuggestions(kind);
             pathSuggestions(prefix, visible, kind);
@@ -627,7 +633,7 @@ final class IqlCompletion {
                 kind = at(function, "ELEMENT_MIN") || at(function, "ELEMENT_MAX") ? Argument.EXTREMUM : Argument.NUMBER;
             }
         }
-        if (effective == null || kind == Argument.OBJECT_ALIAS && prefix.qualifiers().isEmpty()) return;
+        if (effective == null) return;
         for (var attr : IqlModel.attributes(effective)) {
             var type = model.type(attr);
             if (suggestAttribute(type, kind)) {
@@ -1022,6 +1028,13 @@ final class IqlCompletion {
         return true;
     }
 
+    private boolean objectOperand(List<Source> visible, List<String> path) {
+        if (path.isEmpty()) return false;
+        var type = follow(visible, path);
+        return type != null && type.kind() != SymbolKind.STRUCTURE
+                || attributeType(visible, path) instanceof ReferenceType;
+    }
+
     private boolean predicateSuggestions(List<Source> visible, boolean inFilter) {
         int is = cursor - (at(cursor - 1, "NOT") ? 2 : 1);
         if (at(is, "IS")) {
@@ -1052,7 +1065,14 @@ final class IqlCompletion {
             return true;
         }
         if (!inFilter || !wordAt(cursor - 1)) return false;
-        var value = attributeType(visible, before(cursor).qualifiers());
+        var names = before(cursor).qualifiers();
+        if (objectOperand(visible, names)) {
+            suggest("==", "Same object");
+            suggest("<>", "Different object");
+            suggest("IS", "Object or reference test");
+            return true;
+        }
+        var value = attributeType(visible, names);
         if (value == null) return false;
         suggest("IS", "Value state");
         var kind = IqlBinder.kindOf(value);

@@ -554,6 +554,7 @@ class IqlTest {
         assertEquals(List.of("missing"), values(file, plan, "SELECT TID(u) FROM Unlinked u"));
         assertEquals(List.of("Parent"), values(file, plan, "SELECT ownerName FROM Linked LIMIT 1"));
         assertEquals(List.of("0"), values(file, plan, "SELECT COUNT(*) FROM ONLY Linked"));
+        assertEquals(List.of("i1"), values(file, plan, "SELECT TID(v) FROM Linked v WHERE v == THIS"));
         assertEquals(List.of("second", "first"), values(file, plan, "SELECT d->label FROM Linked l EXPAND l->details AS d"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT parent FROM Linked", 10));
         try (var store = DuckDbStore.openReadOnly(file, plan);
@@ -1928,12 +1929,76 @@ class IqlTest {
     }
 
     @Test
+    void comparesObjectOccurrencesAcrossReferencesAndRoles() throws Exception {
+        var plan = plan("RelationsDemo");
+        var file = load(plan, "relations-demo.xtf");
+        var query = """
+                SELECT TID(i), i->details->owner == i->parent AS same,
+                       i->parent != i->details->owner, i->details->owner <> i,
+                       NOT(i->details->owner == i->details->owner)
+                FROM Item i ORDER BY TID(i)
+                """;
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query(query, QueryOptions.defaults(), RUN)) {
+            assertTrue(rows.next());
+            assertEquals("i1", rows.getString(0));
+            assertEquals(Boolean.TRUE, rows.getObject(1));
+            assertEquals(Boolean.FALSE, rows.getObject(2));
+            assertEquals(Boolean.TRUE, rows.getObject(3));
+            assertEquals(Boolean.FALSE, rows.getObject(4));
+            assertTrue(rows.occurrence(1).isEmpty());
+            assertTrue(rows.next());
+            for (int col = 1; col <= 4; col++) assertNull(rows.getObject(col));
+            assertFalse(rows.next());
+        }
+        assertEquals(List.of("i2"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE (details->owner == details->owner) IS UNKNOWN"));
+        assertEquals(List.of("1"), values(file, plan, """
+                SELECT COUNT_IF(i->parent == p) FROM Parent p EXPAND p->items AS i
+                """));
+        assertEquals(List.of("p1"), values(file, plan,
+                "SELECT TID(p) FROM Parent p WHERE EXISTS(items[THIS->parent == p]) AND ALL(items WHERE parent == p)"));
+        assertEquals(List.of("1"), values(file, plan, """
+                SELECT COUNT(*) FROM Item i GROUP BY details->owner == parent HAVING i->details->owner == i->parent
+                """));
+        assertEquals(List.of("i1"), values(file, plan,
+                "SELECT TID(i), parent == details->owner AS same FROM Item i WHERE same"));
+    }
+
+    @Test
+    void comparesTheResolvedBasketOccurrenceRatherThanTheTransferredKey() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili"))
+                .replace("END Detail;", "owner : REFERENCE TO (EXTERNAL) ANYCLASS; END Detail;"));
+        var xml = Files.readString(dir.resolve("identity.xtf"))
+                .replace("</description>", "</description><owner REF='parent-2' BID='records-2'/>")
+                .replace("BID=\"records-2\">", "BID=\"records-2\"><Reference23.Records.Parent TID='parent-2'/>");
+        var file = directory.resolve("identity23.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        // FULL requires unique TIDs. Simulate a collision only in the displayed keys
+        // after resolution, without changing either occurrence or its basket.
+        try (var db = DriverManager.getConnection("jdbc:duckdb:" + file);
+             var sql = db.createStatement()) {
+            assertEquals(1, sql.executeUpdate("UPDATE object SET tid = 'parent-1' WHERE tid = 'parent-2'"));
+        }
+        assertEquals(List.of("item-1"), values(file, plan, """
+                SELECT TID(i) FROM Item i
+                WHERE TID(details[FIRST]->owner) == TID(parent) AND details[FIRST]->owner <> parent
+                """));
+    }
+
+    @Test
     void resolvesWildcardTargetsWithoutACommonPathType() throws Exception {
         var plan = plan("RelationsDemo", Files.readString(fixture("RelationsDemo.ili"))
                 .replace("REFERENCE TO Parent", "REFERENCE TO ANYCLASS"));
         var file = load(plan, "relations-demo.xtf");
         assertEquals(List.of("i2"), values(file, plan,
                 "SELECT TID(i) FROM Item i WHERE i->details->owner IS UNRESOLVED"));
+        assertEquals(List.of("i1"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE i->details->owner == i->parent"));
         assertEquals(List.of("p1"), values(file, plan,
                 "SELECT TID(i->details->owner) FROM Item i WHERE i->details->owner IS OF Parent"));
     }
@@ -1945,6 +2010,8 @@ class IqlTest {
                 .replace("<owner i:ref=\"p1\"/>", "<owner i:ref=\"i2\"/>"));
         assertEquals(List.of("i2"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details->owner IS UNRESOLVED"));
         assertEquals(List.of("i1"), values(file, plan, "SELECT TID(i) FROM Item i WHERE details->owner IS INCOMPATIBLE"));
+        assertEquals(List.of("2"), values(file, plan,
+                "SELECT COUNT(*) FROM Item i WHERE (details->owner <> i) IS UNKNOWN"));
         try (var store = DuckDbStore.openReadOnly(file, plan);
              var cursor = store.query("""
                      SELECT details->owner, STATE(details->owner), details->owner->title, STATE(details->owner->title)

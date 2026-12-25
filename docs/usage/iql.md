@@ -178,6 +178,31 @@ FROM Grundstueck g
 WHERE EXISTS(g->Liegenschaft)
 ```
 
+### Objekte vergleichen
+
+`==` prüft, ob zwei Pfade dasselbe Objekt erreichen. `<>` und `!=` prüfen,
+ob sie verschiedene Objekte erreichen. In der DMAV findet diese Abfrage
+Grundstücke, die zusammen mit mindestens einem weiteren Grundstück
+entstanden sind.
+
+```sql
+SELECT g->Nummer
+FROM Grundstueck g
+WHERE EXISTS(g->Entstehung->entstehendes_Grundstueck[THIS <> g])
+```
+
+`THIS` bezeichnet hier ein Grundstück der Nachführung, `g` das
+Ausgangsgrundstück. Beide Seiten müssen einzelne Objekte sein. Für eine
+Sammlung wähle ein Element über einen Filterkontext, EXPAND oder eine
+zulässige Position. Eine Projektionsview behält die Identität ihres
+Basisobjekts.
+
+Fehlt ein Ziel oder ist es ungültig, nicht eindeutig auflösbar oder
+typfremd, liefern beide Vergleiche UNKNOWN. Das gilt auch bei zwei
+identischen unaufgelösten Schlüsseln. `NOT` erhält UNKNOWN. Mit `STATE`
+lässt sich die Ursache am Originalpfad untersuchen. Für einen Vergleich
+mit einem Text verwende etwa `TID(i->parent) == "p1"`. Die Objektauflösung berücksichtigt den Basketkontext.
+
 ### Konkrete Klassen prüfen
 
 `o IS OF Klasse` schliesst Unterklassen ein, `o IS OF ONLY Klasse` trifft
