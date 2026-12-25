@@ -520,6 +520,26 @@ class IqlCatalogTest {
     }
 
     @Test
+    void preservesLimitsAndCancellationForTopicRelativeNames() throws Exception {
+        var plan = topics();
+        for (var query : List.of("SELECT * FROM " + "Data.".repeat(16) + "Item",
+                "DESCRIBE " + "Data.".repeat(16) + "Item",
+                "SELECT * FROM Data.Item WHERE " + "EXISTS(details[".repeat(17) + "#true" + "])".repeat(17))) {
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+            assertEquals(Iql.Code.LIMIT, error.code(), query);
+            assertTrue(error.start() > 0 && error.start() < error.end() && error.end() <= query.length());
+        }
+        try (var store = emptyStore(plan)) {
+            assertThrows(OperationCancelledException.class, () -> store.query("SELECT * FROM Data.Item",
+                    QueryOptions.defaults(), () -> true));
+            var error = assertThrows(Iql.QueryException.class, () -> store.query("SELECT * FROM Data.Unknown",
+                    QueryOptions.defaults(), RUN));
+            assertEquals(Iql.Code.BINDING, error.code());
+            assertEquals(List.of(List.of("0")), preview(store, "SELECT COUNT(*) FROM Data.Item"));
+        }
+    }
+
+    @Test
     void completesAndCorrectsTheContextAndNamesInsideIt() throws Exception {
         var plan = topics();
         assertEquals(List.of("Reference24"), completionTexts(plan, "USING Ref|"));

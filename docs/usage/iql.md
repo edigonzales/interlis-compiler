@@ -54,30 +54,56 @@ WHERE Grundstueck->Grundstuecksart == #Liegenschaft
 
 ### Modellkontext
 
-`USING` schränkt Kurznamen für genau eine Anweisung auf ein Modell oder
-ein Topic ein. Ohne Kontext gelten alle Modelle des Transferplans.
+Ein Klassenname genügt, wenn er im Transferplan eindeutig ist. Mit dem
+Topic kannst du gleichnamige Klassen unterscheiden. Der Punkt gehört zum
+Namen der Deklaration, der Pfeil führt zu einem Mitglied des Objekts.
 
 ```sql
-USING Hazard_Mapping_LV95_V1_3.hazard_mapping
-SELECT h->hazard_level, COUNT(*) AS Anzahl
-FROM hazard_area h
-GROUP BY ALL
-ORDER BY h->hazard_level
+SELECT g->Nummer, l->Flaechenmass
+FROM Grundstuecke.Grundstueck g
+EXPAND g->Liegenschaft AS l
 ```
 
-Ein unbekannter Kurzname im Kontext führt zur Diagnose, auch wenn er
-anderswo eindeutig wäre. Vollständig qualifizierte Namen bleiben zulässig.
-Diese Regeln gelten für FROM, ONLY, IS OF, VIA und innere räumliche
-Abfragen. Gebundene Rollen und Referenzen dürfen Modellgrenzen überschreiten.
-Zwischen USING und der Anweisung steht kein Semikolon.
-Bei mehrdeutigen Kurznamen in FROM kann IQL neben der vollständigen
-Qualifikation einen eindeutigen Modellkontext vorschlagen. Der Vorschlag
-entfällt bei bestehendem Kontext, mehreren FROM-Quellen, VIA oder IS OF.
+| Form | Beispiel | Voraussetzung |
+|---|---|---|
+| Kurzname | `Grundstueck` | Eindeutig im aktuellen Kontext |
+| Topic und Name | `Grundstuecke.Grundstueck` | Eindeutig im gewählten Modell oder im gesamten Transferplan |
+| Vollname | `DMAV_Grundstuecke_V1_1.Grundstuecke.Grundstueck` | Deklarierter Name im Transferplan |
+
+`USING` ergänzt fehlende Namensteile für genau eine Anweisung. Zwischen
+Kontext und Anweisung steht kein Semikolon. So wählst du bei einem
+Transferplan mit den Gefahrenkartenmodellen LV03 und LV95 gezielt LV95.
+
+```sql
+USING Hazard_Mapping_LV95_V1_3
+SELECT h->main_process, h->hazard_level, COUNT(*) AS Anzahl
+FROM hazard_mapping.hazard_area h
+GROUP BY ALL
+ORDER BY Anzahl DESC
+```
+
+Bei `USING Reference24.More` steht `Item` für `Reference24.More.Item`.
+Mit `Data.Item` wählst du ausdrücklich `Reference24.Data.Item`. Fehlt diese
+Klasse im Modell, meldet IQL einen Fehler. Die tatsächliche Belegung
+der Klassen spielt dabei keine Rolle.
+
+Ein vollständiger deklarierter Name hat auch ausserhalb des Kontexts
+Vorrang. So bezeichnet `SHOW ENUM Reference24.ExtendedCover` die
+modellweite Domäne. Für die gleichnamige Domäne im Topic `Reference24`
+eines zweiten Modells gib dessen Namen mit an, beispielsweise
+`SHOW ENUM Zusatz.Reference24.ExtendedCover`.
+
+Die Namensformen gelten auch bei `ONLY`, räumlichen Abfragen, `IS OF`,
+`VIA`, `parent[Data.Link]`, Klassenliteralen und Katalogbefehlen.
+`SHOW ENUM Data.State` sucht eine Domäne, `SHOW ENUM Data.Item->art` ein
+Attribut. Jede Verwendung berücksichtigt nur die dort zulässigen
+Deklarationen. Gebundene Rollen und Referenzen dürfen Modellgrenzen
+überschreiten.
 
 ## Quellen, Identität und Reihenfolge
 
 - Die Quelle ist eine Klasse, Assoziation oder einfache Projektionsview. Bei mehrdeutigen Kurznamen
-  verwende den deklarierten Pfad wie `RelationsDemo.Data.Item`.
+  ergänze das Topic wie in `Data.Item` oder den Vollnamen `RelationsDemo.Data.Item`.
   `FROM Item` schliesst Unterklassen ein. `FROM ONLY Item` beschränkt die
   Quelle auf genau diese Deklaration.
 - `CLASSNAME(i)` liefert den qualifizierten konkreten Typ. `TID(i)`,
@@ -183,8 +209,8 @@ In Ausdrücken ist der Klassenwert typisiert. Für exakte Gleichheit verwende
 `INTERLIS.myClass(THIS) == >hazard_area`. Mit
 `INTERLIS.isOfClass(THIS, >hazard_area)` sind auch Unterklassen enthalten.
 `INTERLIS.isSubClass` vergleicht zwei Klassenwerte einschliesslich Identität.
-Bei Mehrdeutigkeit folgt auf `>` der vollständige Modellname mit Thema
-und Klasse. Ein fehlendes Navigationsziel ergibt UNKNOWN.
+Bei Mehrdeutigkeit verwende etwa `>hazard_mapping.hazard_area` oder
+den Vollnamen nach `>`. Ein fehlendes Navigationsziel ergibt UNKNOWN.
 `CLASSNAME` bleibt für Textausgaben und Textvergleiche verfügbar.
 
 ### Projektionsviews
@@ -574,7 +600,10 @@ Der Transferplan unterstützt zwei- und dreidimensionale Koordinaten.
 Der Wert ist eine exakte Zahl mit dem Bereich und Bezugssystem der Achse.
 `sourceValue()` liefert die vollständige Originalkoordinate.
 Numerische Literale und Parameter erlauben eine Einheit, etwa
-`Flaechenmass > :minimum [Units.m2]`. Ein Kurzname muss eindeutig sein.
+`Flaechenmass > :minimum [Units.m2]`. Bei einer Einheit im Topic ist auch
+`Data.lm` als Bindungsname in `1 [Data.lm]` oder `CONVERT_UNIT(length, Data.lm)`
+zulässig. Bei einem einfachen Kürzel hat die modellweite Einheit des
+gewählten Modells Vorrang. Sonst muss das Kürzel eindeutig sein.
 Der Radius von WITHIN_DISTANCE verwendet
 Meter. Positionen, LIMIT und Rundungsstellen bleiben einheitenlos.
 
@@ -1216,6 +1245,14 @@ Beliebige externe INTERLIS-Funktionen und der Objektmengenausdruck
 formale Prüfung von Modellbedingungen zuständig.
 
 ## Autovervollständigung
+
+Für Deklarationen schlägt IQL die kürzeste eindeutige Schreibweise vor.
+Bei zwei Topics kann `FROM It` etwa `Data.Item` und `More.Item` anbieten.
+Ist `Data.It` in mehreren Modellen möglich, umfasst die Ersetzung auch
+`Data.`. Ein eindeutiges Präfix bleibt erhalten. Bei mehrdeutigen Kurznamen
+in `FROM` kann die Fehlerkorrektur zusätzlich ein eindeutiges `USING`
+anbieten. Dies entfällt bei bestehendem Kontext, mehreren `FROM`-Quellen,
+`VIA` oder `IS OF`.
 
 Die Vorschläge verwenden den aktuellen Modellkontext und den erwarteten
 Argumenttyp. Für `INTERLIS.elementCount(` schlägt IQL bei Grundstueck

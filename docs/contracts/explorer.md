@@ -339,11 +339,30 @@ keine Position. An der Speicherung und am Transferplan ändert sich nichts.
 
 ## Modellkontext
 
-Der Kontext von USING ist Teil der Syntax einer Anweisung. Die Bindung
-verwendet deklarierte Namen des aktuellen Transferplans, auch bei Views
-mit einer Basisklasse in einem anderen Topic. Der Kontext begrenzt nur
-die Auflösung von Kurznamen. Es gibt keinen Sitzungszustand und keinen
-Rückgriff auf Objektzahlen. SQL und Projektionen bleiben unverändert.
+Die Bindung verwendet die Deklarationen des aktuellen Transferplans.
+Die Namensart ergibt sich aus der Verwendung. So berücksichtigt `DESCRIBE`
+auch Strukturen, `FROM` nur abfragbare Quellen. Bei Views gilt der Name
+der View, auch wenn die Basisklasse in einem anderen Topic liegt.
+
+1. Ein deklarierter Vollname hat innerhalb der zulässigen Namensart Vorrang.
+2. `Topic.Name` sucht im Modell aus `USING`, sonst in allen Modellen.
+   Das explizite Topic ersetzt ein voreingestelltes Topic.
+3. Ein einfacher Name muss im Kontext eindeutig sein. Ohne Kontext gilt
+   der gesamte Transferplan. Einheiten behalten die Regeln für ihre
+   Bindungsnamen und vordefinierte Kürzel.
+
+`USING` gilt für eine Anweisung. Fehlende Treffer im gewählten Modell
+führen zur Bindungsdiagnose. Objektzahlen, Basket und Reihenfolge der
+Modelle beeinflussen die Auswahl nicht. Bei den Modellübersichten grenzt
+`USING` die aufgelisteten Deklarationen ein. Dieser Listenfilter gilt
+unabhängig von der Namensauflösung einzelner Katalogziele.
+
+Gebundene Ausdrücke vergleichen Deklarationsidentitäten. Verschiedene
+Schreibweisen derselben Deklaration können damit denselben Filter oder
+Gruppierungsschlüssel bezeichnen. Diagnosen und Ersetzungen verwenden
+die ursprünglichen UTF-16-Bereiche. Die Ergänzung um `Topic.Name` ist
+additiv. IQL 2, Java-Signaturen, Diagnosecodes und Projektionsversion 4
+bleiben unverändert. Die Auflösung benötigt keine weiteren Speicherdaten.
 
 ## Modellübersichten
 
