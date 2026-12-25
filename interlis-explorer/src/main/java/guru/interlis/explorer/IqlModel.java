@@ -190,14 +190,6 @@ final class IqlModel {
         return parts.size() > context.size() && includes(name);
     }
 
-    static Map<String, List<ObjectDescriptor>> byShortName(List<ObjectDescriptor> sources) {
-        var names = new java.util.LinkedHashMap<String, List<ObjectDescriptor>>();
-        for (var type : sources) {
-            names.computeIfAbsent(type.name().declared().last(), ignored -> new ArrayList<>()).add(type);
-        }
-        return names;
-    }
-
     static List<AttributeSlot> attributes(ObjectDescriptor owner) {
         return owner.slots().stream().filter(AttributeSlot.class::isInstance).map(AttributeSlot.class::cast)
                 .filter(slot -> !slot.attribute().transientAttribute()).toList();
@@ -465,6 +457,10 @@ final class IqlModel {
             }
         }
         return result;
+    }
+
+    boolean preferredUnit(QualifiedName name) {
+        return !context.isEmpty() && name.segments().size() == 2 && name.segments().getFirst().equals(context.getFirst());
     }
 
     SymbolId unit(IqlSyntax.Path path) {

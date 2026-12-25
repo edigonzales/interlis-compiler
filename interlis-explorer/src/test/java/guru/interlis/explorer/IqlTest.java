@@ -637,7 +637,7 @@ class IqlTest {
         assertThrows(UnsupportedOperationException.class, () -> error.corrections().getFirst().edits().clear());
         assertThrows(IllegalArgumentException.class, () -> new Iql.Correction("ambiguous", List.of(
                 new Iql.TextEdit(1, 4, "x"), new Iql.TextEdit(2, 3, "y"))));
-        assertEquals(List.of("SELECT * FROM Reference24.Data.Item", "SELECT * FROM Reference24.More.Item"),
+        assertEquals(List.of("SELECT * FROM Data.Item", "SELECT * FROM More.Item"),
                 corrected(plan, "SELECT * FROM Item"));
         assertEquals(List.of("SELECT title, COUNT(*) AS n FROM Parent WHERE DEFINED(title) GROUP BY ALL !! rows\nORDER BY n;"),
                 corrected(plan, "SELECT title, COUNT(*) AS n FROM Parent WHERE DEFINED(title) !! rows\nORDER BY n;"));

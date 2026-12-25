@@ -334,7 +334,7 @@ class IqlCatalogTest {
                 else assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 10));
             }
         }
-        assertEquals(List.of("SHOW ENUM Reference24.ExtendedCover"), corrected(plan, "SHOW ENUM ExtenedCover"));
+        assertEquals(List.of("SHOW ENUM ExtendedCover"), corrected(plan, "SHOW ENUM ExtenedCover"));
         assertTrue(completionTexts(plan, "SHOW ENUM Ext|").contains("ExtendedCover"));
         assertTrue(completionTexts(plan, "PROFILE Item->|").containsAll(List.of("cover", "node")));
         assertFalse(completionTexts(plan, "PROFILE Item->|").contains("count"));
@@ -353,8 +353,9 @@ class IqlCatalogTest {
         var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
                 .replace("TOPIC Data =", "TOPIC Data = DOMAIN State = (old, current);")
                 .replace("END Reference24.", "TOPIC Other = DOMAIN State = (planned, active); END Other; END Reference24."));
-        assertEquals(List.of("SHOW ENUM Reference24.Data.State", "SHOW ENUM Reference24.Other.State"),
+        assertEquals(List.of("SHOW ENUM Data.State", "SHOW ENUM Other.State"),
                 corrected(plan, "SHOW ENUM State"));
+        assertEquals(List.of("State"), completionTexts(plan, "SHOW ENUM Data.St|"));
         assertEquals(Iql.compile(plan, "SHOW ENUM Reference24.Data.State", 5),
                 Iql.compile(plan, "USING Reference24.Data SHOW ENUM State", 5));
     }
@@ -377,6 +378,11 @@ class IqlCatalogTest {
         assertTrue(Iql.compile(plan, "DESCRIBE Extra.Original.Detail", 5).parameters().toString().contains("tag"));
         assertEquals(Iql.compile(plan, "SELECT tag FROM Extra.Original.Detail", 5),
                 Iql.compile(plan, "SELECT tag FROM Original.Detail", 5));
+        assertEquals(List.of("Detail"), completionTexts(plan, "SELECT * FROM Original.Det|"));
+        assertEquals(List.of("Detail", "Extra.Original.Detail"),
+                completionTexts(plan, "DESCRIBE Original.Det|").stream().sorted().toList());
+        assertEquals(List.of("Cover", "Extra.Original.Cover"),
+                completionTexts(plan, "SHOW ENUM Original.Co|").stream().sorted().toList());
         var domain = Iql.compile(plan, "SHOW ENUM Original.Cover", 5);
         assertEquals(domain, Iql.compile(plan, "USING Extra.Original SHOW ENUM Original.Cover", 5));
         assertTrue(domain.parameters().toString().contains("road"));
@@ -421,6 +427,18 @@ class IqlCatalogTest {
                   TOPIC Data = CLASS Item = title : TEXT; END Item; END Data;
                 END Survey.
                 """);
+        String input = "/* 🏠 */ SELECT COUNT(*) FROM Data.Item !! keep";
+        int caret = input.indexOf("Item") + 2;
+        var proposals = Iql.complete(plan, input, caret);
+        assertEquals(List.of("Inventory.Data.Item", "Survey.Data.Item"),
+                proposals.stream().map(Iql.Completion::text).sorted().toList());
+        for (var proposal : proposals) {
+            assertEquals("Data.Item", input.substring(proposal.start(), proposal.end()));
+            var applied = input.substring(0, proposal.start()) + proposal.text() + input.substring(proposal.end());
+            assertEquals(input.replace("Data.Item", proposal.text()), applied);
+            Iql.compile(plan, applied, 5);
+        }
+        assertTrue(completionTexts(plan, "SELECT * FROM Data./* keep */It|em").isEmpty());
         var choices = corrected(plan, "/* context */ SELECT COUNT(*) FROM Item");
         assertEquals(List.of("/* context */ SELECT COUNT(*) FROM Inventory.Data.Item",
                 "/* context */ SELECT COUNT(*) FROM Survey.Data.Item",
@@ -495,7 +513,7 @@ class IqlCatalogTest {
             assertEquals(Iql.Code.BINDING, error.code());
             assertEquals(2, error.corrections().size());
         }
-        assertEquals(List.of("USING Reference24.More SELECT * FROM Reference24.Data.Parent"),
+        assertEquals(List.of("USING Reference24.More SELECT * FROM Data.Parent"),
                 corrected(plan, "USING Reference24.More SELECT * FROM Parent"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
                 "USING Reference24.More SELECT l->note FROM Reference24.Data.Parent p EXPAND p->items AS i VIA Link AS l", 5));
@@ -506,6 +524,11 @@ class IqlCatalogTest {
         var plan = topics();
         assertEquals(List.of("Reference24"), completionTexts(plan, "USING Ref|"));
         assertTrue(completionTexts(plan, "USING Reference24.|").containsAll(List.of("Data", "More")));
+        assertEquals(List.of("Item"), completionTexts(plan, "USING Reference24.More SELECT * FROM Data.It|em"));
+        assertEquals(List.of("Item"), completionTexts(plan, "SELECT >Data.It| FROM Parent"));
+        assertTrue(completionTexts(plan, "DESCRIBE Data.Item->|").contains("count"));
+        assertEquals(List.of("Link"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->items AS i VIA Data.L|"));
+        assertEquals(List.of("Item"), completionTexts(plan, "SELECT * FROM Data.Item i WHERE i IS OF Data.It|"));
         assertTrue(completionTexts(plan, "USING Reference24.More SELECT i->| FROM Item i").contains("tag"));
         assertFalse(completionTexts(plan, "USING Reference24.More SELECT * FROM |").contains("Parent"));
         assertTrue(completionTexts(plan, "USING Reference24.More SELECT * FROM Reference24.Data.|").contains("Parent"));

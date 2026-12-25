@@ -5,6 +5,7 @@ import guru.interlis.model.CollectionType;
 import guru.interlis.model.CoordinateType;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.explorer.IqlBinder.Argument;
+import guru.interlis.model.QualifiedName;
 import guru.interlis.model.ReferenceType;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.TypeDescriptor;
@@ -185,10 +186,7 @@ final class IqlCompletion {
         if (at(unit - 1, ",") && at(argumentStart(unit - 1) - 1, "CONVERT_UNIT")
                 || at(unit - 1, "[") && unit >= 2
                 && (tokens.get(unit - 2).kind() == IqlSyntax.Kind.NUMBER || at(unit - 3, ":"))) {
-            String qualifier = unit == cursor ? "" : tokens.get(unit).text() + ".";
-            for (var name : model.units().keySet()) {
-                if (name.startsWith(qualifier)) suggest(name.substring(qualifier.length()), "Unit");
-            }
+            suggestUnits(prefix());
             return List.copyOf(matches.values());
         }
         if (at(cursor - 2, "INTERLIS") && at(cursor - 1, ".")) {
@@ -257,6 +255,15 @@ final class IqlCompletion {
         if (root != null) {
             var expansions = expansions(root);
             int bracket = openBracket(cursor);
+            if (bracket >= 0 && prefix.left() == bracket + 1 && at(bracket + 2, ".")) {
+                var names = before(bracket).qualifiers();
+                var owner = names.isEmpty() ? null : owner(scopesUntil(root.source(), expansions, bracket), names);
+                if (owner != null) {
+                    var links = model.relationships.outgoing(owner, names.getLast());
+                    sourceSuggestions(prefix, links.stream().map(IqlModel.Role::association).toList());
+                }
+                return List.copyOf(matches.values());
+            }
             int quantifier = Math.max(openCall("ALL"), openCall("EXISTS"));
             if (quantifier >= 0 && at(quantifier + 1, "FROM")) quantifier = -1;
             boolean elementCondition = bracket >= 0 || quantifier >= 0;
@@ -361,40 +368,37 @@ final class IqlCompletion {
     }
 
     private void enumDomainSuggestions(Prefix prefix) {
-        int length = prefix.qualifiers().size();
-        var domains = model.enumerationDomains();
-        var shortNames = new LinkedHashMap<String, List<String>>();
-        for (var domain : domains) {
-            var name = domain.name();
-            var parts = name.segments();
-            if (length < parts.size() && parts.subList(0, length).equals(prefix.qualifiers())) {
-                suggest(parts.get(length), length == parts.size() - 1 ? "Enumeration domain" : "Namespace");
-            }
-            if (length == 0 && model.visible(name)) {
-                shortNames.computeIfAbsent(name.last(), ignored -> new ArrayList<>()).add(name.toString());
-            }
-        }
-        shortNames.forEach((name, qualified) -> {
-            if (qualified.size() == 1) suggest(name, "Enumeration domain");
-            else qualified.forEach(full -> suggestMatching(name, full, "Enumeration domain"));
-        });
+        var names = model.enumerationDomains().stream().map(IqlModel.EnumDomain::name).toList();
+        var index = new IqlSpellings(model, names);
+        for (var name : names) declaration(prefix, name, index, "Enumeration domain");
     }
 
     private void catalogSuggestions(Prefix prefix, int first, IqlSyntax.Listing listing) {
         if (prefix.left() != first) return;
-        if (listing == IqlSyntax.Listing.ENUM) enumDomainSuggestions(prefix);
         boolean profile = listing == IqlSyntax.Listing.PROFILE;
-        sourceSuggestions(prefix, profile ? model.describable(null).stream()
-                .filter(type -> type.kind() == SymbolKind.CLASS).toList() : model.describable(null));
-        if (prefix.qualifiers().isEmpty()) return;
         var names = new ArrayList<IqlSyntax.Token>();
+        int root = 0;
         for (int i = first; i < cursor; i += 2) {
             if (!wordAt(i) || !separator(i + 1)) return;
             names.add(tokens.get(i));
+            if (at(i + 1, "->")) {
+                if (root == 0) root = names.size();
+            } else if (root != 0) return;
+        }
+        if (root == 0) {
+            if (listing == IqlSyntax.Listing.ENUM) enumDomainSuggestions(prefix);
+            var types = model.describable(null);
+            if (profile) {
+                var index = IqlSpellings.objects(model, types);
+                for (var type : types) {
+                    if (type.kind() == SymbolKind.CLASS) declaration(prefix, type.name().declared(), index, "Class");
+                }
+            } else sourceSuggestions(prefix, types);
+            return;
         }
         try {
             var owner = IqlCatalogPath.resolve(model, new IqlDiagnostics(model, text),
-                    new IqlSyntax.Path(names)).target(model);
+                    new IqlSyntax.Path(names, Map.of(), root)).target(model);
             if (owner == null) return;
             for (var member : model.members(owner)) {
                 if (model.member(owner, member.name()).isEmpty()) continue;
@@ -419,25 +423,50 @@ final class IqlCompletion {
     }
 
     private void sourceSuggestions(Prefix prefix, List<ObjectDescriptor> sources) {
-        int length = prefix.qualifiers().size();
-        for (var type : sources) {
-            List<String> parts = type.name().declared().segments();
-            if (length < parts.size() && parts.subList(0, length).equals(prefix.qualifiers())) {
-                String description = length == 0 ? "Model" : length == parts.size() - 1
-                        ? type.kind().toString() : "Topic";
-                suggest(parts.get(length), description);
-            }
+        var index = IqlSpellings.objects(model, sources);
+        for (var type : sources) declaration(prefix, type.name().declared(), index, type.kind().toString());
+    }
+
+    private void suggestUnits(Prefix prefix) {
+        var units = model.units();
+        var names = units.keySet().stream().map(key -> new QualifiedName(List.of(key.split("[.]")))).toList();
+        var index = new IqlSpellings(model, names);
+        var counts = new LinkedHashMap<String, Integer>();
+        var preferred = new java.util.HashSet<String>();
+        for (var name : names) {
+            counts.merge(name.last(), 1, Integer::sum);
+            if (model.preferredUnit(name)) preferred.add(name.last());
         }
-        if (length == 0 && !at(cursor + 1, ".")) {
-            var local = sources.stream().filter(t -> model.visible(t.name().declared())).toList();
-            for (var entry : IqlModel.byShortName(local).entrySet()) {
-                String name = entry.getKey();
-                var candidates = entry.getValue();
-                if (candidates.size() == 1) suggest(name, candidates.getFirst().kind().toString());
-                else if (!word.isEmpty()) {
-                    for (var type : candidates) {
-                        suggestMatching(name, type.name().declared().toString(), type.kind().toString());
-                    }
+        for (var name : names) {
+            if (prefix.qualifiers().isEmpty()) {
+                suggest(name.toString(), "Unit");
+                if (counts.get(name.last()) == 1 || preferred.contains(name.last())) suggest(name.last(), "Unit");
+                else suggestMatching(name.last(), index.qualified(name), "Unit");
+            } else declaration(prefix, name, index, "Unit");
+        }
+    }
+
+    private void declaration(Prefix prefix, QualifiedName name, IqlSpellings index, String description) {
+        var parts = name.segments();
+        int length = prefix.qualifiers().size();
+        if (length < parts.size() && parts.subList(0, length).equals(prefix.qualifiers())) {
+            suggest(parts.get(length), length == parts.size() - 1 ? description : length == 0 ? "Model" : "Topic");
+        }
+        String relative = model.topicRelative(name);
+        if (length == 0) {
+            if (relative != null) suggest(parts.get(1), "Topic");
+            if (!at(cursor + 1, ".") && model.visible(name)) {
+                suggestMatching(name.last(), index.shortest(name), description);
+            }
+        } else if (length == 1 && relative != null && parts.get(1).equals(prefix.qualifiers().getFirst())
+                && startsWithWord(name.last())) {
+            if (relative.equals(index.qualified(name))) {
+                suggest(name.last(), description);
+            } else {
+                int left = tokens.get(prefix.left()).start();
+                if (!IqlDiagnostics.hasComment(text.substring(left, start))) {
+                    String full = name.toString();
+                    matches.putIfAbsent(full, new Iql.Completion(full, description, left, end));
                 }
             }
         }
@@ -641,7 +670,8 @@ final class IqlCompletion {
         if (expansion.element() != null && expansion.target().association() != null) {
             if (cursor == expansion.aliasEnd()) suggest("VIA", "Association of the role");
             if (at(prefix.left() - 1, "VIA")) {
-                sourceSuggestions(prefix, List.of(expansion.target().association()));
+                var type = expansion.target().association();
+                declaration(prefix, type.name().declared(), IqlSpellings.objects(model, model.sources()), "Association");
                 return true;
             }
             if (at(expansion.aliasEnd(), "VIA") && expansion.link() == null && cursor == expansion.next()) {

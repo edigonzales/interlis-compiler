@@ -257,6 +257,8 @@ class IqlAssociationTest {
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->|")
                 .containsAll(List.of("\\subject", "reviewer[Review]", "subject")));
         assertEquals(List.of("\\subject"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\su|"));
+        assertEquals(List.of("Link"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->parent[Data.|] AS a"));
+        assertEquals(List.of("Review"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[Data.|] AS a"));
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[|").contains("Review"));
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\subject[|")
                 .containsAll(List.of("remark", "FIRST", "LAST")));

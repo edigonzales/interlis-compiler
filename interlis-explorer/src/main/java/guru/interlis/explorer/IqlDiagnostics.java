@@ -7,6 +7,7 @@ import guru.interlis.model.CardinalityUpper;
 import guru.interlis.model.CollectionType;
 import guru.interlis.model.EnumerationType;
 import guru.interlis.model.NumericType;
+import guru.interlis.model.QualifiedName;
 import guru.interlis.transfer.ObjectDescriptor;
 
 import java.util.ArrayList;
@@ -46,31 +47,28 @@ record IqlDiagnostics(IqlModel model, String text) {
     }
 
     QueryException source(Path path, List<ObjectDescriptor> matches, List<ObjectDescriptor> related, String kind) {
-        String name = path.name();
-        if (!matches.isEmpty()) {
-            var names = matches.stream().map(t -> t.name().declared().toString()).sorted().limit(MAX_HINTS).toList();
-            return alternatives(text, path.first(), path.last().end(), "Ambiguous " + kind + " " + name
-                    + ". Qualify the name with " + String.join(", ", names), names);
-        }
-        var candidates = new ArrayList<String>();
         var sources = related == null ? model.sources() : related;
-        IqlModel.byShortName(sources).forEach((shortName, types) -> {
-            if (types.size() == 1 && !name.contains(".") && model.visible(types.getFirst().name().declared())) candidates.add(shortName);
-            else for (var type : types) candidates.add(type.name().declared().toString());
-        });
-        return suggest(path.first(), path.last().end(), "Unknown " + kind + " " + name,
-                name, candidates);
+        return declaration(path, kind, matches.stream().map(t -> t.name().declared()).toList(),
+                sources.stream().map(t -> t.name().declared()).toList(), "");
     }
 
     QueryException enumerationDomain(Path path, List<IqlModel.EnumDomain> matches, List<IqlModel.EnumDomain> domains) {
+        return declaration(path, "enumeration domain", matches.stream().map(IqlModel.EnumDomain::name).toList(),
+                domains.stream().map(IqlModel.EnumDomain::name).toList(),
+                ". Use a domain name or a path such as Class->attribute");
+    }
+
+    private QueryException declaration(Path path, String kind, List<QualifiedName> matches,
+                                       List<QualifiedName> sources, String hint) {
+        var index = new IqlSpellings(model, sources);
+        String name = path.name();
         if (!matches.isEmpty()) {
-            var names = matches.stream().map(d -> d.name().toString()).limit(MAX_HINTS).toList();
-            return alternatives(text, path.first(), path.last().end(),
-                    "Ambiguous enumeration domain " + path.name() + ". Qualify the name with " + String.join(", ", names), names);
+            var names = matches.stream().map(index::shortest).distinct().sorted().limit(MAX_HINTS).toList();
+            return alternatives(text, path.first(), path.last().end(), "Ambiguous " + kind + " " + name
+                    + ". Qualify the name with " + String.join(", ", names), names);
         }
-        var names = domains.stream().map(d -> d.name().toString()).toList();
-        return suggest(path.first(), path.last().end(), "Unknown enumeration domain " + path.name()
-                + ". Use a domain name or a path such as Class->attribute", path.name(), names);
+        var candidates = sources.stream().map(n -> index.correction(n, path.segments().size())).toList();
+        return suggest(path.first(), path.last().end(), "Unknown " + kind + " " + name + hint, name, candidates);
     }
 
     QueryException scalarElement(Token token, Collection<String> aliases) {
@@ -245,7 +243,7 @@ record IqlDiagnostics(IqlModel model, String text) {
         return problem(token, message, edits);
     }
 
-    private static boolean hasComment(String source) {
+    static boolean hasComment(String source) {
         return source.contains("!!") || source.contains("/*");
     }
 

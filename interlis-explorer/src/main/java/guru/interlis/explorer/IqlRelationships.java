@@ -50,10 +50,12 @@ final class IqlRelationships {
     String qualifiedName(ObjectDescriptor owner, Role link) {
         String source = shortName(link.source());
         var name = link.association().name().declared();
-        if (qualified(owner, source, name.last()).size() == 1
+        var types = outgoing(owner, source).stream().map(Role::association).toList();
+        var spellings = IqlSpellings.objects(model, types);
+        if (spellings.shortest(name).equals(name.last())
                 && !model.booleanFilter(model.member(owner, source).orElse(null), name.last())
                 && !name.last().equalsIgnoreCase("FIRST") && !name.last().equalsIgnoreCase("LAST")) return name.last();
-        return name.toString();
+        return spellings.qualified(name);
     }
 
     String qualifiedPath(ObjectDescriptor owner, Role link) {

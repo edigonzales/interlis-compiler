@@ -100,6 +100,9 @@ class IqlTypedComparisonTest {
                 "INTERLIS.convertUnit(length) == INTERLIS.convertUnit(width)", "CONVERT_UNIT(width, km) == length")) {
             assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT " + expression + " FROM Item", 5));
         }
+        for (var prefix : List.of("Data.", "TypedComparison.Data.")) {
+            assertEquals(List.of("lm"), IqlTest.completionTexts(plan, "SELECT CONVERT_UNIT(length, " + prefix + "l|) FROM Item"));
+        }
         assertTrue(IqlTest.completionTexts(plan, "SELECT CONVERT_UNIT(length, TypedComparison.k|) FROM Item").contains("km"));
     }
 

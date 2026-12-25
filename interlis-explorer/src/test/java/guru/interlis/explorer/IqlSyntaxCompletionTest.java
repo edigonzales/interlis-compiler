@@ -118,9 +118,16 @@ class IqlSyntaxCompletionTest {
     void completesUniqueSourcesAndReplacesWholeEnumerationSegments() {
         var plan = plan();
         assertEquals(List.of("Unique"), texts(plan, "SELECT * FROM Uni|que"));
-        assertEquals(Set.of("QueryCompletion.First.Shared", "QueryCompletion.Second.Shared"),
+        assertEquals(Set.of("First.Shared", "Second.Shared"),
                 matches(plan, "SELECT * FROM Sha|red").stream().map(Iql.Completion::text).collect(Collectors.toSet()));
         assertEquals(List.of("Shared"), texts(plan, "SELECT * FROM QueryCompletion.First.Sha|red"));
+        String marked = "SELECT /* 🏠 */ * FROM First./* topic */Sha|red s";
+        var source = matches(plan, marked).getFirst();
+        String unmarked = marked.replace("|", "");
+        assertEquals("Shared", unmarked.substring(source.start(), source.end()));
+        String applied = unmarked.substring(0, source.start()) + source.text() + unmarked.substring(source.end());
+        assertEquals(unmarked, applied);
+        assertEquals(Iql.compile(plan, "SELECT * FROM QueryCompletion.First.Shared s", 5), Iql.compile(plan, applied, 5));
 
         String query = "SELECT * FROM Unique u EXPAND u->entries AS e EXPAND e->children AS c";
         String filter = query + " WHERE c->state NOT IN (#planned, #active.to|morrow)";
