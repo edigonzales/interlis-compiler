@@ -42,13 +42,19 @@ Der produktive Renderer liegt im Repository der VS-Code-Extension.
 
 `interlis-dbeaver` ist ein OSGi-Bundle für DBeaver CE 26.2.4 mit Java 25.
 Es verwendet den Explorer-Host, Core, Modell, Transferplan und Repository-Dienste.
+Neue Verbindungen leiten ihre Modellwurzeln aus der XTF-Datei ab und suchen
+zuerst im Transferordner, danach in zusätzlichen Suchorten und zuletzt in
+`https://models.interlis.ch/`. Der Explorer-Host und das Validator-CLI
+verwenden dieselbe Auflösung für geordnete Modellverzeichnisse und Modellindizes.
 Der Verbindungstyp INTERLIS importiert im DBeaver-Verbindungsjob. Die Datenquelle
 besitzt die Sitzung und veröffentlicht den aus Transferplan und Store erstellten
 Navigator erst nach erfolgreichem Import. Navigatorzugriffe lesen nur diesen
 unveränderlichen Stand; Store-Zugriffe laufen je Sitzung serialisiert.
 Der IQL-Editor bindet Vorschläge an Dokumentrevision, Cursor und aktive
 Sitzung. Syntaxfarben und Vorschläge verwenden die IQL-Dienste des Cores;
-dafür liest der Editor nur den bereits importierten Transferplan.
+für Modellvorschläge liest der Editor nur den bereits importierten
+Transferplan. Die automatische und manuelle Vervollständigung verwenden
+dieselben Vorschläge.
 Die IQL-Ausführung leiht den Store im Abfragejob aus und übernimmt eine
 begrenzte typisierte Vorschau aus dem Cursor. Das native DBeaver-Raster
 sortiert und filtert diese Vorschau lokal. Seine Zeilen tragen die Herkunft
@@ -63,8 +69,9 @@ Das Bundle packt die privaten Laufzeitabhängigkeiten einschliesslich DuckDB JDB
 und seiner nativen Bibliotheken ein. Der Explorer-Store wählt den Treiber aus
 seinem eigenen Klassenlader. Eclipse, DBeaver und Gson 2.14.0 kommen von der
 Target-Plattform. Das Plugin importiert das Gson-Paket explizit.
-[Plugin-Tests und p2-Paketierung](usage/dbeaver.md)
-werden unabhängig vom regulären JVM-Check aufgerufen.
+[Plugin-Tests, p2-Paketierung und die isolierte Testinstanz](usage/dbeaver.md)
+werden unabhängig vom regulären JVM-Check aufgerufen. Plugin-Aufgaben beziehen
+DBeaver CE 26.2.4 automatisch oder verwenden ein lokales Target.
 
 Artefaktkoordinate, Dateiname und Modulname sind getrennte Identitäten.
 Die JVM-Deskriptoren bestimmen die tatsächlichen Packageexports.

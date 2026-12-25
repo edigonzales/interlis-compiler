@@ -72,23 +72,32 @@ Datenbearbeitung und Validierung im Plugin bleiben späteren Aufträgen vorbehal
    im selben Schritt. Begründe die [Versionsentscheidung](../release.md#vertragsversionen).
 3. Ab 03 gegen DBeaver CE 26.2.4 arbeiten. Prüfe die tatsächlichen Bundles,
    Manifeste und Signaturen der Zielversion. Die genannten DBeaver-Typen sind
-   Einstiegspunkte. Verwende ausschliesslich eine isolierte Testinstallation
-   mit eigenem Workspace unter `build/`. Die persönliche Installation dient
-   nur als lesbare Target-Plattform. Keine Veröffentlichung.
-4. Ab 03 gilt folgender Aufruf aus dem Repo-Root. Passe den Pfad bei Bedarf
-   an. Die in 03 erstellte [Benutzeranleitung](../../usage/) unter
-   `docs/usage/dbeaver.md` beschreibt zusätzlich benötigte Werkzeuge,
-   Installation und Neustart. Halte sie pro Session aktuell.
+   Einstiegspunkte. Für Plugin-Aufgaben bezieht Gradle CE 26.2.4 automatisch
+   und prüfsummengesichert nach `build/dbeaver-target/26.2.4/`; ein lokales
+   Target kann über `-PdbeaverHome` oder `DBEAVER_HOME` vorgegeben werden.
+   Verwende ausschliesslich eine isolierte Testinstallation mit eigenem
+   Workspace unter `build/`. Die persönliche Installation dient nur als
+   lesbares Target. Keine Veröffentlichung.
+4. Ab 03 gelten folgende Aufrufe aus dem Repo-Root. Die in 03 erstellte
+   [Benutzeranleitung](../../usage/) unter `docs/usage/dbeaver.md` beschreibt
+   zusätzlich benötigte Werkzeuge, Installation und Neustart. Halte sie pro
+   Session aktuell.
 
    ```sh
-   ./gradlew -PdbeaverHome=/Applications/DBeaver.app/Contents/Eclipse \
-     :interlis-dbeaver:pluginTest :interlis-dbeaver:p2Repository
+   ./gradlew :interlis-dbeaver:pluginTest :interlis-dbeaver:p2Repository
+   ./gradlew :interlis-dbeaver:runTestInstance
    ```
 
-5. Installiere für Desktop-Prüfungen den aktuellen Build. Stelle sicher,
-   dass keine ältere Bundle-Version getestet wird. Falls Desktop-Zugriff
-   fehlt, führe alle verfügbaren automatisierten Prüfungen aus und benenne
-   die ausstehende manuelle Abnahme. Keine simulierten Erfolgsnachweise.
+   `:interlis-dbeaver:installTestInstance` installiert den aktuellen Build
+   ohne Start in `build/dbeaver-test/`; `runTestInstance` installiert und
+   startet die isolierte Testinstanz. Beide Aufgaben bauen das p2-Repository
+   und ersetzen die App-Kopie frisch, während Workspace und Home erhalten
+   bleiben.
+5. Installiere für Desktop-Prüfungen den aktuellen Build mit
+   `installTestInstance` oder `runTestInstance`. Stelle sicher, dass keine
+   ältere Bundle-Version getestet wird. Falls Desktop-Zugriff fehlt, führe
+   alle verfügbaren automatisierten Prüfungen aus und benenne die ausstehende
+   manuelle Abnahme. Keine simulierten Erfolgsnachweise.
 6. Schliesse mit geänderten Modulen, tatsächlich ausgeführten Befehlen und
    Ergebnissen, beobachtetem Verhalten, offenen Grenzen und verbleibenden
    Risiken für den Folgeauftrag. Keine automatischen Commits, keine

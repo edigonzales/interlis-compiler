@@ -30,6 +30,15 @@ Explizite ILI-Dateien sind weiterhin Compilerwurzeln. Die Erweiterung ist
 additiv und ändert weder die bisherigen `open`-Aufrufe noch die
 veröffentlichte Compiler-SDK-Vertragsversion oder die Speicherprojektion.
 
+Der DBeaver-Host setzt den XTF-Ordner vor die zusätzlichen Modellquellen und
+`https://models.interlis.ch/` immer an das Ende. Bisher getrennt gespeicherte
+Verzeichnisse und Repository-URLs werden in dieser Reihenfolge übernommen;
+explizite ILI-Dateien bleiben erhalten. Die frühere abschaltbare öffentliche
+Quelle entfällt. Diese Änderung betrifft die hostlokale Verbindungskonfiguration,
+nicht die veröffentlichte Compiler-SDK-Vertragsversion.
+**Check XTF** liest ausschliesslich den Header ohne Modellauflösung oder Import.
+Ein lesbarer Header ist weder eine vollständige Syntax- noch eine Datenvalidierung.
+
 Swing legt Beschriftungen und Anzeigelimits fest. Der Kern liefert die
 gemeinsame [Inspektionshierarchie](#objektinspektion) aus Objektwerten und
 geladenen Beziehungen. Swing erfasst den ursprünglichen Basket und die
