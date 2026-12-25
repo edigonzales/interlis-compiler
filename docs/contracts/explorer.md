@@ -18,13 +18,17 @@ der Sitzung. Schliessen, Importfehler und erkannter Abbruch geben die
 sitzungseigenen Ressourcen frei. Modellquellen und Repository-Dienste
 bleiben beim Aufrufer.
 
-Die zusätzliche `ExplorerSession.open`-Überladung akzeptiert lokale
+Die `ExplorerSession.open`-Überladung akzeptiert lokale
 Suchverzeichnisse für Header-Modelle und fehlende Imports. Verzeichnisse
 werden nicht rekursiv durchsucht; ihre Dateien werden nicht automatisch zu
 Compilerwurzeln. `ExplorerSession.ModelFailure` kennzeichnet Fehler der
 Modellbeschaffung, Kompilierung oder Planung als Untertyp von `IOException`.
-Die Erweiterung ist additiv und gehört zum lokalen Explorer-Host. Die
-veröffentlichten Vertragsversionen und die Speicherprojektion bleiben gleich.
+`ExplorerSession.openWithModelSources` löst Header-Modelle und Imports über
+eine einzige geordnete Liste von Modellquellen auf. Die JVM-Hostauflösung
+teilt die Regeln für lokale Ordner und Modellindizes mit dem Validator-CLI.
+Explizite ILI-Dateien sind weiterhin Compilerwurzeln. Die Erweiterung ist
+additiv und ändert weder die bisherigen `open`-Aufrufe noch die
+veröffentlichte Compiler-SDK-Vertragsversion oder die Speicherprojektion.
 
 Swing legt Beschriftungen und Anzeigelimits fest. Der Kern liefert die
 gemeinsame [Inspektionshierarchie](#objektinspektion) aus Objektwerten und

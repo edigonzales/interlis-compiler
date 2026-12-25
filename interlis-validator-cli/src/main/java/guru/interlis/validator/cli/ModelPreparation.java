@@ -1,6 +1,5 @@
 package guru.interlis.validator.cli;
 
-import guru.interlis.compiler.AnalysisBudget;
 import guru.interlis.compiler.CompilationOutcome;
 import guru.interlis.compiler.CompilerEngines;
 import guru.interlis.compiler.ModelSelector;
@@ -8,54 +7,31 @@ import guru.interlis.compiler.RejectionReason;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
 import guru.interlis.model.CompiledSchema;
-import guru.interlis.model.LanguageVersion;
 import guru.interlis.repository.FetchPolicy;
-import guru.interlis.repository.ContentDigest;
-import guru.interlis.repository.LoadedSource;
-import guru.interlis.repository.SourceLoader;
-import guru.interlis.repository.SourceLoadException;
 import guru.interlis.repository.HostRepositories;
-import guru.interlis.repository.RepositoryBase;
+import guru.interlis.repository.ModelSourceLocations;
 import guru.interlis.repository.RepositoryCacheConfiguration;
-import guru.interlis.repository.RepositoryCacheRequest;
 import guru.interlis.repository.RepositoryConfig;
 import guru.interlis.repository.RepositoryProblem;
 import guru.interlis.repository.RepositoryResolutionOutcome;
 import guru.interlis.repository.RepositoryResolveOptions;
 import guru.interlis.repository.RepositorySource;
-import guru.interlis.repository.SourceLocator;
 import guru.interlis.validation.InputRole;
 import guru.interlis.workspace.AnalysisRequest;
-import guru.interlis.source.SourceId;
-import guru.interlis.source.SourceRevision;
-import guru.interlis.source.SourceText;
-import guru.interlis.syntax.ParseMode;
-import guru.interlis.syntax.ParseOptions;
-import guru.interlis.syntax.SyntaxServices;
 import guru.interlis.workspace.WorkspaceCompileRequest;
 import guru.interlis.workspace.WorkspaceConfiguration;
 import guru.interlis.workspace.Workspaces;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Optional;
-import java.util.Map;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 
 final class ModelPreparation {
-    private static final String DEFAULT_REPOSITORY = "https://models.interlis.ch/";
-
     private ModelPreparation() { }
 
     record Prepared(CompiledSchema schema, List<String> primaryModels, Set<String> transferModels) { }
@@ -96,15 +72,16 @@ final class ModelPreparation {
                         options.models().contains(name) ? Optional.empty() : declarations.getOrDefault(name, Optional.empty()),
                         Optional.empty()))
                 .toList();
-        directories.add(DEFAULT_REPOSITORY);
+        directories.add(ModelSourceLocations.PUBLIC_REPOSITORY);
         var locations = options.repositories().isEmpty() ? List.copyOf(directories) : options.repositories();
         var policy = FetchPolicy.defaults();
-        try (var workspace = Workspaces.create(CompilerEngines.create(), WorkspaceConfiguration.defaults())) {
-            var access = HostRepositories.createObserved(cwd,
-                    RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> { });
+        try (var workspace = Workspaces.create(CompilerEngines.create(), WorkspaceConfiguration.defaults());
+             var access = HostRepositories.createObserved(cwd,
+                     RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> { })) {
             var offline = new FetchPolicy(true, policy.maxBytes(), policy.connectTimeout(),
                     policy.readTimeout(), policy.requestTimeout());
-            var loader = new LocalDirectories(access.loader(), (options.has("--offline") || options.has("--offline-models")) ? offline : policy, protect);
+            var loader = ModelSourceLocations.withLooseDirectories(
+                    access.loader(), (options.has("--offline") || options.has("--offline-models")) ? offline : policy, protect);
             var repositories = configure(locations, cwd, token);
             var service = access.closureService(loader);
             var result = service.resolve(workspace, new AnalysisRequest(workspace.currentRevision(), roots),
@@ -148,124 +125,12 @@ final class ModelPreparation {
         var indexed = new ArrayList<RepositorySource>();
         for (var location : locations) {
             token.throwIfCancellationRequested();
-            URI uri;
             try {
-                uri = location.matches("(?i)(?:https?|file):.*") ? URI.create(location.replace(" ", "%20"))
-                        : cwd.resolve(location).toUri();
-                if (uri.isOpaque() || uri.getUserInfo() != null || uri.getFragment() != null || uri.getQuery() != null) {
-                    throw new IllegalArgumentException();
-                }
-                if ("file".equalsIgnoreCase(uri.getScheme())) uri = Path.of(uri).toAbsolutePath().normalize().toUri();
+                indexed.add(ModelSourceLocations.parse(location, cwd));
             } catch (IllegalArgumentException invalid) {
                 throw new ValidatorCommand.Failure(2, "options", "Invalid repository location");
-            }
-            if (uri.getPath().toLowerCase(Locale.ROOT).endsWith(".xml")) {
-                indexed.add(new RepositorySource(new RepositoryBase(uri.resolve(".")), new SourceLocator(uri.toString())));
-            } else {
-                var directory = uri.toString().endsWith("/") ? uri : URI.create(uri + "/");
-                indexed.add(new RepositorySource(new RepositoryBase(directory),
-                        new SourceLocator(directory.resolve("ilimodels.xml").toString())));
             }
         }
         return List.copyOf(indexed);
     }
-
-    /** Presents a loose directory as an in-memory index at its normal lookup position. */
-    private static final class LocalDirectories implements SourceLoader {
-        private final SourceLoader delegate;
-        private final FetchPolicy remotePolicy;
-        private final Map<SourceLocator, LoadedSource> indexes = new HashMap<>();
-        private final Map<SourceLocator, LoadedSource> files = new HashMap<>();
-        private final AnalysisBudget budget = AnalysisBudget.defaults();
-        private long scanRemaining = budget.maxSemanticWorkUnits();
-        private long sourceUnits;
-
-        private final Consumer<Path> protect;
-
-        LocalDirectories(SourceLoader delegate, FetchPolicy remotePolicy, Consumer<Path> protect) {
-            this.protect = protect;
-            this.delegate = delegate;
-            this.remotePolicy = remotePolicy;
-        }
-
-        @Override
-        public LoadedSource load(SourceLocator locator, FetchPolicy limits, CancellationToken token) {
-            return load(locator, limits, RepositoryCacheRequest.metadata(), token);
-        }
-
-        @Override
-        public LoadedSource load(SourceLocator locator, FetchPolicy limits,
-                                 RepositoryCacheRequest request, CancellationToken token) {
-            token.throwIfCancellationRequested();
-            if (!locator.location().startsWith("file:")) {
-                return remotePolicy.offline() ? delegate.loadCached(locator, remotePolicy, token)
-                        : delegate.load(locator, limits, request, token);
-            }
-            var path = Path.of(URI.create(locator.location()));
-            protect.accept(path);
-            if (path.getFileName() != null && path.getFileName().toString().equals("ilimodels.xml") && Files.notExists(path)
-                    && Files.isDirectory(path.getParent())) {
-                return indexes.computeIfAbsent(locator, key -> index(key, path.getParent(), limits, token));
-            }
-            var cached = files.get(locator);
-            return cached == null ? delegate.load(locator, limits, request, token) : cached;
-        }
-
-        private LoadedSource index(SourceLocator locator, Path directory, FetchPolicy limits, CancellationToken token) {
-            var candidates = new ArrayList<Path>();
-            try (var entries = Files.list(directory)) {
-                for (var it = entries.iterator(); it.hasNext();) {
-                    token.throwIfCancellationRequested();
-                    if (--scanRemaining < 0) throw tooLarge();
-                    var file = it.next();
-                    if (file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".ili")
-                            && Files.isRegularFile(file)) candidates.add(file);
-                }
-            } catch (IOException | UncheckedIOException failure) {
-                throw new SourceLoadException(SourceLoadException.Reason.IO_FAILURE, "Cannot scan local model directory", failure);
-            }
-            var parser = SyntaxServices.create();
-            var xml = new StringBuilder("<RepositoryIndex>");
-            var parseOptions = ParseOptions.defaults(ParseMode.STRICT);
-            for (var file : candidates.stream().sorted().toList()) {
-                token.throwIfCancellationRequested();
-                var sourceLocator = new SourceLocator(file.toUri().toString());
-                var source = files.computeIfAbsent(sourceLocator, key -> {
-                    protect.accept(file);
-                    var loaded = delegate.load(key, limits, token);
-                    sourceUnits += loaded.text().length();
-                    if (loaded.text().length() > budget.maxSourceUtf16Length()
-                            || sourceUnits > budget.maxTotalSourceUtf16Length()) throw tooLarge();
-                    return loaded;
-                });
-                var syntax = parser.parse(new SourceText(source.sourceId(), new SourceRevision(0), source.text()),
-                        parseOptions, token);
-                for (var model : syntax.root().models()) {
-                    if (model.name().isBlank() || model.modelVersion().isBlank()) continue;
-                    xml.append("<ModelMetadata><Name>").append(xmlText(model.name()))
-                            .append("</Name><SchemaLanguage>")
-                            .append(model.languageVersion() == LanguageVersion.ILI23 ? "ili2_3" : "ili2_4")
-                            .append("</SchemaLanguage><File>")
-                            .append(xmlText(directory.toUri().relativize(file.toUri()).toASCIIString()))
-                            .append("</File><Version>").append(xmlText(model.modelVersion()))
-                            .append("</Version></ModelMetadata>");
-                    if (xml.length() > limits.maxBytes()) throw tooLarge();
-                }
-            }
-            var text = xml.append("</RepositoryIndex>").toString();
-            var bytes = text.getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > limits.maxBytes()) throw tooLarge();
-            return new LoadedSource(new SourceId(locator.location()), text, ContentDigest.sha256(bytes).value(), "http-no-store");
-        }
-
-        private static SourceLoadException tooLarge() {
-            return new SourceLoadException(SourceLoadException.Reason.TOO_LARGE,
-                    "Local model directory exceeds the source budget", null);
-        }
-
-        private static String xmlText(String text) {
-            return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-        }
-    }
-
 }
