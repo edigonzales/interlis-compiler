@@ -3,6 +3,7 @@ package guru.interlis.explorer;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.transfer.TransferPlan;
 import guru.interlis.transfer.TransferValue;
+import guru.interlis.xtf23.Xtf23Reader;
 import guru.interlis.xtf24.Xtf24Reader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -128,6 +129,54 @@ class IqlAssociationTest {
                     """));
             assertEquals(List.of(List.of("i2")), rows(store, """
                     SELECT TID(i) FROM Item i WHERE (i->\\parent == i->\\parent) IS UNKNOWN
+                    """));
+        }
+    }
+
+    @Test
+    void aStructureInAnEmbeddedLinkReturnsToThatLink() throws Exception {
+        var schema = model().replace("note : TEXT;", "note : TEXT; detail : Detail;");
+        var xml = data().replace("</note>", """
+                </note><detail><Detail><owner i:ref="missing"/></Detail></detail>""");
+        try (var store = open(plan("RelationsDemo", schema), xml)) {
+            assertEquals(List.of(List.of("linked")), rows(store, """
+                    SELECT a->detail->PARENT->note FROM Link a
+                    WHERE a->detail->owner IS UNRESOLVED AND a->detail->PARENT == a
+                      AND a->detail->PARENT <> a->items
+                    """));
+        }
+    }
+
+    @Test
+    void resolvesAnXtf23AssociationReferenceToTheSameLinkAsRoleNavigation() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var schema = Files.readString(dir.resolve("Reference23.ili")).replace("END Records;", """
+                ASSOCIATION Review (OID) =
+                  subject -- {0..*} Item;
+                  reviewer -- {0..*} Parent;
+                END Review;
+                STRUCTURE Pointer = direct : REFERENCE TO Review; END Pointer;
+                CLASS Holder = pointer : Pointer; END Holder;
+                END Records;""");
+        var plan = plan("Reference23", schema);
+        var xml = Files.readString(dir.resolve("identity.xtf")).replaceFirst("</Reference23.Records>", """
+                <Reference23.Records.Review TID="r1">
+                  <subject REF="item-1"/><reviewer REF="parent-1"/>
+                </Reference23.Records.Review>
+                <Reference23.Records.Holder TID="h1">
+                  <pointer><Reference23.Records.Pointer><direct REF="r1"/></Reference23.Records.Pointer></pointer>
+                </Reference23.Records.Holder>
+                </Reference23.Records>""");
+        var file = directory.resolve("review.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf23Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertEquals(List.of(List.of("h1", "r1")), rows(store, """
+                    SELECT TID(h), TID(a) FROM Holder h
+                    EXPAND h->pointer->direct->reviewer->subject AS i VIA Review AS a
+                    WHERE h->pointer->direct == a AND h->pointer->PARENT == h
                     """));
         }
     }

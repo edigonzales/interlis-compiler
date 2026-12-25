@@ -451,6 +451,39 @@ Die Scan-Reihenfolge und halboffenen UTF-16-Offsets gelten auch für
 unvollständige Eingaben. Die Ergänzung ist additiv im lokalen Explorer;
 veröffentlichte Vertragsversionen und Speicherprojektion 4 bleiben gleich.
 
+### Objektvergleiche und eingebettete Strukturen
+
+Der Binder unterscheidet den Vergleich zweier einwertiger Objektpfade von
+skalaren Vergleichen. Für `==` und `<>` zählt das aufgelöste Vorkommen
+innerhalb der Lieferung. Klassenobjekte verwenden die Objektposition,
+Projektionsviews die Identität des Basisobjekts. Bei eigenständigen und
+eingebetteten Links verwenden alle Zugangswege dieselbe Assoziations-ID.
+Die beiden Identitätsräume bleiben getrennt, auch bei dynamischen Zielen.
+TID, OID und die Kombination der Teilnehmer sind keine Vergleichsschlüssel.
+
+Jeder Pfad muss genau ein typverträgliches Ziel erreichen. Fehlt diese
+Gewissheit auf einer Seite, liefern beide Operatoren UNKNOWN. Ein bekanntes
+Linkvorkommen bleibt auch bei einem unaufgelösten Teilnehmer vergleichbar.
+Direkt ausgegebene Referenzwerte, Zustandstests und Vergleiche mit
+`UNDEFINED` behalten ihre bisherige Bedeutung.
+
+Der exakt geschriebene Pfadschritt `PARENT` erweitert das Inspektionskonzept
+in IQL. Der Binder führt den unmittelbaren Strukturkontext mit. Die
+SQL-Erzeugung erhält das konkrete Besitzervorkommen einschliesslich seines
+Wertpfads. Eine Rolle oder Referenz beginnt einen neuen Objektkontext.
+Ein expliziter Alias `PARENT` bleibt am Pfadanfang vorrangig.
+
+Der Rückweg setzt ein vorhandenes Strukturelement voraus. Auch bei
+`LEFT EXPAND` oder einem fehlenden Listenindex darf kein Wert des Besitzers
+über ein fehlendes Kind sichtbar werden. Die Zeileninspektion bleibt davon
+unabhängig. Bei vorhandenen Elementen beziehen sich `occurrence(column)` und
+`sourceValue(column)` direkter Originalwerte auf den erreichten Besitzerpfad.
+Die Navigation erfordert keine zusätzliche Abfrage pro Zeile.
+
+Die Erweiterungen sind additiv in IQL 2. Öffentliche Java-Signaturen,
+Diagnosecodes, Compilerregeln, Store-Format und Projektionsversion 4
+bleiben unverändert.
+
 ### Bestandsstatistiken
 
 SHOW CLASSES WITH COUNTS verbindet die Typzählung mit den im Transferplan

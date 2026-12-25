@@ -69,6 +69,10 @@ LEFT EXPAND i->details AS d AT pos
 Für jedes vorhandene Element liefern beide Wege denselben Code. Bleibt die
 Expansion leer, behält `i->code` seinen Wert. `d->PARENT->code` liefert dann
 NULL ohne Zellherkunft. Dasselbe gilt für eine fehlende Listenposition.
+Bei einer Expansion ohne Treffer ist der Besitzer über `d` unerreichbar.
+`DEFINED(d->PARENT->code)` ergibt dann UNKNOWN. Bei einer fehlenden
+Listenposition ergibt `DEFINED(i->details[3]->PARENT->code)` dagegen
+FALSE, weil die Position selbst fehlt.
 Bei einer Projektionsview ist der Besitzer das tatsächliche Objekt, in dem
 die Struktur eingebettet ist.
 

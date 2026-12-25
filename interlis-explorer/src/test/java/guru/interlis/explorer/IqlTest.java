@@ -1438,6 +1438,43 @@ class IqlTest {
     }
 
     @Test
+    void limitsAndCancelsOwnerPathsWithoutLosingTheOuterAlias() throws Exception {
+        var plan = plan("Reference24");
+        for (var query : List.of(
+                "SELECT i" + "->details[1]->PARENT".repeat(8) + "->count FROM Item i",
+                "SELECT * FROM Item i WHERE " + "EXISTS(details[".repeat(17) + "PARENT == i" + "])".repeat(17))) {
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+            assertEquals(Iql.Code.LIMIT, error.code(), query);
+            assertTrue(error.start() > 0 && error.start() < error.end() && error.end() <= query.length());
+        }
+
+        var file = load(plan, "structures-and-link.xtf");
+        String query = """
+                SELECT TID(PARENT) FROM Item AS PARENT
+                WHERE EXISTS(details[THIS->PARENT == PARENT AND label == "first"])
+                """;
+        try (var store = DuckDbStore.openReadOnly(file, plan)) {
+            assertThrows(OperationCancelledException.class, () -> store.query(query, QueryOptions.defaults(), () -> true));
+            try (var rows = store.query(query, QueryOptions.defaults(), RUN)) {
+                assertTrue(rows.next());
+                assertEquals("i1", rows.getString(0));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    void aFilteredOutChildHasNoReachableOwnerEvenWhenItsListIsPresent() throws Exception {
+        var plan = plan("Reference24");
+        var file = load(plan, "structures-and-link.xtf");
+        assertEquals(List.of("i1"), values(file, plan, """
+                SELECT TID(i) FROM Item i LEFT EXPAND details[PARENT->count > 5] AS d
+                WHERE (d->PARENT == i) IS UNKNOWN AND DEFINED(d->PARENT->count) IS UNKNOWN
+                  AND i->count == 5 AND ELEMENT_COUNT(i->details) == 2
+                """));
+    }
+
+    @Test
     void reopensAndExportsTheOriginalXtf23Profile() throws Exception {
         var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
         var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili")));
@@ -2180,6 +2217,10 @@ class IqlTest {
                         """));
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
             var queries = new ExplorerQueries(store);
+            assertEquals(List.of(List.of("p1")), execute(queries, """
+                    SELECT TID(p) FROM Parent p EXPAND p->items AS i
+                    WHERE p IS OF ONLY Child AND i->parent == p AND i->details->owner == p
+                    """).rows());
             assertEquals(List.of(List.of("2", "1")), execute(queries, """
                     SELECT COUNT(*) - COUNT(INTERLIS.objectCount(subject)),
                            COUNT_IF(INTERLIS.objectCount(subject[title == "missing"]) == 0) FROM Parent
