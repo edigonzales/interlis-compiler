@@ -21,5 +21,5 @@ Das Modell `Base` kompiliert ohne Meldungen mit Exitcode 0.
 
 - [Dokumentationsübersicht](docs/README.md) und [Language Server](https://github.com/edigonzales/interlis-language-server)
 - [Compiler](docs/usage/compiler.md) und [Validator](https://github.com/edigonzales/interlis-validator/blob/main/docs/usage/validator.md)
-- [Java SDK](docs/usage/sdk.md)
+- [Java SDK](docs/usage/sdk.md) und [Browsercompiler](https://github.com/edigonzales/interlis-web)
 - [Build](docs/development/build.md) und [Tests](docs/development/testing.md)

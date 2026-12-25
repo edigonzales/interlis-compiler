@@ -1,6 +1,6 @@
 # Build und Toolchains
 
-Der Gradle-Wrapper baut alle JVM-Module und die portablen Backends.
+Der Gradle-Wrapper baut die JVM-Module und Distributionen.
 Setze `JAVA_HOME` auf ein Java-25-JDK. Unter Windows verwende `gradlew.bat`.
 
 ```sh
@@ -98,32 +98,6 @@ Desktopprüfungen. [Packaging](../../packaging/README.md) ordnet die Paketquelle
 
 ## Portable Backends
 
-Verwende Node.js 24.22.0 und setze `INTERLIS_NODE` auf das absolute
-Executable. Installiere die gepinnten Abhängigkeiten des Browserpakets mit
-`npm ci` in `interlis-wasm-teavm`. GraalVM Web Image benötigt zusätzlich
-`GRAALVM_HOME` mit SVM-Wasm und `BINARYEN_HOME` mit `bin/wasm-opt`.
-Die [Freigabeprüfung](release.md#plattformen-und-ablauf) beschreibt die CI-Jobs
-und die Prüfungen vor einer Browserveröffentlichung.
-
-```sh
-export INTERLIS_NODE=/absolute/node-24.22.0/bin/node
-export PATH="$(dirname "$INTERLIS_NODE"):$PATH"
-npm ci --prefix interlis-wasm-teavm
-./gradlew "-PnodeExecutable=$INTERLIS_NODE" \
-  :interlis-wasm-teavm:teavmJsTest :interlis-wasm-teavm:teavmWasmTest \
-  :interlis-wasm-teavm:browserClientTest
-```
-
-TeaVM und Web Image verwenden die Laufzeit ihrer direkten Gradle-Projektabhängigkeiten.
-Der Browserharness übernimmt die Versionsangaben der modularen Compiler-CLI.
-
-- `:interlis-wasm-teavm:buildWasmGC` erzeugt die WasmGC-Dateien.
-- `:interlis-wasm-teavm:prepareBrowserHarness` baut das Browserpaket.
-- `:interlis-wasm-teavm:browserSmoke` prüft dieses Paket mit Chromium.
-  `:interlis-wasm-teavm:browserCheck` prüft zusätzlich Firefox und Playwright-WebKit.
-- `:interlis-wasm-teavm:safariSmoke` startet die Probe mit installiertem Safari.
-- `:interlis-wasm-webimage:webImageSmoke` prüft das experimentelle Web-Image-Backend.
-
-Installiere für Browserproben den entsprechenden gepinnten Playwright-Browser,
-beispielsweise mit `npm exec -- playwright install chromium` in
-`interlis-wasm-teavm`.
+[INTERLIS Web](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) baut und prüft die
+Bridge und beide Backends. Für lokale SDK-Änderungen verwende in dessen
+Checkout `./gradlew --include-build ../interlis-java check`.

@@ -287,4 +287,4 @@ Weitere Einstellungen für [Diagnosen](cli.md#diagnosen-und-farbe),
 
 Für eingebettete Anwendungen steht das [Java SDK](sdk.md#compiler) zur
 Verfügung. Der [Sprachserver](https://github.com/edigonzales/interlis-language-server/blob/main/docs/usage/lsp.md), die [Modellprüfung am Desktop](desktop.md)
-und der [Browserclient](browser.md) verwenden denselben Compiler.
+und der [Browserclient](https://github.com/edigonzales/interlis-web/blob/main/docs/usage/browser.md) verwenden denselben Compiler.

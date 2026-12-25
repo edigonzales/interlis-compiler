@@ -9,7 +9,6 @@ für jede betroffene Fläche separat.
 - Öffentliche Java-SDK-API
 - Diagnosekatalog
 - Bridge-Protokoll
-- Browser-Buildmanifest
 - Unterstützte INTERLIS-Sprachprofile
 - Quelltextformatierung
 - Diagrammschema
@@ -42,10 +41,8 @@ Linux führt zusätzlich `check`, `compilerZipChecksum`, die
 [Tests der Snapshot-Prüfung](testing.md#direkte-prüfungen), die Compiler Test
 Suite aus. Windows prüft gezielt CLI und Repository.
 
-Der Portable-Job prüft die erzeugten TeaVM-JS- und WasmGC-Artefakte mit Node
-und Chromium. Dazu gehören Client, Worker, Diagrammprojektion und die
-Validator-WasmGC-Probe. Für eine Browserveröffentlichung werden die
-zugesagten Browser mit den tatsächlichen Browserartefakten geprüft.
+Die [Web-CI](https://github.com/edigonzales/interlis-web/actions/workflows/ci.yml)
+prüft die veröffentlichten Snapshots unabhängig mit TeaVM und Chromium.
 
 ## Veröffentlichung
 
@@ -53,8 +50,8 @@ Compiler-Artefakte werden ausschliesslich als Maven-Snapshots über die
 CI auf `main` veröffentlicht. Dafür werden keine GitHub-Releases oder
 Versionstags erstellt.
 
-Nur ein Push auf `main` mit erfolgreichen Jobs für Linux, Windows
-und die portablen Backends löst die Veröffentlichung aus. Fehlt ein Runner,
+Nur ein Push auf `main` mit erfolgreichen Jobs für Linux und Windows
+löst die Veröffentlichung aus. Fehlt ein Runner,
 wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
 ohne Veröffentlichung.
 

@@ -60,10 +60,8 @@ prüfen tatsächliche Schreibverbote des Betriebssystems.
   Installer erscheint und sich regulär schliessen lässt. Halte Betriebssystem,
   Dateimanager, Commit und allfällige Startbeschränkungen fest.
 
-- Die [Buildanleitung](build.md#portable-backends) zeigt die Node-Smokes für die
-  erzeugten JS-/WasmGC-Artefakte. Der Portable-CI-Job führt `browserSmoke`
-  und `validationBrowserSmoke` mit Chromium aus. Die Validatorprobe
-  kompiliert ihr Modell und prüft neutrale Transferwerte im WasmGC-Artefakt.
+- Die [Web-Tests](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) prüfen JS und WasmGC mit Node,
+  den Worker und die separate Validatorprobe mit Chromium.
 
 ## Testinhalte
 

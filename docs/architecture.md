@@ -24,11 +24,12 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-csv` | transfer, model | Modellgebundener CSV-Reader für ein flaches Klassenformat |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
-| `interlis-wasm-bridge` | workspace, compiler, projection, model | Gemeinsames JSON-Protokoll und Sitzungen |
 
-Gradle baut alle JVM-Module. TeaVM und Web Image beziehen ihre
-Laufzeitclosure aus direkten Gradle-Projektabhängigkeiten. Der Browserharness prüft den Compiler und zeigt Diagramm-DTOs.
-Der produktive Renderer liegt im Repository der VS-Code-Extension.
+[INTERLIS Web](https://github.com/edigonzales/interlis-web) bezieht das Compiler-SDK und die
+Diagrammverträge über Maven. Dort liegen die Bridge, TeaVM, GraalVM Web Image
+und die Browserprüfungen einschliesslich der separaten Validatorprobe.
+Der Browserclient zeigt Diagrammdaten als JSON. Der produktive Renderer
+liegt im Repository der VS-Code-Extension.
 
 Der [INTERLIS Object Explorer](https://github.com/edigonzales/interlis-explorer)
 bezieht das Compiler-SDK über Maven. Seine IQL-Auswertung verwendet den
@@ -55,8 +56,6 @@ seinen lokalen Validierungsplan aus ihrem Transferplan.
 
 Der [Validator](https://github.com/edigonzales/interlis-validator) bindet seinen Regelplan an denselben Schema-Snapshot.
 Die [Host- und Funktionsmodule](https://github.com/edigonzales/interlis-validator/blob/main/docs/architecture.md) sowie die CLI liegen dort.
-Die TeaVM-Prüfung nutzt ausschliesslich für die lokale Validierungsprobe den
-veröffentlichten Prüfkern mit den hiesigen Modell- und Transfermodulen.
 
 ## Quellen, Identitäten und Zustände
 

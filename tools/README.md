@@ -4,8 +4,7 @@
 
 Gradle baut die Distributionen und Paketprüfungen. Die
 [Buildanleitung](../docs/development/build.md) nennt Aufgaben und Ausgaben.
-`release/verify-snapshot.cjs` und `release/browser-manifest.cjs` sind
-interne Helfer des Snapshot-Workflows und Browserbuilds.
+`release/verify-snapshot.cjs` prüft die veröffentlichten Compiler-Archive.
 
 ## Prozessprüfungen
 

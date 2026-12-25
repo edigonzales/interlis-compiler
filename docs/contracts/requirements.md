@@ -32,7 +32,7 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 | <a id="nfr-006"></a>`NFR-006` | Unicode, CRLF, Kommentare und Quellpositionen MÜSSEN verlustfrei und versionsbezogen behandelt werden. | [Vertrag](../architecture.md) | UTF-16-/Codepoint-/Zeilenmatrix mit Emojis und Umlauten. |
 | <a id="nfr-007"></a>`NFR-007` | Diagnostik und Projektionen MÜSSEN ohne localeabhängige Zahlen-/Sortierunterschiede erzeugt werden. | [Vertrag](../architecture.md) | Tests mit verschiedenen JVM-Locale-/Timezone-Einstellungen. |
 | <a id="nfr-008"></a>`NFR-008` | Öffentliche Resultate MÜSSEN Nullfreiheit, Reihenfolge und Lebensdauer dokumentieren. | [Vertrag](../architecture.md) | API-Vertragstests und Register. |
-| <a id="nfr-009"></a>`NFR-009` | Der Build MUSS mit gepinnten Werkzeugen reproduzierbar ausführbar sein. Der Gradle-Wrapper baut JVM-Produkte und die portablen Backends. | [Vertrag](../development/build.md) | Frischer Checkout, gepinnte Toolchain und dokumentierte Kommandos. |
+| <a id="nfr-009"></a>`NFR-009` | Der Build MUSS mit gepinnten Werkzeugen reproduzierbar ausführbar sein. JVM-Produkte und portable Backends verwenden den Gradle-Wrapper ihres jeweiligen Repositorys. | [Vertrag](../development/build.md) | Frischer Checkout, gepinnte Toolchain und dokumentierte Kommandos. |
 | <a id="nfr-010"></a>`NFR-010` | Der Kern MUSS unabhängig von einer laufenden Serverinfrastruktur verwendbar sein. | [Vertrag](../architecture.md) | Lokale Bibliotheks-/CLI-Ausführung ohne Spring, Datenbank oder Container. |
 | <a id="nfr-012"></a>`NFR-012` | Abhängigkeiten und technische Neuerungen MÜSSEN einen tatsächlichen aktuellen Nutzen haben. | [Vertrag](../architecture.md) | Kurzer Zweck je Dependency; kein Framework nur für künftige Eventualitäten. |
 
@@ -55,7 +55,7 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 
 | ID | Anforderung | Fachvertrag | Prüfhinweis |
 |---|---|---|---|
-| <a id="build-001"></a>`BUILD-001` | Der Gradle-Wrapper MUSS der Einstieg für JVM-Build, Distributionen und portable Backends sein. | [Vertrag](../development/build.md) | Frischer Checkout baut ohne Maven/Ant-Installation. |
+| <a id="build-001"></a>`BUILD-001` | Der Gradle-Wrapper MUSS der Einstieg für JVM-Build und Distributionen sein. | [Vertrag](../development/build.md) | Frischer Checkout baut ohne Maven/Ant-Installation. |
 | <a id="build-002"></a>`BUILD-002` | JDK 25 und feste verifizierte Versionen MÜSSEN dokumentiert sein. | [Vertrag](../development/build.md) | Versionen-/Wrapper-/Dependencyreport. |
 | <a id="build-003"></a>`BUILD-003` | Teilprojekte MÜSSEN dem azyklischen fachlichen Modulgraph entsprechen. | [Vertrag](../development/build.md) | Dependencytest, keine impliziten Zwischen-JAR-Kopien. |
 | <a id="build-004"></a>`BUILD-004` | Buildlogik MUSS klein und sichtbar bleiben; Projektzugriffe in `afterEvaluate` sind zu vermeiden. | [Vertrag](../development/build.md) | Konfiguration ist deklarativ, Taskabhängigkeiten explizit. |
@@ -226,26 +226,7 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 
 ## WASM
 
-| ID | Anforderung | Fachvertrag | Prüfhinweis |
-|---|---|---|---|
-| <a id="wasm-001"></a>`WASM-001` | Der portable Kern MUSS denselben fachlichen Java-Quellcode auf JVM und TeaVM verwenden. | [Vertrag](bridge-protocol.md) | Gemeinsame Module, keine zweite INTERLIS-Semantik in JavaScript. |
-| <a id="wasm-002"></a>`WASM-002` | Der vorhandene Syntaxversuch MUSS unter Gradle reproduziert werden. | [Vertrag](bridge-protocol.md) | Direkter Gradle-Build und native Tests der erzeugten Runtime. |
-| <a id="wasm-003"></a>`WASM-003` | TeaVM-/Web-Image-Annotationen und Laufzeittypen DÜRFEN nicht in Modell-, Syntax- oder Semantik-APIs gelangen. | [Vertrag](bridge-protocol.md) | Abhängigkeits-/Importprüfung. |
-| <a id="wasm-004"></a>`WASM-004` | Sprache und verwendete JDK-APIs MÜSSEN getrennt auf Portabilität geprüft werden. | [Vertrag](bridge-protocol.md) | Gezielte Sprach- und Laufzeitregressionen mit den tatsächlich generierten Artefakten. |
-| <a id="wasm-005"></a>`WASM-005` | Der portable Compiler MUSS eine echte semantische Strecke mit Imports, Vererbung, Domäne, Constraint und Fehlerzustand portieren. | [Vertrag](bridge-protocol.md) | Direkte JVM-Prüfungen und gezielte JS-/WasmGC-Assertions an öffentlichen Ergebnissen. |
-| <a id="wasm-006"></a>`WASM-006` | Vor einer Browserveröffentlichung MUSS die Integration mit Worker und Browserclient in den zugesagten Browsern geprüft werden. Die reguläre CI führt die kleine Integration in Chromium aus. | [Vertrag](bridge-protocol.md) | Echte Browserlaufzeit und protokollierte Version. Node liefert einen separaten Laufzeitnachweis. |
-| <a id="wasm-007"></a>`WASM-007` | Ein realer GraalVM-Web-Image-Vergleich MUSS vor der endgültigen Adapterentscheidung versucht und dokumentiert werden. | [Vertrag](bridge-protocol.md) | Build-/Laufresultat oder reproduzierbarer konkret belegter Blocker. |
-| <a id="wasm-008"></a>`WASM-008` | Das Browserprotokoll MUSS versioniert sein und grosse Zahlen, Revisionen und IDs verlustfrei übertragen. | [Vertrag](bridge-protocol.md) | Grenzwerte jenseits 2^53, Dezimalskalen, Unicode und JSON-Roundtrip. |
-| <a id="wasm-009"></a>`WASM-009` | Browser-Sitzungen MÜSSEN Änderungen, Analysen, Abfragen, Snapshotfreigabe und Schliessen unterstützen. | [Vertrag](bridge-protocol.md) | Durchgängige Mehrdatei-Editfolge im Worker. |
-| <a id="wasm-010"></a>`WASM-010` | Lange Analysen DÜRFEN den UI-Hauptthread nicht belegen. | [Vertrag](bridge-protocol.md) | Standardclient führt Compiler in eigenem Worker aus. |
-| <a id="wasm-011"></a>`WASM-011` | Abbruch und veraltete Antworten MÜSSEN mit dem tatsächlichen Ausführungsmodell vereinbar sein. | [Vertrag](bridge-protocol.md) | Laufender Worker kann beendet und aus Hostzustand neu aufgebaut werden. |
-| <a id="wasm-012"></a>`WASM-012` | Wasm und zugehörige Runtime-/Loaderdateien MÜSSEN zusammen versioniert ausgeliefert werden. | [Vertrag](bridge-protocol.md) | Frische Installation benötigt keine zufällig vorhandene alte Runtime. |
-| <a id="wasm-013"></a>`WASM-013` | Wasm-/JS-/JVM-Vergleiche MÜSSEN denselben Eingabestand und dieselben Optionen verwenden. | [Vertrag](bridge-protocol.md) | Bei einem direkten Vergleich dieselben Quellen und Compileroptionen verwenden. Die Backends beziehen ihre JVM-Laufzeitclosure über Gradle-Projektabhängigkeiten. |
-| <a id="wasm-014"></a>`WASM-014` | Kein Ziel DARF bei fehlender Verbraucherfähigkeit gültige Sprachelemente stillschweigend weglassen. | [Vertrag](bridge-protocol.md) | Typisierte Unsupported-Projektionsresultate. |
-| <a id="wasm-015"></a>`WASM-015` | Langzeitsitzungen MÜSSEN begrenzte Snapshot-/Cachehaltung und explizite Freigabe besitzen. | [Vertrag](bridge-protocol.md) | Wiederholte Edits mit begrenztem Speicherwachstum. |
-| <a id="wasm-016"></a>`WASM-016` | Native Image, Web Image und GraalWasm MÜSSEN in Code und Dokumentation korrekt unterschieden werden. | [Vertrag](bridge-protocol.md) | Benannte Tasks/Artefakte bezeichnen ihr reales Ziel. |
-| <a id="wasm-017"></a>`WASM-017` | Browser-Repositoryauflösung MUSS im Host liegen; der Kern erhält Quellen und Bindungen. | [Vertrag](bridge-protocol.md) | Compilerfixture funktioniert ohne Netzberechtigung. |
-| <a id="wasm-018"></a>`WASM-018` | Performanceaussagen MÜSSEN als Messungen, Ziele oder offene Hypothesen gekennzeichnet sein. | [Vertrag](bridge-protocol.md) | Rohdaten, Hardware-/Runtimeversion und Messmethode für jede veröffentlichte Zahl. |
+[Anforderungen WASM-001 bis WASM-018](https://github.com/edigonzales/interlis-web/blob/main/docs/contracts/requirements.md) gehören zu INTERLIS Web.
 
 ## VIZ
 
@@ -298,8 +279,8 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 | <a id="test-004"></a>`TEST-004` | Akzeptanz-/Ablehnungstests MÜSSEN durch semantische Vergleiche ergänzt werden. | [Vertrag](../development/testing.md) | Typ-, Bindungs-, Reihenfolge- und Constraint-Goldens. |
 | <a id="test-005"></a>`TEST-005` | Das endgültige Compiler-Gate MUSS vollständige Prüfung der angeforderten Root-Closure verlangen. Teilweise erkannte Syntax darf kein Erfolgsschema erzeugen. | [Vertrag](../development/testing.md) | Negativtests für Recovery und unvollständige Abdeckung. |
 | <a id="test-006"></a>`TEST-006` | Der inkrementelle Stand MUSS nach jeder relevanten Editierfolge dem frischen Lauf auf denselben Quellen entsprechen. | [Vertrag](../development/testing.md) | Deterministische Editiersequenzen und normalisierter Ergebnisvergleich. |
-| <a id="test-007"></a>`TEST-007` | Die portable Strecke MUSS die tatsächlich erzeugten JS- und WasmGC-Artefakte ausführen und laufzeitspezifische Risiken prüfen. | [Vertrag](../development/testing.md) | Direkte Node-Tests prüfen unter anderem exakte Zahlen, Quellbereiche, Revisionen und Fehlererholung. |
-| <a id="test-008"></a>`TEST-008` | Browserunterstützung DARF nur für tatsächlich getestete Browser-/Versionenkombinationen behauptet werden. | [Vertrag](../development/release.md#plattformen-und-ablauf) | Realer Browser-/Workerlauf mit protokollierter Browser- und Laufzeitversion. |
+| <a id="test-007"></a>`TEST-007` | Die portable Strecke MUSS die tatsächlich erzeugten JS- und WasmGC-Artefakte ausführen und laufzeitspezifische Risiken prüfen. | [Vertrag](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) | Direkte Node-Tests prüfen unter anderem exakte Zahlen, Quellbereiche, Revisionen und Fehlererholung. |
+| <a id="test-008"></a>`TEST-008` | Browserunterstützung DARF nur für tatsächlich getestete Browser-/Versionenkombinationen behauptet werden. | [Vertrag](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) | Realer Browser-/Workerlauf mit protokollierter Browser- und Laufzeitversion. |
 | <a id="test-009"></a>`TEST-009` | Fuzz- und Negativtests MÜSSEN begrenzte Laufzeit, Speicher und Ausgabe besitzen; Hänger und interne Defekte werden als Fehler klassifiziert. | [Vertrag](../development/testing.md) | Reproduzierbare Seeds und kontrollierte Ressourcenlimits. |
 | <a id="test-010"></a>`TEST-010` | Benchmarkresultate MÜSSEN Hardware, Laufzeit, Eingaben, Optionen, Warmup und Messmethode nennen. | [Vertrag](../development/testing.md) | Versionierter Messbericht, ohne aus kleinen Beispielen abgeleitete Produktionszusagen. |
 | <a id="test-011"></a>`TEST-011` | Bekannte Abweichungen MÜSSEN einzeln begründet, einem Verantwortlichen beziehungsweise Issue und einem Umfang zugeordnet sein. | [Vertrag](../development/testing.md) | Überprüfter Baselineeintrag; kein automatisches Umwandeln aller FAILs in XFAIL. |
@@ -323,14 +304,14 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 |---|---|---|---|
 | <a id="adr-001"></a>`ADR-001` | Monorepo `interlis-java`, Namespace `guru.interlis` | [Vertrag](../architecture.md) | expliziter Produkt-/Namensentscheidung |
 | <a id="adr-002"></a>`ADR-002` | Java 25 ohne Preview | [Vertrag](../architecture.md) | nachgewiesener Zielplattformblockade mit Variantenvergleich |
-| <a id="adr-003"></a>`ADR-003` | Der Gradle-Wrapper baut JVM-Produkte und beide Wasm-Backends. | [Vertrag](../development/build.md) | Teilprojektabhängigkeiten und normale Gradle-Aufgaben |
+| <a id="adr-003"></a>`ADR-003` | Die Wrapper in interlis-java und interlis-web bauen JVM-Produkte und beide Wasm-Backends. | [Vertrag](../development/build.md) | Teilprojektabhängigkeiten und normale Gradle-Aufgaben |
 | <a id="adr-004"></a>`ADR-004` | ANTLR 4 als interne Syntaxbasis | [Vertrag](../architecture.md) | gemessenem Recovery-/Performanceproblem mit überprüftem Alternativparser |
 | <a id="adr-005"></a>`ADR-005` | SyntaxSnapshot, AnalysisSnapshot und CompiledSchema | [Vertrag](../architecture.md) | Änderung muss alle drei Nutzungskategorien erhalten |
 | <a id="adr-006"></a>`ADR-006` | Immutable veröffentlichte Graphen, Builder intern | [Vertrag](../architecture.md) | belegtem Problem mit gleichwertigem Zustandsvertrag |
 | <a id="adr-007"></a>`ADR-007` | CompiledSchema-Interface im model, interne finale Engineimplementierung | [Vertrag](../architecture.md) | neuem öffentlichen Vertragsbedarf |
 | <a id="adr-008"></a>`ADR-008` | Hostbeschaffung ausserhalb des Compilers | [Vertrag](../architecture.md) | keine Ausnahme ohne explizite neue Hostgrenze |
 | <a id="adr-009"></a>`ADR-009` | Diagnosen als Daten, Betriebsereignisse separat | [Vertrag](../architecture.md) | Schemaevolution mit Migration |
-| <a id="adr-010"></a>`ADR-010` | TeaVM unverändert gepinnt weiterführen, Web Image real vergleichen | [Vertrag](../architecture.md) | Vergleich der tatsächlich ausgeführten Backends. Änderungen brauchen einen eigenen Auftrag. |
+| <a id="adr-010"></a>`ADR-010` | TeaVM unverändert gepinnt weiterführen, Web Image real vergleichen | [Vertrag](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) | Vergleich der tatsächlich ausgeführten Backends. Änderungen brauchen einen eigenen Auftrag. |
 | <a id="adr-011"></a>`ADR-011` | ganze geänderte Datei zuerst neu parsen, Semantikcache graduell verfeinern | [Vertrag](../architecture.md) | gemessenen Engpässen oder Editoranforderung |
 | <a id="adr-012"></a>`ADR-012` | neutrale Diagrammprojektion und vorhandene Renderer | [Vertrag](../architecture.md) | konkretem Rendering-/Interaktionsbedarf |
 | <a id="adr-013"></a>`ADR-013` | Unveränderliche Transfer- und Validierungspläne | [Vertrag](transfer-and-validation.md) | fachlicher neuer Verbraucheranforderung |

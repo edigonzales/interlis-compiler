@@ -26,15 +26,6 @@ configure(subprojects.findAll { it.file('src/main/java/module-info.java').isFile
     testing.suites.test.useJUnitJupiter(libs.versions.junit.get())
 }
 
-def nodeExecutable = providers.gradleProperty('nodeExecutable').orElse('node')
-tasks.register('checkNodeRuntime') {
-    group = 'verification'
-    doLast {
-        def actual = providers.exec { commandLine nodeExecutable.get(), '--version' }.standardOutput.asText.get().trim()
-        def expected = "v${providers.gradleProperty('nodeVersion').get()}"
-        if(actual != expected) throw new GradleException("Node ${expected} required; select -PnodeExecutable=/absolute/node")
-    }
-}
 subprojects { sub ->
     sub.plugins.withId('java') { rootProject.tasks.named('check') { dependsOn "${sub.path}:check" } }
 }

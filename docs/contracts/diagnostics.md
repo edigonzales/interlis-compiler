@@ -153,7 +153,7 @@ sie absolute Pfade. HTTP-Quellen zeigen die bereinigte Adresse.
 Diagnosecodes, -identitäten und vollständige Quellenidentitäten stehen
 in den strukturierten Schnittstellen. Externe Sprachreferenzprozesse bleiben eigenständige Tests.
 
-`JsonDiagnosticWriter.write(List<Diagnostic> diagnostics, DiagnosticLanguage language)` liegt im selben CLI-Adapter und liefert ein JSON-Array ohne IO. Der Komfortaufruf `write(List<Diagnostic>)` verwendet EN. Nullfreie Eingaben, immutable kanonische Werte und ihre Listenreihenfolge bleiben erhalten; Strings werden korrekt escaped, Severity und Codes bleiben maschinenlesbar, exakte Zahlen behalten ihre bestehende Stringkodierung. CLI-Ergebnisobjekt und Streams regelt [CLI-Vertrag](../usage/cli.md). Die fachliche Klassifikation entspricht dem [WASM-Vertrag](bridge-protocol.md); dessen Protokoll wird nicht umbenannt.
+`JsonDiagnosticWriter.write(List<Diagnostic> diagnostics, DiagnosticLanguage language)` liegt im selben CLI-Adapter und liefert ein JSON-Array ohne IO. Der Komfortaufruf `write(List<Diagnostic>)` verwendet EN. Nullfreie Eingaben, immutable kanonische Werte und ihre Listenreihenfolge bleiben erhalten; Strings werden korrekt escaped, Severity und Codes bleiben maschinenlesbar, exakte Zahlen behalten ihre bestehende Stringkodierung. CLI-Ergebnisobjekt und Streams regelt [CLI-Vertrag](../usage/cli.md). Die fachliche Klassifikation entspricht dem [WASM-Vertrag](https://github.com/edigonzales/interlis-web/blob/main/docs/contracts/bridge-protocol.md); dessen Protokoll wird nicht umbenannt.
 
 `QuickFixProvider.suggest(DiagnosticId id, AnalysisSnapshot snapshot)` liegt ausserhalb der Foundation. Es erzeugt versionierte Vorschläge und keine sofortigen Änderungen. Eine tatsächliche Anwendung prüft alle betroffenen Dokumentrevisionen. Der Diagnosekern darf keine LSP-Klassen oder beliebige ausführbare Closures in ein Diagnoseobjekt aufnehmen.
 
@@ -292,7 +292,7 @@ Die kleine Bibliothek implementiert weder einen Kubernetes-Client noch einen eig
 
 Der Browseradapter liefert Diagnosen als DTOs. Optionale Betriebsereignisse können über einen Callback oder gesammelt im Ergebnis übertragen werden. Dieser Kanal muss eine definierte Begrenzung haben. Der Compilerkern darf kein `console.log` als vertragliche Diagnoseausgabe verwenden.
 
-Revisionen und andere 64-Bit-Werte werden entsprechend dem [WASM-Protokoll](bridge-protocol.md) verlustfrei codiert. Betriebsereignisse und fachliche Ergebnisse erhalten jeweils ihre eigene Schemanummer. Ein neuer optionaler Betriebswert darf die fachliche Kompatibilität nicht brechen.
+Revisionen und andere 64-Bit-Werte werden entsprechend dem [WASM-Protokoll](https://github.com/edigonzales/interlis-web/blob/main/docs/contracts/bridge-protocol.md) verlustfrei codiert. Betriebsereignisse und fachliche Ergebnisse erhalten jeweils ihre eigene Schemanummer. Ein neuer optionaler Betriebswert darf die fachliche Kompatibilität nicht brechen.
 
 <a id="konkrete-szenarien-und-vertragstests"></a>
 ## Konkrete Szenarien und Vertragstests

@@ -107,7 +107,7 @@ Aufzählung, `DOMAIN_REFERENCE` einen Alias. Die Angabe bleibt bei
 ausgeblendeten Typtexten und gekürzten Wertelisten erhalten. Ältere
 DiagramDocument-1.0-Nachrichten können das Feld auslassen.
 
-Kardinalitäten werden als `minimum`-Dezimalstring und `maximum` als getaggte Variante `bounded(value)` oder `unbounded` serialisiert. Dadurch gibt es weder `-1` als verstecktes Unendlich noch Rundungsverlust bei grossen Werten. Anzeigeformen wie `0..*` erzeugt ein gemeinsamer Formatter. Fachlich genaue Dezimalwerte folgen dem Wire-Vertrag aus [Bridge-Vertrag](bridge-protocol.md).
+Kardinalitäten werden als `minimum`-Dezimalstring und `maximum` als getaggte Variante `bounded(value)` oder `unbounded` serialisiert. Dadurch gibt es weder `-1` als verstecktes Unendlich noch Rundungsverlust bei grossen Werten. Anzeigeformen wie `0..*` erzeugt ein gemeinsamer Formatter. Fachlich genaue Dezimalwerte folgen dem Wire-Vertrag aus [Bridge-Vertrag](https://github.com/edigonzales/interlis-web/blob/main/docs/contracts/bridge-protocol.md).
 
 <a id="invarianten"></a>
 ### Invarianten

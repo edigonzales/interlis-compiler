@@ -66,7 +66,7 @@ Die Javadoc der jeweiligen Module beschreibt Signaturen und Packageexports.
 | Öffentliche Java-API | `0.23` | Öffentliche Packages und Typen von `guru.interlis` |
 | Diagnosekatalog | `interlis-diagnostics/v4` | Stabile Diagnosecodes und typisierte Argumente |
 | Bridge | `interlis.compiler/3.1` | Nachrichtenhülle, Ergebnisse und Abfragen |
-| Browser-Buildmanifest | `4.0` | Produktversionen, Commit und Ressourcen des Browserpakets |
+| [Browser-Buildmanifest](https://github.com/edigonzales/interlis-web/blob/main/docs/contracts/bridge-protocol.md#laufzeitprüfungen) | `4.0` | Produktversionen, Web- und CLI-Commit und Ressourcen des Browserpakets |
 | Quellformatierung | `2.0` | Formatierungsoptionen und Ergebnisvertrag |
 | Diagramm und Diagrammoptionen | `1.0` | Diagrammstruktur, Identitäten und Optionsschema |
 | Sprachprofile | INTERLIS 2.3 und 2.4 | [Geltende Sprachauslegung](../contracts/norm-decisions.md) |

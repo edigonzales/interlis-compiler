@@ -40,14 +40,14 @@
   Die Prüfliste steht in der [Freigabeprüfung](docs/development/release.md#vertragsversionen).
 
 Der Core besitzt die Diagrammprojektion und ihren Wire-Vertrag. Die
-VS-Code-Extension besitzt Sprotty, ELK, View-State und Bildexport. Fachliche
-Portable-Tests prüfen echte Compiler- und Workerantworten. Darstellungstests
+VS-Code-Extension besitzt Sprotty, ELK, View-State und Bildexport. Die [Web-Tests](https://github.com/edigonzales/interlis-web)
+prüfen echte Compiler- und Workerantworten. Darstellungstests
 liegen bei der Extension.
 
 ## Buildphilosophie
 
 - Nutze den [Gradle-Wrapper mit Java 25](docs/development/build.md) für
-  JVM-Produkte, Distributionen und portable Backends. Gradle-Teilprojekte
+  JVM-Produkte und Distributionen. Gradle-Teilprojekte
   deklarieren ihre direkten Abhängigkeiten. JPMS-Deskriptoren definieren die
   Modulgrenzen. Der [Language Server](https://github.com/edigonzales/interlis-language-server) ist ein externer SDK-Verbraucher.
   Die Plattform-ZIPs des Compilers enthalten eine
@@ -75,7 +75,7 @@ liegen bei der Extension.
 - JSON als Produktprotokoll, fachliches Golden, Abhängigkeits-Lock oder notwendiges
   Buildmanifest ist kein Testkatalog. Produkt- und Buildintegrität bleiben erhalten.
 - Sprachsemantik und öffentliche Schemaergebnisse werden umfassend auf der JVM
-  geprüft. JS/WasmGC prüfen die echten generierten Laufzeiten mit wenigen
+  geprüft. Im Web-Repository prüfen JS/WasmGC die echten generierten Laufzeiten mit wenigen
   aussagekräftigen Integrationsfällen und gezielten Backendregressionen. Keine
   pauschale Duplizierung der gesamten Sprachtestsuite über alle Laufzeiten.
 - Wähle die kleinste ausreichende Testauswahl für eine Änderung. Breite
