@@ -15,10 +15,9 @@ prüfen tatsächliche Schreibverbote des Betriebssystems.
 - `./gradlew :interlis-compiler:test --tests '*SyntaxContractTest'` wählt eine
   JUnit-Klasse. `--tests '*SyntaxContractTest.rejectsTrailingContentAndUnsupportedVersion'`
   wählt eine Methode.
-- `./gradlew packageTest` prüft die entpackten CLI- und SDK-Pakete, die
-  SDK-Beispiele und den installierten LSP-Prozess. Die Compiler-Anwendung
+- `./gradlew packageTest` prüft die entpackten CLI- und SDK-Pakete und die
+  SDK-Beispiele. Die Compiler-Anwendung
   muss ohne System-Java die erwartete Version und den Git-Commit melden.
-  Der LSP-Check braucht Node.
 - `node --test tools/release/verify-snapshot.test.cjs` prüft die Zuordnung
   der Maven-Classifiers und die gemeinsame Snapshot-Version der ZIPs.
 - `./gradlew compilerTestSuite` führt die gepinnte Compiler Test Suite für
@@ -116,7 +115,7 @@ bleiben, auch bei einer fehlerhaften Senke.
 Repositoryprüfungen verwenden lokale HTTP-Gegenstellen und feste Uhren.
 Wichtige Gegenproben betreffen selektierte Version, negativen Treffer,
 MD5-/SHA-Integrität, Fristgrenze, Offlinecache, Proxy, Redirect und Fehler.
-CLI- und LSP-Verträge prüfen tatsächliche Streams, Status, Prozessabschluss,
+CLI-Verträge prüfen tatsächliche Streams, Status, Prozessabschluss,
 Ausgabeatomizität, Revisionen und veröffentlichte Diagnosen.
 
 Differentialtests unterscheiden normativ bestätigte Abweichungen,

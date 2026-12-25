@@ -4,7 +4,7 @@
 
 - [Modelle prüfen, auflösen und formatieren](usage/compiler.md)
 - [CLI-Referenz](usage/cli.md) und [Java SDK](usage/sdk.md)
-- Anbindungen für [Sprachserver](usage/lsp.md), [Desktop](usage/desktop.md)
+- Anbindungen für [Sprachserver](https://github.com/edigonzales/interlis-language-server/blob/main/docs/usage/lsp.md), [Desktop](usage/desktop.md)
   und [Browser](usage/browser.md)
 
 ## Validator
@@ -22,7 +22,7 @@ werden im eigenen Repository entwickelt und ausgeliefert.
 - [Quellen und Syntax](contracts/sources-and-syntax.md), [Compiler und Modell](contracts/compiler-and-model.md),
   [Sprachsemantik](contracts/language-semantics.md) und [Normauslegung](contracts/norm-decisions.md)
 - [Transferdaten und Validierung](contracts/transfer-and-validation.md)
-- [Workspace und LSP](contracts/workspace-and-lsp.md), [Repositories](contracts/repositories.md)
+- [Workspace](contracts/workspace-and-lsp.md), [Repositories](contracts/repositories.md)
   und [Diagnostik](contracts/diagnostics.md)
 - [Projektion](contracts/projection.md), [Formatierung](contracts/formatting.md)
   und [Bridge-Protokoll](contracts/bridge-protocol.md)

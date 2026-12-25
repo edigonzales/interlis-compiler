@@ -30,7 +30,6 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, csv, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
-| `interlis-lsp` | workspace, compiler, projection, model, repository | LSP-/Editorhost, Scheduling und Ausgaben |
 | `interlis-wasm-bridge` | workspace, compiler, projection, model | Gemeinsames JSON-Protokoll und Sitzungen |
 
 Gradle baut alle JVM-Module. TeaVM und Web Image beziehen ihre
@@ -45,7 +44,7 @@ Validator-CLI verwenden die gemeinsame Auflösung von Modellquellen in
 
 Artefaktkoordinate, Dateiname und Modulname sind getrennte Identitäten.
 Die JVM-Deskriptoren bestimmen die tatsächlichen Packageexports.
-`guru.interlis.model.internal` ist qualifiziert für Compiler und Validator exportiert. `guru.interlis.model.calculation` stellt Compiler, Validator und Explorer über einen qualifizierten Export die Pfadkardinalitäten von Assoziationen, Einheitenfaktoren und kanonischen Unicode-Gewichte bereit. Die Gson-Reflection ist für LSP-Datentypen qualifiziert geöffnet. ANTLR und interne
+`guru.interlis.model.internal` ist qualifiziert für Compiler und Validator exportiert. `guru.interlis.model.calculation` stellt Compiler, Validator und Explorer über einen qualifizierten Export die Pfadkardinalitäten von Assoziationen, Einheitenfaktoren und kanonischen Unicode-Gewichte bereit. ANTLR und interne
 Compilerklassen bleiben in der Implementierung.
 
 Der Transferkern prüft die Integrität seiner neutralen Ereignisfolge.
@@ -182,7 +181,7 @@ Laufs. Die Quellansicht bildet Syntaxbereiche und Diagnosen auf denselben
 UTF-16-Ausschnitt ab. Eine fehlende oder unpassende Syntax lässt den Text
 ungefärbt. Die Gültigkeit entscheidet das Compiler-Gate.
 
-Im LSP-Host verwaltet `LspDocumentRegistry` die akzeptierten Dokumentstände
+Im externen [Language Server](https://github.com/edigonzales/interlis-language-server) verwaltet `LspDocumentRegistry` die akzeptierten Dokumentstände
 und `LspFileIdentityRegistry` die vom Dateisystem bestätigten Identitäten.
 `LspInputReadiness` ordnet Dokumentoperationen und Anfragen während laufender
 Dateiaufnahmen. `AnalysisScheduler` serialisiert Zustandsänderungen auf der

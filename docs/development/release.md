@@ -51,7 +51,7 @@ zugesagten Browser mit den tatsächlichen Browserartefakten geprüft.
 
 ## Veröffentlichung
 
-Compiler- und LSP-Artefakte werden ausschliesslich als Maven-Snapshots über die
+Compiler-Artefakte werden ausschliesslich als Maven-Snapshots über die
 CI auf `main` veröffentlicht. Dafür werden keine GitHub-Releases oder
 Versionstags erstellt.
 
@@ -60,7 +60,7 @@ und die portablen Backends löst die Veröffentlichung aus. Fehlt ein Runner,
 wartet die gesamte Publikation. Pull Requests und manuelle Läufe bleiben
 ohne Veröffentlichung.
 
-Der Publish-Job übernimmt die Compiler- und LSP-ZIPs desselben Workflow-Laufs ohne Neubau.
+Der Publish-Job übernimmt die Compiler-ZIPs desselben Workflow-Laufs ohne Neubau.
 Vor dem ersten Upload prüfen `verifyCompilerCliZips` und `verifyCompilerGuiZips`
 die Dateinamen und SHA-256-Prüfsummen der beiden CLI-ZIPs, der beiden GUI-ZIPs
 und der GUI-Bindist. Der Job veröffentlicht
@@ -94,29 +94,14 @@ mit den geprüften Eingaben und schreibt Downloadlinks und Prüfsummen in die
 Jobzusammenfassung. Bei einem Fehler bricht der Job ab. Bereits hochgeladene
 Dateien können im Repository verbleiben.
 
-Das plattformunabhängige LSP-ZIP wird aus demselben Workflow unter
-`guru.interlis:interlis-lsp-distribution:0.2.0-SNAPSHOT@zip` veröffentlicht.
-Der Workflow vergleicht auch dieses heruntergeladene ZIP mit dem geprüften Input.
-Die Editor-Protokoll- und Diagrammversionen stehen im Wire-Inhalt.
+Der [Language Server](https://github.com/edigonzales/interlis-language-server/blob/main/docs/development.md) baut und veröffentlicht sein ZIP im eigenen Repository.
 
 `publishValidatorSnapshot` veröffentlicht Java-25-JARs mit POM,
 Gradle-Modulmetadaten und Quellen unter `guru.interlis`. Auf die Module
-`interlis-model` und `interlis-compiler` folgen Workspace, Transfer, XTF,
-Repository und die fünf Validierungsmodule. Abschliessend folgt
+`interlis-model` und `interlis-compiler` folgen Workspace, Transfer, XTF, CSV,
+Repository, Projektion und die fünf Validierungsmodule. Abschliessend folgt
 `guru.interlis:interlis-validator-bindist:0.2.0-SNAPSHOT@zip` ohne Laufzeit.
 Die Linux-Prüfung startet den entpackten Validator. Der Publish-Job
 übernimmt dieses ZIP über `-PverifiedValidatorDir=publication/validator`
 und prüft seine SHA-256-Prüfsumme vor und nach dem Upload. Die
 [SDK-Anleitung](../usage/sdk.md#validator) zeigt die Einbindung.
-
-Für einen lokalen LSP-Producer-/Consumer-Test verwende ein leeres temporäres
-Maven-Dateirepository.
-
-```sh
-./gradlew :interlis-lsp:distZip packageTest
-./gradlew publishLspSnapshotPublicationToLspTestRepository \
-  -PlspTestRepository=/absolute/temp/maven
-```
-
-In der Extension löst `./gradlew stageLsp -PlspRepository=file:///absolute/temp/maven/`
-dieselbe Maven-Koordinate auf. Die normale CI bezieht sie vom Snapshot-Repository.

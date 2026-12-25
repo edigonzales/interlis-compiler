@@ -19,7 +19,7 @@ configure(subprojects.findAll { it.file('src/main/java/module-info.java').isFile
     }
 
     if (name in ['interlis-model', 'interlis-compiler', 'interlis-compiler-cli',
-                 'interlis-lsp', 'interlis-projection', 'interlis-transfer', 'interlis-xtf']) {
+                 'interlis-projection', 'interlis-transfer', 'interlis-xtf']) {
         tasks.named('test') { inputs.dir(rootProject.file('testdata')).withPathSensitivity(PathSensitivity.RELATIVE) }
     }
 

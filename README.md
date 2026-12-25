@@ -28,6 +28,9 @@ interlis-validator-cli/build/install/interlis-validator/bin/interlis-validator -
 Der Validator findet das Modell `Shares` neben der XTF-Datei. Der Lauf endet
 mit Exitcode 0, `"status":"passed"` und null Verletzungen.
 
+## Dokumentation
+
+- [Dokumentationsübersicht](docs/README.md) und [Language Server](https://github.com/edigonzales/interlis-language-server)
 - [Compiler](docs/usage/compiler.md) und [Validator](docs/usage/validator.md)
 - [Java SDK](docs/usage/sdk.md)
 - [Build](docs/development/build.md) und [Tests](docs/development/testing.md)

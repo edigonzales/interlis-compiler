@@ -81,38 +81,6 @@ final class DistributionChecks {
     }
 
     @Test
-    void installedLspLifecycle() throws Exception {
-        Path folder = Files.createTempDirectory("interlis LSP ä ");
-        try {
-            extractArchive(Path.of(System.getProperty("lsp.zip")), folder);
-            Path lsp = folder.resolve("interlis-lsp");
-            require(Files.isRegularFile(lsp.resolve("LICENSE"))
-                    && Files.isRegularFile(lsp.resolve("licenses/LICENSE"))
-                    && Files.isRegularFile(lsp.resolve("licenses/NOTICE"))
-                    && Files.isRegularFile(lsp.resolve("licenses/UNICODE-LICENSE.txt"))
-                    && Files.isRegularFile(lsp.resolve("licenses/Apache-2.0.txt"))
-                    && Files.isRegularFile(lsp.resolve("licenses/EPL-2.0.txt"))
-                    && Files.isRegularFile(lsp.resolve("licenses/THIRD-PARTY.txt")), "Missing LSP licenses");
-            require(Files.readString(lsp.resolve("types/editor-protocol.ts")).contains("'./diagram-document'")
-                    && Files.isRegularFile(lsp.resolve("types/diagram-document.ts"))
-                    && Files.isRegularFile(lsp.resolve("schemas/diagram-document-1.0.schema.json"))
-                    && Files.isRegularFile(lsp.resolve("schemas/diagram-options-1.0.schema.json")), "Missing editor contracts");
-            try (var jars = Files.list(lsp.resolve("lib"))) {
-                for (Path jar : jars.toList()) {
-                    String name = jar.getFileName().toString();
-                    require(!name.startsWith("junit-") && !name.matches("antlr4-[0-9].*") && !name.endsWith("-tests.jar"),
-                            "Unexpected LSP dependency: " + name);
-                }
-            }
-            require(!Files.exists(lsp.resolve("runtime")), "LSP ZIP must be platform-independent");
-            run(folder, List.of(System.getProperty("node.executable"),
-                    ROOT.resolve("tools/verification/lsp-lifecycle.cjs").toString(), lsp.toString())).requireExit(0);
-        } finally {
-            deleteTree(folder);
-        }
-    }
-
-    @Test
     void validatorDistribution() throws Exception {
         checkValidatorArchive(Path.of(System.getProperty("validator.zip")));
     }

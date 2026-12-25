@@ -10,7 +10,7 @@ interne Helfer des Snapshot-Workflows und Browserbuilds.
 ## Prozessprüfungen
 
 Die [direkten Prozessaufrufe](verification/README.md) prüfen installierte
-Launcher, Repositorycache, HTTP und LSP. Lokal liefern sie Prozesslogs unter
+Launcher, Repositorycache und HTTP. Lokal liefern sie Prozesslogs unter
 `build/verification`.
 
 ## Compiler-Messungen

@@ -66,9 +66,7 @@ bleiben separat.
 | `:interlis-validator-bindist:validatorZip` | Validator für Java 25 ohne Laufzeit unter `interlis-validator-bindist/build/distributions/` |
 | `validatorAppZip` | Validator mit Java-Laufzeit unter `build/distributions/apps/` |
 | `sdkZip` | `build/distributions/sdk/sdk.zip` als Compiler-SDK mit CLI und Compilerbeispielen |
-| `:interlis-lsp:installDist` | Modularer Launcher unter `interlis-lsp/build/install/interlis-lsp/` |
-| `:interlis-lsp:distZip` | Plattformunabhängiges LSP-ZIP mit Modulpfad, Wire-Dateien und Lizenzen |
-| `packageTest` | Prozessprüfungen für Compiler, SDK, Validator und LSP. Benötigt Node für LSP. |
+| `packageTest` | Prozessprüfungen für Compiler, SDK und Validator. |
 | `:interlis-compiler-gui:run` | Modularer Desktop-Start |
 | `:interlis-compiler-gui:guiRuntime` | Verlinkte Laufzeit unter `interlis-compiler-gui/build/gui/runtime/` |
 | `:interlis-compiler-gui:guiApp` | Natives jpackage-App-Image für den Buildrechner unter `interlis-compiler-gui/build/gui/` |

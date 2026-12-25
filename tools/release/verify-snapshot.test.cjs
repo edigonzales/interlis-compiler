@@ -44,7 +44,7 @@ test('mixed builds and unrelated versions fail verification', () => {
     assert.throws(() => publishedVersion(metadata, '0.3.0-SNAPSHOT', platforms), /Wrong snapshot version/);
 });
 
-test('bindist and LSP require a single unclassified ZIP', () => {
+test('bindists require a single unclassified ZIP', () => {
     assert.equal(publishedVersion(zip(), version, ['']), published);
     assert.throws(() => publishedVersion(zip('linux-x64'), version, ['']), /Unexpected/);
     assert.throws(() => publishedVersion(zip() + zip(), version, ['']), /duplicate ZIP/);

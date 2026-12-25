@@ -11,7 +11,6 @@ in diesem Verzeichnis liefern Pakettexte, Lizenzen und Windows-Launcher.
 | Compiler-Installation und `examples/sdk/` | `sdkZip` | Compiler-SDK unter `build/distributions/sdk/sdk.zip` |
 | Compiler-Installation und `licenses/` | `compilerAppZip` | Compiler-Anwendung mit Laufzeit unter `build/distributions/apps/` |
 | `validator/`, `windows/interlis-validator.bat`, `licenses/` | `:interlis-validator-cli:installDist`, `validatorAppZip` | Lokale Installation und Validator-Anwendung mit Laufzeit unter `build/distributions/apps/` |
-| `lsp/`, `windows/interlis-lsp.bat`, `licenses/` | `:interlis-lsp:distZip` | Plattformunabhängiges LSP-ZIP unter `interlis-lsp/build/distributions/` |
 
 Die [GUI-Icons](../interlis-compiler-gui/src/main/icons/) enthalten die
 SVG-Vorlage und die fertigen Formate. `jpackage` verwendet ICNS auf macOS,

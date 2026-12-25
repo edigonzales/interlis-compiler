@@ -82,12 +82,10 @@ tasks.register('writeBuildRevision') {
 }
 
 evaluationDependsOn(':interlis-compiler-cli')
-evaluationDependsOn(':interlis-lsp')
 
 def compiler = project(':interlis-compiler-cli')
 def compilerInstall = compiler.tasks.named('installDist', Sync)
 def compilerVersion = compiler.tasks.named('writeVersionManifest')
-def lsp = project(':interlis-lsp')
 
 tasks.register('compilerZip', Zip) {
     archiveBaseName = 'interlis-compiler-bindist'
@@ -130,7 +128,6 @@ validatorBundle.tasks.named('publishMavenJavaPublicationToJvmSnapshotsRepository
 evaluationDependsOn(':interlis-validator-cli')
 def validator = project(':interlis-validator-cli')
 def validatorInstall = validator.tasks.named('installDist', Sync)
-def lspZip = lsp.tasks.named('distZip', Zip)
 def compilerZip = tasks.named('compilerZip', Zip)
 def sdkZip = tasks.named('sdkZip', Zip)
 
@@ -297,25 +294,21 @@ dependencies {
 tasks.named('compilePackageTestJava') { options.release = 25 }
 tasks.register('packageTest', Test) {
     group = 'verification'
-    description = 'Runs the installed compiler, SDK, validator and LSP process checks.'
+    description = 'Runs the installed compiler, SDK and validator process checks.'
     useJUnitPlatform()
     testClassesDirs = sourceSets.packageTest.output.classesDirs
     classpath = sourceSets.packageTest.runtimeClasspath
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-    inputs.files compilerZip, sdkZip, compilerAppZip, validatorAppZip, compilerInstall, lspZip, configurations.sdkExampleRuntime,
-            file('tools/verification/lsp-lifecycle.cjs')
+    inputs.files compilerZip, sdkZip, compilerAppZip, validatorAppZip, compilerInstall, configurations.sdkExampleRuntime
     inputs.dir file('testdata/models')
     inputs.dir file('examples/sdk')
     systemProperty 'repo.root', projectDir.absolutePath
     systemProperty 'product.version', project.version
-    systemProperty 'node.executable', providers.gradleProperty('nodeExecutable')
-            .orElse(providers.environmentVariable('INTERLIS_NODE')).orElse('node').get()
     doFirst {
         systemProperty 'compiler.zip', compilerZip.get().archiveFile.get().asFile.absolutePath
         systemProperty 'sdk.zip', sdkZip.get().archiveFile.get().asFile.absolutePath
         systemProperty 'compiler.app.zip', compilerAppZip.get().archiveFile.get().asFile.absolutePath
         systemProperty 'validator.zip', validatorAppZip.get().archiveFile.get().asFile.absolutePath
-        systemProperty 'lsp.zip', lspZip.get().archiveFile.get().asFile.absolutePath
         systemProperty 'compiler.install', compilerInstall.get().destinationDir.absolutePath
         systemProperty 'sdk.example.modulepath', configurations.sdkExampleRuntime.asPath
     }
@@ -350,71 +343,52 @@ def verifyCompilerGuiZips = tasks.register('verifyCompilerGuiZips') {
     inputs.files archives, archives.collect { new File(it.parentFile, 'SHA256SUMS') }
     doLast { archives.each(verifyChecksum) }
 }
-def lspTestRepository = providers.gradleProperty('lspTestRepository')
-def checkedLspZip = file("publication/lsp/interlis-lsp-distribution-${version}.zip")
 
 publishing {
     publications {
-        lspSnapshot(MavenPublication) {
-            artifactId = 'interlis-lsp-distribution'
-            if (lspTestRepository.isPresent()) artifact lspZip
-            else artifact checkedLspZip
+        compilerSnapshot(MavenPublication) {
+            artifactId = 'interlis-compiler-bindist'
+            artifact checkedZip.asFile
             pom.packaging = 'zip'
         }
-        if (!lspTestRepository.isPresent()) {
-            compilerSnapshot(MavenPublication) {
-                artifactId = 'interlis-compiler-bindist'
-                artifact checkedZip.asFile
-                pom.packaging = 'zip'
-            }
-            compilerGuiBindistSnapshot(MavenPublication) {
-                artifactId = 'interlis-compiler-gui-bindist'
-                artifact(guiBindist) { builtBy verifyCompilerGuiZips }
-                pom.packaging = 'zip'
-            }
-            compilerGuiSnapshot(MavenPublication) {
-                artifactId = 'interlis-compiler-gui'
-                pom.packaging = 'pom'
-                guiZips.each { target, zip ->
-                    artifact(zip) {
-                        classifier = target
-                        extension = 'zip'
-                        builtBy verifyCompilerGuiZips
-                    }
+        compilerGuiBindistSnapshot(MavenPublication) {
+            artifactId = 'interlis-compiler-gui-bindist'
+            artifact(guiBindist) { builtBy verifyCompilerGuiZips }
+            pom.packaging = 'zip'
+        }
+        compilerGuiSnapshot(MavenPublication) {
+            artifactId = 'interlis-compiler-gui'
+            pom.packaging = 'pom'
+            guiZips.each { target, zip ->
+                artifact(zip) {
+                    classifier = target
+                    extension = 'zip'
+                    builtBy verifyCompilerGuiZips
                 }
             }
-            compilerCliSnapshot(MavenPublication) {
-                artifactId = 'interlis-compiler-cli'
-                pom.packaging = 'pom'
-                cliZips.each { target, zip ->
-                    artifact(zip) {
-                        classifier = target
-                        extension = 'zip'
-                        builtBy verifyCompilerCliZips
-                    }
+        }
+        compilerCliSnapshot(MavenPublication) {
+            artifactId = 'interlis-compiler-cli'
+            pom.packaging = 'pom'
+            cliZips.each { target, zip ->
+                artifact(zip) {
+                    classifier = target
+                    extension = 'zip'
+                    builtBy verifyCompilerCliZips
                 }
             }
         }
     }
     repositories {
-        if (lspTestRepository.isPresent()) {
-            maven {
-                name = 'lspTest'
-                url = file(lspTestRepository.get()).toURI()
-            }
-        } else {
-            maven(configureSnapshotRepository)
-        }
+        maven(configureSnapshotRepository)
     }
 }
 
-if (!lspTestRepository.isPresent()) {
-    ['CompilerSnapshot', 'CompilerCliSnapshot', 'CompilerGuiBindistSnapshot', 'CompilerGuiSnapshot', 'LspSnapshot'].each { snapshot ->
-        tasks.named("publish${snapshot}PublicationToJvmSnapshotsRepository") {
-            doFirst {
-                requireMainSnapshot(project.version.toString())
-                if (snapshot == 'CompilerSnapshot') verifyChecksum(checkedZip.asFile)
-            }
+['CompilerSnapshot', 'CompilerCliSnapshot', 'CompilerGuiBindistSnapshot', 'CompilerGuiSnapshot'].each { snapshot ->
+    tasks.named("publish${snapshot}PublicationToJvmSnapshotsRepository") {
+        doFirst {
+            requireMainSnapshot(project.version.toString())
+            if (snapshot == 'CompilerSnapshot') verifyChecksum(checkedZip.asFile)
         }
     }
 }

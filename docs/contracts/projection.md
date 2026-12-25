@@ -279,15 +279,14 @@ die Knoten, Beziehungen und den Diagrammvalidator.
 ### Interaktiver Diagrammconsumer der VS-Code-Extension
 
 Der interaktive Renderer gehört zur VS-Code-Extension. Er verwendet die
-DiagramDocument-1.0-Typen und das Schema aus dem Core-Bundle. Die Wire-Typen
+DiagramDocument-1.0-Typen und das Schema aus der Serverdistribution. Die Wire-Typen
 liegen in `interlis-projection/src/main/typescript/diagram-document.ts`.
 Das Maven-Artefakt `guru.interlis:interlis-projection` liefert unter
 `guru/interlis/projection/` die Dateien `diagram-document.ts`,
 `diagram-document-1.0.schema.json` und `diagram-options-1.0.schema.json`.
 Web und Language Server verwenden dieselben Quellen. Der neue Bezugsweg
 ändert weder den Inhalt der Verträge noch ihre Versionen.
-Der Compilerharness zeigt fachliche Diagrammantworten als JSON. Das
-Core-Bundle enthält Serverlaufzeit, Typen, Schemas und Lizenzen.
+Der Compilerharness zeigt fachliche Diagrammantworten als JSON. Der [Language Server](https://github.com/edigonzales/interlis-language-server) liefert sein Maven-ZIP mit Modulen, Typen, Schemas und Lizenzen.
 
 DiagramCanvas hält eingefrorene Semantik getrennt vom mutierbaren Sprotty-
 Viewmodell. Native Move-/Routing-/Selectioncommands verändern Positionen und
