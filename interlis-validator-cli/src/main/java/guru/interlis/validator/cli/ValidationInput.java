@@ -5,8 +5,12 @@ import guru.interlis.validation.InputRole;
 
 import java.nio.file.Path;
 
-record ValidationInput(Path path, InputRole role, XtfHeaderProbe.Header header) {
+record ValidationInput(Path path, InputRole role, XtfHeaderProbe.Header header,
+                       guru.interlis.validation.host.CsvSource csv) {
+    ValidationInput(Path path, InputRole role, XtfHeaderProbe.Header header) {
+        this(path, role, header, null);
+    }
     String format() {
-        return header.xtf23() ? "xtf23" : "xtf24";
+        return csv != null ? "csv" : header.xtf23() ? "xtf23" : "xtf24";
     }
 }

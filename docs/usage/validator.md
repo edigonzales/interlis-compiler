@@ -419,3 +419,56 @@ Technische Fehler und kontrollierte Abbrüche führen auch nach bereits
 beobachteten Verletzungen zu Exitcode 3 beziehungsweise 4. Schlägt das
 Schreiben fehl, ist ein vollständiges JSON-Dokument unter Umständen nicht
 mehr verfügbar.
+
+## CSV-Referenzdaten
+
+Primäre CLI-Eingaben bleiben XTF. Eine INI definiert eine benannte,
+modellgebundene CSV-Quelle. Das Beispiel liest die Spalten number und
+label als Attribute Code und Name.
+
+```ini
+[interlis.validator.datasource.places]
+format=csv
+class=Directory.Entries.Place
+source=file:places.csv
+delimiter=";"
+map.number=Code
+map.label=Name
+ignoreUnmappedColumns=true
+cacheTTL=PT12H
+```
+
+```sh
+interlis-validator --config checks.ini --refdata datasource:places data.xtf
+```
+
+Alternativ darf ein `IliVRefData_V1_0`-Eintrag `datasource:places` als
+refdata angeben. Die zusätzliche Einstellung `topic=Model.Topic` aktiviert
+eine Quelle automatisch bei einem passenden primären Basket. Die Auswahl
+erfolgt einmal pro Name. Bei später Auswahl muss das Zielmodell bereits
+im kompilierten Modellverbund stehen oder per `--ref-model` angegeben werden.
+Die Referenzobjekte tragen nicht zur Anzahl geprüfter Objekte bei.
+
+- `source` akzeptiert lokale Pfade relativ zur deklarierenden INI,
+  `file:`, eine lokale `ilidata:`-Kennung für eine Datei vom Typ `text/csv`
+  oder eine HTTP(S)-URL. Der Platzhalter `${today:dd-MM-yyyy}` im URL-Text
+  verwendet den aktuellen Tag in Europe/Zurich.
+- Der Default ist UTF-8, Kopfzeile, Komma, doppelte Anführungszeichen und
+  leeres Feld für Abwesenheit. `encoding`, `delimiter`, `quote`, `nullLiteral`
+  und `tidColumn` passen das an. Bei `header=false` ist `columns=a,b,c`
+  erforderlich. Gleichnamige Attribute werden automatisch gebunden.
+  `map.<Spalte>` verlangt die Spalte explizit.
+- Nur `--online-refdata` erlaubt Downloads ausgewählter CSV-Quellen.
+  `--offline` schliesst diese Freigabe aus. `--offline-models` hält die
+  Modellauflösung auch bei freigegebenen CSV-Downloads lokal.
+  `--explain-config` zeigt die Einstellungen ohne Abruf.
+- Der Cache liegt unter `~/.interlis/reference-data`. Für den Schlüssel
+  zählen URL-Vorlage und Leseoptionen. Ein Tageswechsel verkürzt die TTL
+  von standardmässig zwölf Stunden nicht. Pro Download sind höchstens
+  256 MiB zulässig. Bei einem Fehler bleibt die bisherige Datei erhalten.
+  Ein fehlender frischer Offline-Stand führt zu Code 5, nachgewiesene
+  Verletzungen haben Vorrang. Eine explizit angegebene fehlende Datei
+  oder ein fehlgeschlagener Download ergibt Code 3.
+- JSON zeigt `inputs[].format=csv`, `datasource` und bei fehlendem
+  Offline-Stand `unavailableSources`. Der [Transfervertrag](../contracts/transfer-and-validation.md#csv-als-transferadapter)
+  beschreibt Typen, Grenzen und Fehlerbehandlung.

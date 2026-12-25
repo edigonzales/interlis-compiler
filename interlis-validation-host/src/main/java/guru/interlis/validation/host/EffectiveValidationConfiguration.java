@@ -18,6 +18,20 @@ public final class EffectiveValidationConfiguration {
     private final List<Assignment> history;
     private final List<Path> files;
     private final DatasetIndex index;
+    private final Map<String,CsvSource> csvSources;
+
+    /** Named CSV sources, in declaration order. No network access. */
+    public Map<String,CsvSource> csvSources() { return csvSources; }
+
+    public CsvSource csvSource(String name) {
+        var source = csvSources.get(name);
+        if (source == null) throw new IllegalArgumentException("Unknown datasource:" + name);
+        return source;
+    }
+
+    public List<String> directSources() {
+        return values("refdata").stream().filter(v -> v.startsWith("datasource:")).map(v -> v.substring(11)).toList();
+    }
 
     EffectiveValidationConfiguration(Map<String,List<Assignment>> settings, List<Assignment> history,
                                      Collection<Path> files, DatasetIndex index) {
@@ -27,6 +41,7 @@ public final class EffectiveValidationConfiguration {
         this.history = List.copyOf(history);
         this.files = List.copyOf(files);
         this.index = index;
+        this.csvSources = CsvSource.parse(this);
     }
 
     /** Effective settings keyed by normalized option or condition. */
@@ -55,6 +70,7 @@ public final class EffectiveValidationConfiguration {
         var files = new LinkedHashSet<Path>();
         for (var entry : settings.getOrDefault(key, List.of())) {
             try {
+                if (key.equals("refdata") && entry.value().startsWith("datasource:")) continue;
                 files.addAll(LocalSources.resolve(index, entry.value(), DatasetIndex.Format.XTF));
             } catch (IllegalArgumentException invalid) {
                 throw entry.error(invalid.getMessage());

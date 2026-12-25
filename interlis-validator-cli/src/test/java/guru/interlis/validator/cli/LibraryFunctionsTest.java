@@ -97,6 +97,50 @@ class LibraryFunctionsTest {
         assertChecked(2);
     }
 
+    @Test void csvCompositeKeyIsExactAndRebuiltForEachSession() throws Exception {
+        var model = dir.resolve("Data.ili");
+        Files.writeString(model, Files.readString(model)
+                .replace("END Parent;", "place: TEXT; END Parent;")
+                .replace("END Survey;", """
+                        CLASS Entry =
+                          code: 0..100;
+                          label: TEXT;
+                          level: 0..9;
+                        END Entry;
+                        END Survey;
+                        """));
+        var data = dir.resolve("data.xtf");
+        Files.writeString(data, Files.readString(data).replace("</total>", "</total><place>Été</place>"));
+        checks("""
+                MANDATORY CONSTRAINT Directory:
+                  INTERLIS.elementCount(ObjectPool_V1_0.filter(ObjectPool_V1_0.allObjects(>Data.Survey.Entry),
+                    "code == {total} AND level == 3 AND label == {place}")) == 1;
+                """);
+        Files.writeString(dir.resolve("checks.ini"), """
+                [interlis.validator.datasource.places]
+                format=csv
+                class=Data.Survey.Entry
+                source=file:places.csv
+                delimiter=";"
+                map.name=label
+                """);
+        var args = new String[]{"--config", "checks.ini", "--validation-model", "Checks",
+                "--refdata", "datasource:places", "data.xtf"};
+        var csv = dir.resolve("places.csv");
+        var records = "level;code;name\n3;14;Été\n3;005.0;Été\n3;0;Été\n3;5;été\n2;5;Été\n";
+        Files.writeString(csv, records);
+        var report = run(dir, 0, args);
+        assertEquals(6, report.get("objects").getAsInt());
+        assertEquals("csv", report.getAsJsonArray("inputs").get(1).getAsJsonObject().get("format").getAsString());
+        Files.writeString(csv, records + "3;5;Été\n");
+        var duplicate = run(dir, 1, args);
+        assertEquals(1, duplicate.get("violations").getAsInt());
+        assertEquals("b", duplicate.getAsJsonArray("diagnostics").get(0).getAsJsonObject()
+                .getAsJsonObject("location").get("tid").getAsString());
+        Files.writeString(csv, "other\n5\n");
+        run(dir, 2, args);
+    }
+
     @Test void correlatedFilterRetainsDuplicatesAndUsesEachOuterValue() throws Exception {
         checks("""
                 MANDATORY CONSTRAINT Lookup:

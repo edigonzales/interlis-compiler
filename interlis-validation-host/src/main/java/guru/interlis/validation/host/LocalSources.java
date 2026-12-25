@@ -12,6 +12,7 @@ final class LocalSources {
     private LocalSources() { }
 
     static String relativeTo(Path base, String source) {
+        if (source.matches("datasource:[A-Za-z][A-Za-z0-9_]*")) return source;
         if (source.startsWith("ilidata:") && source.length() > 8) return source;
         Path file;
         if (source.startsWith("file:")) {

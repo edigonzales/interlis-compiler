@@ -9,6 +9,7 @@ import java.util.*;
 
 /** Resolves an optional entry point without loading any implementation, model, or transfer. */
 public final class ConfigurationResolver {
+    private static final String DATA = "interlis.validator.datasource.";
     private static final String MODEL = "interlis.validator.model.";
     private static final Set<String> LISTS = Set.of("additionalModels", "refdata", "refmapping", "refModels");
     private static final Set<String> CLI = Set.of("models", "additionalModels", "scope", "language",
@@ -180,6 +181,14 @@ public final class ConfigurationResolver {
             case "PARAMETER" -> Set.of("additionalModels", "validation").contains(name) ? name : null;
             case "interlis.validator" -> Set.of("language", "scope", "refModels", "refdata", "refmapping").contains(name) ? name : null;
             default -> {
+                if (section.startsWith(DATA)) {
+                    var id = section.substring(DATA.length());
+                    if (id.matches("[A-Za-z][A-Za-z0-9_]*") && (Set.of("format", "source", "class", "topic",
+                            "encoding", "header", "delimiter", "quote", "ignoreUnmappedColumns", "tidColumn",
+                            "nullLiteral", "columns", "cacheTTL").contains(name) || name.matches("map[.].+")))
+                        yield "datasource." + id + "." + name;
+                    yield null;
+                }
                 if (section.startsWith(MODEL) && name.equals("additionalModels")
                         && section.substring(MODEL.length()).matches("[A-Za-z][A-Za-z0-9_]*"))
                     yield "model." + section.substring(MODEL.length());

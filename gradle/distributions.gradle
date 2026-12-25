@@ -16,7 +16,7 @@ def requireMainSnapshot = { String snapshotVersion ->
     }
 }
 
-def sdkProjects = ['model', 'compiler', 'workspace', 'transfer', 'xtf', 'repository',
+def sdkProjects = ['model', 'compiler', 'workspace', 'transfer', 'xtf', 'csv', 'repository',
                    'validation', 'validation-host', 'validation-functions', 'validation-jts',
                    'validation-mvstore'].collect { project(":interlis-${it}") }
 def validatorBundle = project(':interlis-validator-bindist')

@@ -61,4 +61,4 @@ include 'interlis-validator-bindist',
         'interlis-validator-cli',
         'interlis-wasm-bridge',
         'interlis-workspace',
-        'interlis-xtf'
+        'interlis-csv', 'interlis-xtf'

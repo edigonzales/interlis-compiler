@@ -1,4 +1,5 @@
 dependencies {
+    api project(':interlis-csv')
     api project(':interlis-validation')
     api project(':interlis-repository')
     implementation project(':interlis-compiler')

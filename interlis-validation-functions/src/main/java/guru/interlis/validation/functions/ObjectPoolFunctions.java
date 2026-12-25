@@ -105,31 +105,32 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
         }
     }
 
-    // Accept one direct equality with an outer field in a conjunction. Never substitute data into code.
+    // Accept direct equalities with an outer field in a conjunction. Never substitute data into code.
     private static ValidationFunction correlated(CompiledSchema schema, String source) {
         var terms = source.split("(?i)\\s+AND\\s+", -1);
         var equality = java.util.regex.Pattern.compile(
                 "\\s*([A-Za-z][A-Za-z0-9_]*)\\s*==\\s*\\{([A-Za-z][A-Za-z0-9_]*)}\\s*");
         var fixed = new ArrayList<String>();
-        String inner = null, outer = null;
+        var inner = new ArrayList<String>();
+        var outer = new ArrayList<FunctionPath>();
         ValidationFunction unsupported = (args, context, token) -> context.unsupported();
         for (var term : terms) {
             var match = equality.matcher(term);
             if (!match.matches()) fixed.add(term);
-            else if (inner == null) {
-                inner = match.group(1);
-                outer = match.group(2);
-            } else return unsupported;
+            else {
+                inner.add(match.group(1));
+                outer.add(FunctionPath.bind(schema, List.of(match.group(2))));
+            }
         }
-        if (inner == null) return unsupported;
+        if (inner.isEmpty()) return unsupported;
         var condition = fixed.isEmpty() ? null : parse(String.join(" AND ", fixed), CancellationToken.none());
         if (!fixed.isEmpty() && condition == null) return unsupported;
-        return new Lookup(schema, condition, inner, FunctionPath.bind(schema, List.of(outer)));
+        return new Lookup(schema, condition, List.copyOf(inner), List.copyOf(outer));
     }
 
-    private record IndexKey(Condition condition, String field) {}
-    private record Index(HashMap<Object, ArrayList<TransferValue>> rows, Class<?> keyType) {}
-    private record Lookup(CompiledSchema schema, Condition condition, String field, FunctionPath outer)
+    private record IndexKey(Condition condition, List<String> fields) {}
+    private record Index(HashMap<Object, List<TransferValue>> rows, Class<?>[] types) {}
+    private record Lookup(CompiledSchema schema, Condition condition, List<String> inner, List<FunctionPath> outer)
             implements ValidationFunction {
         @Override public boolean requiresDataset() { return true; }
         @Override public boolean dependsOnCurrentRow() { return true; }
@@ -137,46 +138,65 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
 
         @Override public TransferValue evaluate(List<TransferValue> args, FunctionContext context, CancellationToken token) {
             if (!(args.getFirst() instanceof TransferValue.Repeated objects)) return TransferValue.Undefined.INSTANCE;
-            var value = new TransferValue[1];
-            context.forEachValue(outer, item -> value[0] = item);
-            var key = key(value[0], context);
-            if (key == null) return TransferValue.Undefined.INSTANCE;
-            var index = context.prepareArgument(0, new IndexKey(condition, field), Index.class, () -> build(objects, context));
-            if (index.keyType() != null && index.keyType() != key.getClass())
-                return context.unsupported();
-            var hits = index.rows().get(key);
+            var parts = new Object[inner.size()];
+            for (int i = 0; i < parts.length; i++) {
+                int part = i;
+                context.forEachValue(outer.get(i), item -> parts[part] = key(item, context));
+                if (parts[i] == null) return TransferValue.Undefined.INSTANCE;
+            }
+            var index = context.prepareArgument(0, new IndexKey(condition, inner), Index.class, () -> build(objects, context));
+            for (int i = 0; i < parts.length; i++)
+                if (index.types()[i] != null && index.types()[i] != parts[i].getClass()) return context.unsupported();
+            var hits = index.rows().get(tuple(parts));
             return new TransferValue.Repeated(CollectionKind.BAG, hits == null ? List.of() : hits);
         }
 
         private Index build(TransferValue.Repeated objects, FunctionContext context) {
-            var rows = new HashMap<Object, ArrayList<TransferValue>>();
-            Class<?> keyType = null;
+            var rows = HashMap.<Object, List<TransferValue>>newHashMap(objects.values().size());
+            var types = new Class<?>[inner.size()];
             var predicates = new HashMap<SymbolRef, Test>();
-            var fields = new HashMap<SymbolRef, SymbolRef>();
+            var fields = new HashMap<SymbolRef, SymbolRef[]>();
             for (var item : objects.values()) {
                 context.checkpoint();
                 if (!(item instanceof TransferValue.Structured row)) {
                     context.unsupported();
                     continue;
                 }
-                var slot = fields.computeIfAbsent(row.type(), type -> {
+                var slots = fields.computeIfAbsent(row.type(), type -> inner.stream().map(field -> {
                     var attr = attribute(schema, type, field);
                     if (attr == null) context.unsupported();
                     return new SymbolRef(schema.snapshotId(), attr.id());
-                });
+                }).toArray(SymbolRef[]::new));
                 if (condition != null) {
                     var test = predicates.computeIfAbsent(row.type(), type -> condition.bind(schema, context, type));
                     if (test == null) context.unsupported();
                     if (test.apply(row) != Truth.TRUE) continue;
                 }
-                var key = key(context.attribute(row, slot), context);
-                if (key != null) {
-                    if (keyType != null && keyType != key.getClass()) context.unsupported();
-                    keyType = key.getClass();
-                    rows.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
+                var parts = new Object[slots.length];
+                for (int i = 0; i < slots.length; i++) {
+                    var value = key(context.attribute(row, slots[i]), context);
+                    if (value == null) break;
+                    if (types[i] != null && types[i] != value.getClass()) context.unsupported();
+                    types[i] = value.getClass();
+                    parts[i] = value;
+                }
+                if (parts[parts.length - 1] != null) {
+                    var key = tuple(parts);
+                    var hits = rows.putIfAbsent(key, List.of(row));
+                    if (hits != null) {
+                        if (hits.size() == 1) {
+                            hits = new ArrayList<>(hits);
+                            rows.put(key, hits);
+                        }
+                        hits.add(row);
+                    }
                 }
             }
-            return new Index(rows, keyType);
+            return new Index(rows, types);
+        }
+
+        private static Object tuple(Object[] parts) {
+            return parts.length == 1 ? parts[0] : List.of(parts);
         }
 
         private static Object key(TransferValue value, FunctionContext context) {
@@ -260,6 +280,28 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
         }
     }
 
+    private record NumericTest(String name, java.math.BigDecimal expected) implements Condition {
+        @Override public boolean roles() { return false; }
+        @Override public Test bind(CompiledSchema schema, FunctionContext context, SymbolRef type) {
+            var field = attribute(schema, type, name);
+            if (field == null) return null;
+            var graph = schema.semanticGraph();
+            var ref = new TypeRef(schema.snapshotId(), field.declaredType());
+            var resolved = new TypeRelations(graph).resolveAliases(ref).known().orElseThrow();
+            if (graph.type(resolved.effectiveType()).orElseThrow().kind() != NUMERIC) return null;
+            var symbol = new SymbolRef(schema.snapshotId(), field.id());
+            return row -> {
+                var value = context.attribute(row, symbol);
+                if (value == TransferValue.Undefined.INSTANCE) return Truth.UNDEFINED;
+                if (!(value instanceof TransferValue.NumberValue n)) {
+                    context.unsupported();
+                    return Truth.UNDEFINED;
+                }
+                return expected.compareTo(n.exactValue()) == 0 ? Truth.TRUE : Truth.FALSE;
+            };
+        }
+    }
+
     private static AttributeSymbol attribute(CompiledSchema schema, SymbolRef type, String name) {
         var graph = schema.semanticGraph();
         for (var member : graph.effectiveMembers(type.symbol())) {
@@ -295,6 +337,10 @@ public final class ObjectPoolFunctions implements ValidationFunctionProvider {
             return a == null || b == null ? null : new And(a, b);
         }
         var names = path(binary.left());
+        if (names.size() == 1 && binary.operator() == BinaryOperator.EQ
+                && unwrap(binary.right()) instanceof guru.interlis.syntax.LiteralExpressionSyntax literal
+                && literal.decimal().isPresent() && literal.unit().isEmpty())
+            return new NumericTest(names.getFirst(), literal.decimal().get().exactValue());
         if (names.size() != 1 || binary.operator() != BinaryOperator.EQ && binary.operator() != BinaryOperator.NEQ
                 || !(unwrap(binary.right()) instanceof EnumerationConstantExpressionSyntax constant)) return null;
         return new EnumerationTest(names.getFirst(), constant.segments().stream().map(text::slice).toList(),

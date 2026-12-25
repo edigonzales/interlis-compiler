@@ -23,6 +23,19 @@ public final class ReferenceDataResolver {
     /** Exact case-sensitive text comparison. Scope-only entries require at least one observed topic. */
     public static Selection select(ReferenceDataMapping mapping, DatasetIndex index, Optional<String> scope,
                                    Collection<String> topics, CancellationToken token) throws IOException {
+        var selected = selectSources(mapping, index, scope, topics, token);
+        if (!selected.names().isEmpty()) throw new IllegalArgumentException("Named sources require selectSources()");
+        return selected.local();
+    }
+
+    /** Ordered local XTF selections and names resolved from the active INI. */
+    public record Sources(Selection local, List<String> names) {
+        public Sources { names = List.copyOf(names); }
+        public boolean matched() { return local.matched() || !names.isEmpty(); }
+    }
+
+    public static Sources selectSources(ReferenceDataMapping mapping, DatasetIndex index, Optional<String> scope,
+                                        Collection<String> topics, CancellationToken token) throws IOException {
         var observed = new LinkedHashSet<>(topics);
         var unmatched = new ArrayList<String>();
         var references = new LinkedHashSet<String>();
@@ -39,10 +52,12 @@ public final class ReferenceDataResolver {
             references.addAll(general);
         }
         var files = new LinkedHashSet<Path>();
+        var names = new ArrayList<String>();
         for (var ref : references) {
             token.throwIfCancellationRequested();
-            files.addAll(LocalSources.resolve(index, ref, DatasetIndex.Format.XTF));
+            if (ref.startsWith("datasource:")) names.add(ref.substring(11));
+            else files.addAll(LocalSources.resolve(index, ref, DatasetIndex.Format.XTF));
         }
-        return new Selection(List.copyOf(observed), unmatched, List.copyOf(files));
+        return new Sources(new Selection(List.copyOf(observed), unmatched, List.copyOf(files)), names);
     }
 }

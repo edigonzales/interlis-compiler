@@ -21,16 +21,17 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-projection` | compiler, model | Diagramm-DTOs, Dokumentationsprojektion und Rendering |
 | `interlis-transfer` | model | Formatunabhängige Transferpläne, Objektwerte und Streaming-Protokoll |
 | `interlis-validation` | transfer | Revisionsgebundener Regelplan sowie lokale und datensatzweite Validierung neutraler Transferereignisse |
-| `interlis-validation-host` | validation, repository, compiler, transfer, xtf | INI, bedingte Modellauswahl, Scope, Meldungen und lokale Referenzdaten |
+| `interlis-validation-host` | validation, repository, compiler, transfer, xtf, csv | INI, bedingte Modellauswahl, Scope, Meldungen, lokale Referenzen und HTTP-Cache |
 | `interlis-validation-functions` | validation, compiler | Provider für ObjectPool, Text, Math und Elements, INTERLIS-Fragmentparser für Filter und Pfade |
 | `interlis-validation-jts` | validation, JTS | Optionales JVM-Modul für analytische Geometrieoperationen |
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |
+| `interlis-csv` | transfer, model | Modellgebundener CSV-Reader für ein flaches Klassenformat |
 | `interlis-explorer` | model, transfer, xtf | [Lokaler DuckDB-Store](contracts/explorer.md) für XTF 2.3 und 2.4 FULL, typisierte IQL und schreibgeschützte SQL-Abfragen |
 | `interlis-explorer-host` | model, compiler, workspace, repository, transfer, xtf, explorer | Modellbeschaffung, Transferplanung und temporäre XTF-Importsitzung ohne Desktop |
 | `interlis-explorer-gui` | model, repository, transfer, explorer, explorer-host, validation, validation-jts | Swing-Adapter für Objektinspektion, Abfragen, Navigation und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
-| `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
+| `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, csv, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
 | `interlis-lsp` | workspace, compiler, projection, model, repository | LSP-/Editorhost, Scheduling und Ausgaben |
 | `interlis-wasm-bridge` | workspace, compiler, projection, model | Gemeinsames JSON-Protokoll und Sitzungen |

@@ -69,6 +69,7 @@ dependencies {
     implementation 'guru.interlis:interlis-validation-functions:0.2.0-SNAPSHOT'
     implementation 'guru.interlis:interlis-validation-jts:0.2.0-SNAPSHOT'
     implementation 'guru.interlis:interlis-xtf:0.2.0-SNAPSHOT'
+    implementation 'guru.interlis:interlis-csv:0.2.0-SNAPSHOT'
 }
 ```
 
@@ -308,3 +309,38 @@ vorbereiteter Geometrien.
 | Quellformatierung | `2.0` | Formatierungsoptionen und Ergebnisvertrag |
 | Diagramm und Diagrammoptionen | `1.0` | Diagrammstruktur, Identitäten und Optionsschema |
 | Sprachprofile | INTERLIS 2.3 und 2.4 | [Geltende Sprachauslegung](../contracts/norm-decisions.md) |
+
+## Modellgebundene CSV-Dateien
+
+`guru.interlis.csv` liest eine flache Klasse aus einem `InputStream` oder
+`Reader`. Der Aufrufer wählt die konkrete Klasse des Transferplans.
+
+```java
+var options = CsvReadOptions.builder()
+        .targetClass("Directory.Entries.Place")
+        .separator(';')
+        .map("number", "Code")
+        .map("label", "Name")
+        .ignoreUnmappedColumns(true)
+        .build();
+try (var reader = new CsvReader(transfer, Files.newInputStream(path), options)) {
+    session.readInput(new InputDescriptor(new InputId(path.toString()), InputRole.REFERENCE),
+            reader, token);
+}
+```
+
+Für weitere Dateien mit demselben Header lässt sich nach dem ersten
+Ereignis `reader.readPlan().orElseThrow()` übernehmen. Der vorbereitete
+Plan ist unveränderlich. Jeder Reader hat eigene Puffer und schliesst
+seinen Stream. Für eine URL löst der Host zuerst eine lokale Ressource
+über `ResourceResolver.resolve` auf. Der Reader erhält deren `openStream()`.
+Bei Konfiguration per INI liefert `config.csvSource(name)` die
+Leseoptionen und übernimmt mit `resolve` auch die Prüfung vor der
+Cache-Aktualisierung. Siehe [CSV-Referenzen](validator.md#csv-referenzdaten).
+
+Die Zustandsmaschine basiert auf
+[iox-ili CsvReader.readValues](https://github.com/claeis/iox-ili/blob/8e966a086a72e7e2990a312b1229ee5878fd5994/src/main/java/ch/interlis/iom_j/csv/CsvReader.java).
+Der Adapter erkennt das Ende am Rückgabewert von read, behandelt leere
+Felder auch nach Anführungszeichen und erkennt offene Anführungszeichen
+am Dateiende. Die Lizenz liegt im JAR unter `META-INF/iox-ili-MIT-X.txt` und
+[im Quellbaum](../../packaging/licenses/iox-ili-MIT-X.txt).

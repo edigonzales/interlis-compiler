@@ -61,6 +61,16 @@ class DatasetIndexTest {
         assertThrows(IllegalArgumentException.class, () -> index.resolve("official", INI));
     }
 
+    @Test void singleFileSelectionUsesTheMediaTypeAndRejectsMultipartData() throws Exception {
+        var file = Files.createFile(root.resolve("table.csv")).toRealPath();
+        var csv = catalogue(version("1", "", "table.csv")
+                .replace("application/interlis+xml;version=2.4", "Text/CSV;charset=UTF-8"));
+        assertEquals(file, csv.resolveSingleFile("published", "text/csv"));
+        assertThrows(IllegalArgumentException.class, () -> csv.resolve("official", XTF));
+        var multiple = catalogue(version("1", "", "one.xtf", "two.xtf"));
+        assertThrows(IllegalArgumentException.class, () -> multiple.resolveSingleFile("official", "application/interlis+xml"));
+    }
+
     @Test void rejectsForksCyclesAndRepositoryEscapes() throws Exception {
         for (var dataset : List.of(version("a", "b", "a.xtf") + version("b", "a", "b.xtf"),
                 version("a", "", "a.xtf") + version("b", "a", "b.xtf") + version("c", "a", "c.xtf"),

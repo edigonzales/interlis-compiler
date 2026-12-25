@@ -18,3 +18,5 @@ testdata/conformance/normative/ili24.Refhb24Test.roadsExgm2ien.ili -text
 interlis-validation-host/src/main/resources/guru/interlis/validation/host/IliVRefData_V1_0.ili -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof,-space-before-tab
 # Preserve both original DatasetIdx16 catalog models.
 interlis-repository/src/main/resources/guru/interlis/repository/*/DatasetIdx16.ili -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
+# Preserve original iox-ili record boundaries, including CRLF.
+interlis-csv/src/test/resources/iox-ili/* -text whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof,-space-before-tab

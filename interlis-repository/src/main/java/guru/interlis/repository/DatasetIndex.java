@@ -50,6 +50,19 @@ public final class DatasetIndex {
 
     /** Resolves a dataset or published basket ID to the unique current representation, in file order. */
     public List<Path> resolve(String id, Format format) throws IOException {
+        var types = switch (format) {
+            case INI -> Set.of("text/plain", "application/x-ini");
+            case XTF -> Set.of("application/interlis+xml", "application/xml", "text/xml");
+        };
+        return resolve(id, types, format.name(), format == Format.INI);
+    }
+
+    /** Resolves one local file for a media type without parameters, ignoring case. */
+    public Path resolveSingleFile(String id, String mediaType) throws IOException {
+        return resolve(id, Set.of(mediaType.toLowerCase(Locale.ROOT)), mediaType, true).getFirst();
+    }
+
+    private List<Path> resolve(String id, Set<String> types, String format, boolean single) throws IOException {
         var candidates = entries.get(id);
         if (candidates == null) throw new IllegalArgumentException("Unknown local dataset ilidata:" + id);
         var versions = new HashMap<String, Entry>();
@@ -67,13 +80,9 @@ public final class DatasetIndex {
             if (e.version.equals(e.previous) && !e.version.isEmpty()) throw ambiguous(id);
         }
         if (!versions.isEmpty()) throw ambiguous(id);
-        var parts = latest.parts.stream().filter(p -> switch (format) {
-            case INI -> p.format.equals("text/plain") || p.format.equals("application/x-ini");
-            case XTF -> p.format.equals("application/interlis+xml") || p.format.equals("application/xml")
-                    || p.format.equals("text/xml");
-        }).toList();
+        var parts = latest.parts.stream().filter(p -> types.contains(p.format)).toList();
         if (parts.size() != 1 || parts.getFirst().paths.isEmpty()
-                || format == Format.INI && parts.getFirst().paths.size() != 1)
+                || single && parts.getFirst().paths.size() != 1)
             throw new IllegalArgumentException("Expected one " + format + " representation for ilidata:" + id);
         var files = new ArrayList<Path>();
         for (var path : parts.getFirst().paths) files.add(confined(latest.base, path));

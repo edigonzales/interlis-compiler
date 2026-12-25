@@ -33,6 +33,7 @@ final class ValidationOutput {
     DatasetScope scope;
     String validationScope;
     ReferenceDataResolver.Selection selection;
+    final List<String> unavailableSources = new java.util.ArrayList<>();
     Function<ValidationDiagnostic,String> messages = ValidationDiagnostic::message;
     String phase = "options";
     Path currentInput;
@@ -54,7 +55,7 @@ final class ValidationOutput {
     }
 
     int explain(EffectiveValidationConfiguration config, List<String> primary, List<String> active, List<String> checks,
-                List<Path> mappings, List<Path> references) {
+                List<Path> mappings, List<Path> references, boolean online) {
         var result = base(0, "configuration", false);
         result.add("configFiles", array(config.files()));
         result.add("dataCatalogs", array(config.index().sources()));
@@ -62,6 +63,8 @@ final class ValidationOutput {
         result.add("validationModels", array(checks));
         result.add("referenceMappings", array(mappings));
         result.add("referenceFiles", array(references));
+        result.addProperty("onlineRefdata", online);
+        result.add("referenceSources", array(config.directSources()));
         var history = new JsonArray();
         var effective = new JsonObject();
         var selected = new HashSet<EffectiveValidationConfiguration.Assignment>();
@@ -71,6 +74,7 @@ final class ValidationOutput {
         });
         result.add("effective", effective);
         if (!json) {
+            out.println("Online reference data: " + online);
             out.println("Configuration: " + config.files());
             out.println("Local catalogs: " + config.index().sources());
         }
@@ -153,7 +157,7 @@ final class ValidationOutput {
     }
 
     int report(ValidationReport report, List<String> gaps, ValidationPlan plan) {
-        int code = report.detectedViolations() > 0 ? 1 : gaps.isEmpty() ? 0 : 5;
+        int code = report.detectedViolations() > 0 ? 1 : gaps.isEmpty() && unavailableSources.isEmpty() ? 0 : 5;
         var result = base(code, "validation", true);
         if (logs != null) logs.report(result, report, gaps);
         var diagnostics = new JsonArray();
@@ -213,6 +217,10 @@ final class ValidationOutput {
             result.addProperty("scope", scope.name().toLowerCase(Locale.ROOT).replace('_', '-'));
         }
         if (validationScope != null) result.addProperty("validationScope", validationScope);
+        if (!unavailableSources.isEmpty()) {
+            result.add("unavailableSources", array(unavailableSources));
+            if (!json) err.println("No fresh offline copy for " + unavailableSources);
+        }
         if (selection != null) {
             result.add("primaryTopics", array(selection.topics()));
             result.add("unmatchedTopics", array(selection.unmatched()));
@@ -227,6 +235,7 @@ final class ValidationOutput {
             source.addProperty("path", input.path().toString());
             source.addProperty("role", input.role().name().toLowerCase(Locale.ROOT));
             source.addProperty("format", input.format());
+            if (input.csv() != null) source.addProperty("datasource", input.csv().name());
             sources.add(source);
         }
         result.add("inputs", sources);

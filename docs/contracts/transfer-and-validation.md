@@ -526,8 +526,11 @@ eindeutige, einwertige Rollenpfade binärer Assoziationen. `requiresRelations()`
 fordert die Beziehungsindizes an. `definedRoles` prüft die Zielidentitäten
 und Vollständigkeit über Objektköpfe. Fehlende optionale Rollen sind
 undefiniert. Nicht auflösbare Ziele verhindern eine abschliessende Auswahl.
-Ein literaler Filter kann eine Gleichheit `Feld == {Aussenfeld}` als
-eigenständigen Term einer AND-Verknüpfung enthalten. Beide Felder sind
+Direkte numerische Gleichheit mit einer einheitenlosen Konstante wird
+exakt geprüft. Ein literaler Filter kann mehrere Gleichheiten
+`Feld == {Aussenfeld}` als eigene Terme einer AND-Verknüpfung enthalten.
+Zusammen bilden sie einen geordneten, typisierten Schlüssel. Text bleibt
+unverändert und der Vergleich unterscheidet Gross- und Kleinschreibung. Beide Felder sind
 direkte Text- oder Zahlenattribute. Das Aussenfeld stammt aus der aktuellen
 Zeile einer einfachen Projektion oder dem aktuellen Objekt. Ein undefiniertes
 Aussenfeld ergibt UNDEFINED. Alle übrigen Terme bilden die statische Auswahl.
@@ -590,6 +593,42 @@ Die JTS-Engine grenzt mit `prepareSurfaces` räumliche Kandidaten über
 einen STRtree ein und prüft die Originalsegmente einschliesslich der
 Kreisbögen. Sie verwendet exakte Dezimalvergleiche an Geraden und
 Intervallrechnung an Bögen. Unentscheidbare Ergebnisse bleiben offen.
+
+## CSV als Transferadapter
+
+SDK 0.23 wird um ein eigenständiges Modul und zusätzliche Hostmethoden ergänzt.
+Die Verträge von TransferReader, TransferPlan, Plugins und Validator bleiben gleich.
+`DatasetIndex.resolveSingleFile` löst einen Medientyp wie `text/csv` auf.
+Die vorhandene Enum für INI und XTF bleibt unverändert.
+
+`CsvReader` liest eine konkrete Klasse in einem synthetischen FULL-Basket.
+Er konsumiert den Stream einmal und liefert die gewöhnlichen Transferereignisse.
+Ohne TID-Spalte sind IDs ab `csv1` synthetisch. Die Bindung verwendet die
+effektiven Attributtypen und die Modellreihenfolge. `CsvReadPlan` gehört zu
+einem bestimmten Transferplan, Dialekt und exakten Header. Es gibt keine
+automatische Klassensuche nach Feldanzahl. Spaltennamen sind unabhängig von
+Gross- und Kleinschreibung eindeutig. Explizite Zuordnungen müssen vorkommen.
+Unbekannte Spalten lassen sich überspringen, bleiben aber den Syntax- und
+Grössenprüfungen unterstellt.
+
+TEXT und formatierte Werte bleiben Text. NUMERIC erhält Lexem und Dezimalwert,
+BOOLEAN erkennt `true` und `false`, Aufzählungen verwenden punktgetrennte Namen.
+Das Null-Literal lässt den Wert aus. Unlesbare Skalare werden zu
+`TransferValue.Invalid` mit Position. Der Reader prüft weder Wertebereiche
+noch Pflichtattribute oder Referenzexistenz. Strukturen, Geometrien und
+Rollen sind keine unterstützten Zielspalten. Eine falsche Feldanzahl,
+fehlerhafte Quotierung oder fehlerhafte Zeichenkodierung bricht den Transfer ab.
+Die Standardgrenzen sind 1 Mi Zeichen pro Feld, 8 Mi Zeichen pro Satz
+(in UTF-16-Einheiten), 8192 Spalten und 10 Millionen Datensätze.
+
+Der [Host](../usage/validator.md#csv-referenzdaten) öffnet lokale Dateien
+oder explizit freigegebene HTTP-Ressourcen. `ResourceResolver` publiziert
+erst nach erfolgreicher Vorbereitung per atomarem Dateiverschieben.
+Eine Sperre und eine erneute Altersprüfung verhindern parallele Downloads
+desselben Schlüssels. Das Alter gilt bis einschliesslich TTL. Fehlende oder
+abgelaufene Offline-Ressourcen ergeben keine leere Referenzpopulation.
+`ReferenceDataResolver.selectSources` unterscheidet lokale XTF-Dateien und
+benannte Quellen. Ein Treffer auf eine benannte Quelle zählt als Mapping-Treffer.
 
 ## Lokale Referenzdatenauswahl
 

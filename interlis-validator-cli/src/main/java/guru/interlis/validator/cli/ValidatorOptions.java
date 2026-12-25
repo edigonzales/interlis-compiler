@@ -36,7 +36,7 @@ record ValidatorOptions(List<Path> primary, Configuration configuration, List<St
 
     enum Storage { MEMORY, MVSTORE, FILE_POOL }
 
-    private static final Set<String> FLAGS = Set.of("--explain-config", "--help", "--version", "--offline",
+    private static final Set<String> FLAGS = Set.of("--explain-config", "--help", "--version", "--offline", "--online-refdata", "--offline-models",
             "--verbose", "--partial", "--strict-charset", "--json");
     private static final Set<String> VALUES = Set.of("--refmapping", "--ref-model", "--data-repository", "--validation-for",
             "--repository", "--model", "--validation-model", "--plugin", "--parameter", "--refdata", "--storage",
@@ -157,12 +157,14 @@ record ValidatorOptions(List<Path> primary, Configuration configuration, List<St
         return """
                 Usage: interlis-validator [--repository LOCATION] [--model NAME] [--refdata FILE]
                        [--validation-model NAME] [--plugin FILE] [--parameter MODEL.NAME=VALUE]
-                       [--offline] [--partial] [--strict-charset] [--storage memory|mvstore|file-pool] [--temp-dir DIRECTORY]
+                       [--offline | --online-refdata] [--partial] [--strict-charset] [--storage memory|mvstore|file-pool] [--temp-dir DIRECTORY]
                        [--log FILE] [--xtflog FILE] [--max-diagnostics N] [--json] [--verbose] [--] FILE [FILE ...]
                        interlis-validator --help
                        interlis-validator --version [--json]
 
                 --config SOURCE      Load one local INI entry point, including baseConfig and config references.
+                --online-refdata     Allow HTTP refresh for selected CSV reference sources.
+                --offline-models     Only resolve models locally or from cache.
                 --explain-config     Show effective settings and origins without running validation.
                 --data-repository DIR  Resolve ilidata: identifiers from a local ilidata.xml (repeatable).
                 --refmapping SOURCE  Select reference files using IliVRefData_V1_0 (repeatable).

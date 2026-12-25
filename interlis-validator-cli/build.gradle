@@ -13,6 +13,7 @@ dependencies {
     implementation project(':interlis-repository')
     implementation project(':interlis-transfer')
     implementation project(':interlis-xtf')
+    implementation project(':interlis-csv')
     implementation project(':interlis-validation')
     implementation project(':interlis-validation-host')
     implementation project(':interlis-validation-functions')

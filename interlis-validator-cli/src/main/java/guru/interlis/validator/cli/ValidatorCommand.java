@@ -76,6 +76,10 @@ final class ValidatorCommand {
         } catch (ActiveCoverage.PrimaryModelMismatch mismatch) {
             return output.failure(mismatch.getSuppressed().length == 0 ? 1 : 3,
                     "transfer", List.of(mismatch.getMessage()), "PRIMARY_MODEL_MISMATCH");
+        } catch (guru.interlis.csv.CsvException invalid) {
+            int code = invalid.reason() == guru.interlis.csv.CsvException.Reason.CONFIGURATION ? 2 : 3;
+            return output.failure(code, "CSV reference", List.of(invalid.getMessage()), invalid.reason().name(),
+                    invalid.line(), invalid.column());
         } catch (Xtf23Exception invalid) {
             return wireFailure(invalid.reason().name(), invalid, invalid.line(), invalid.column(), output);
         } catch (Xtf24Exception invalid) {
@@ -96,6 +100,11 @@ final class ValidatorCommand {
         output.phase = "configuration";
         token.throwIfCancellationRequested();
         var config = options.configuration().resolve(cwd, token);
+        if (options.has("--online-refdata") && options.has("--offline"))
+            throw new Failure(2, "options", "Incompatible --offline and --online-refdata");
+        var csvNames = new LinkedHashSet<>(config.directSources());
+        var refModels = new LinkedHashSet<>(config.values("refModels"));
+        for (var name : csvNames) refModels.add(config.csvSource(name).model());
         output.validationScope = config.scope().orElse(null);
         if (output.logs != null) {
             config.files().forEach(output.logs::protect);
@@ -123,7 +132,7 @@ final class ValidatorCommand {
         var active = filter.isEmpty() ? List.copyOf(primaryNames) : filter;
         var checks = config.validationModels(active);
         if (options.has("--explain-config"))
-            return output.explain(config, List.copyOf(primaryNames), active, checks, mappingPaths, direct);
+            return output.explain(config, List.copyOf(primaryNames), active, checks, mappingPaths, direct, options.has("--online-refdata"));
         var configured = options.configured(config, checks);
         probe(direct, InputRole.REFERENCE, cwd, paths, output, token);
         if (options.has("--verbose")) {
@@ -131,18 +140,19 @@ final class ValidatorCommand {
         }
         output.phase = "model resolution";
         var models = ModelPreparation.prepare(configured, inputs, cwd, token,
-                output.logs == null ? ignored -> { } : output.logs::protect, config.values("refModels"));
+                output.logs == null ? ignored -> { } : output.logs::protect, List.copyOf(refModels));
         var schema = models.schema();
         output.graph = schema.semanticGraph();
         if (output.logs != null) output.logs.models(output.graph);
         output.phase = "transfer planning";
         var graph = schema.semanticGraph();
-        var dataRoots = mapping == null ? schema.rootModels().stream().filter(ref -> models.transferModels().contains(
+        boolean mapped = mapping != null || !config.csvSources().isEmpty();
+        var dataRoots = !mapped ? schema.rootModels().stream().filter(ref -> models.transferModels().contains(
                 graph.symbol(ref.symbol()).orElseThrow().name().value())).toList()
                 : TransferModels.withReferences(schema, models.transferModels());
         var additional = schema.rootModels().stream().filter(ref -> checks.contains(
                 graph.symbol(ref.symbol()).orElseThrow().name().value())).toList();
-        var transfer = switch (additional.isEmpty() && mapping == null ? TransferPlanner.plan(schema)
+        var transfer = switch (additional.isEmpty() && !mapped ? TransferPlanner.plan(schema)
                 : TransferPlanner.plan(schema, TransferPlanner.Names.ORIGINAL, dataRoots)) {
             case TransferPlanningResult.Ready ready -> ready.plan();
             case TransferPlanningResult.Unsupported unsupported ->
@@ -187,8 +197,30 @@ final class ValidatorCommand {
                 }
                 output.currentInput = null;
                 if (mapping != null) {
-                    selectReferences(config, mapping, transfer, coverage, cwd, paths, output, token);
+                    selectReferences(config, mapping, transfer, coverage, cwd, paths, output, csvNames, token);
                     publish = true;
+                }
+                if (!config.csvSources().isEmpty() || !csvNames.isEmpty()) {
+                    output.phase = "configuration";
+                    for (var csv : config.csvSources().values())
+                        if (csv.topic().filter(coverage.primaryTopics()::contains).isPresent()) csvNames.add(csv.name());
+                    for (var name : csvNames) {
+                        var csv = config.csvSource(name);
+                        if (transfer.models().stream().noneMatch(m -> m.name().declared().last().equals(csv.model())))
+                            throw new Failure(2, "reference selection", "Unexpected CSV model. Use --ref-model " + csv.model());
+                        var file = csv.resolve(config.index(), transfer, Path.of(System.getProperty("user.home"),
+                                ".interlis", "reference-data"), java.time.Clock.systemUTC(), options.has("--online-refdata"), token);
+                        if (file.isEmpty()) {
+                            output.unavailableSources.add(name);
+                            continue;
+                        }
+                        var path = file.get().localPath();
+                        if (!paths.add(path)) throw new Failure(2, "reference selection", "Repeated CSV file " + path);
+                        var header = new XtfHeaderProbe.Header(false, java.util.Map.of(csv.model(), Optional.empty()));
+                        var input = new ValidationInput(path, InputRole.REFERENCE, header, csv);
+                        inputs.add(input);
+                        if (output.logs != null) { output.logs.protect(path); output.logs.header(input); }
+                    }
                 }
                 output.phase = "transfer";
                 for (var input : inputs.subList(primaryCount, inputs.size())) {
@@ -211,12 +243,14 @@ final class ValidatorCommand {
 
     private static void selectReferences(EffectiveValidationConfiguration config, ReferenceDataMapping mapping,
                                          TransferPlan transfer, ActiveCoverage coverage, Path cwd, Set<Path> paths,
-                                         ValidationOutput output, CancellationToken token)
+                                         ValidationOutput output, Set<String> csvNames, CancellationToken token)
             throws IOException, Failure, XtfHeaderProbe.InvalidHeader {
         output.phase = "configuration";
-        output.selection = ReferenceDataResolver.select(mapping, config.index(), config.scope(),
+        var selection = ReferenceDataResolver.selectSources(mapping, config.index(), config.scope(),
                 coverage.primaryTopics(), token);
-        if (!output.selection.matched()) {
+        output.selection = selection.local();
+        csvNames.addAll(selection.names());
+        if (!selection.matched()) {
             throw new Failure(5, "reference selection", "No matching reference mapping for scope "
                     + config.scope().orElse("(unspecified)") + " and topics " + output.selection.topics());
         }
@@ -266,7 +300,9 @@ final class ValidatorCommand {
                              CancellationToken token) throws IOException, Failure {
         var source = new SourceId(input.path().toUri().toString());
         try (var stream = Files.newInputStream(input.path());
-             var reader = input.header().xtf23()
+             var reader = input.csv() != null
+                     ? new guru.interlis.csv.CsvReader(transfer, stream, input.csv().options(), Optional.of(source))
+                     : input.header().xtf23()
                      ? new Xtf23Reader(transfer, stream, Optional.of(source))
                      : new Xtf24Reader(transfer, stream, Optional.of(source))) {
             if (reader instanceof Xtf24Reader xtf && (explicitPrimary || input.role() == InputRole.REFERENCE)) {

@@ -104,7 +104,7 @@ final class ModelPreparation {
                     RepositoryCacheConfiguration.defaults(Path.of(System.getProperty("user.home"))), ignored -> { });
             var offline = new FetchPolicy(true, policy.maxBytes(), policy.connectTimeout(),
                     policy.readTimeout(), policy.requestTimeout());
-            var loader = new LocalDirectories(access.loader(), options.has("--offline") ? offline : policy, protect);
+            var loader = new LocalDirectories(access.loader(), (options.has("--offline") || options.has("--offline-models")) ? offline : policy, protect);
             var repositories = configure(locations, cwd, token);
             var service = access.closureService(loader);
             var result = service.resolve(workspace, new AnalysisRequest(workspace.currentRevision(), roots),

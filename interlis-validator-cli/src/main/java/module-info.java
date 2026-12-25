@@ -8,6 +8,7 @@ module guru.interlis.validator.cli {
     requires guru.interlis.repository;
     requires guru.interlis.transfer;
     requires guru.interlis.xtf;
+    requires guru.interlis.csv;
     requires guru.interlis.validation;
     requires guru.interlis.validation.host;
     requires guru.interlis.validation.functions;
