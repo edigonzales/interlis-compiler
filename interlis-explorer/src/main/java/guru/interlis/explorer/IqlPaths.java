@@ -103,11 +103,36 @@ final class IqlPaths {
         var pathBinding = sql.bound.paths().get(path);
         Binding binding = scope.alias(pathBinding.root());
         for (int i = 0; i < pathBinding.steps().size(); i++) {
-            Row row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
-            var field = member(scope, row, path.segments().get(pathBinding.segments().get(i)), pathBinding.steps().get(i));
-            binding = indexed(scope, field, pathBinding.indices().get(i));
+            binding = step(scope, binding, path, pathBinding, i);
         }
         return binding;
+    }
+
+    Binding step(Scope scope, Binding binding, IqlSyntax.Path path, IqlBinder.BoundPath bound, int index) {
+        var row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
+        var step = bound.steps().get(index);
+        if (step == IqlModel.Parent.INSTANCE) return parent(scope, row);
+        var token = path.segments().get(bound.segments().get(index));
+        var field = member(scope, row, token, (IqlModel.Member) step);
+        return indexed(scope, field, bound.indices().get(index));
+    }
+
+    // A missing structure can still carry its owner's position (single slot)
+    // or the owner may be present only because of LEFT EXPAND.
+    private Row parent(Scope scope, Row child) {
+        Row owner = child.container();
+        String present = child.typeName() + " IS NOT NULL";
+        Function<String, String> guard = expression -> expression == null ? null
+                : "CASE WHEN " + present + " THEN " + expression + " END";
+        var row = new Row(owner.type(), guard.apply(owner.fields()), guard.apply(owner.typeName()),
+                guard.apply(owner.position()), owner.valuePath(), guard.apply(owner.associationId()),
+                guard.apply(owner.identity()), null, owner.inspectable(), owner.container());
+        String state = scope.indexedStates.get(child);
+        var slot = scope.predecessors.get(child);
+        if (state == null && slot != null) state = sql.state(scope, slot);
+        scope.indexedStates.put(row, "CASE WHEN NOT (" + present + ") THEN "
+                + (state == null ? "'UNKNOWN'" : "coalesce((" + state + "), 'UNKNOWN')") + " END");
+        return row;
     }
 
     record IndexKey(Row owner, SqlText path, IqlModel.Role role, PathIndex index) {}
@@ -214,7 +239,7 @@ final class IqlPaths {
     Row traverse(Scope scope, Value value) {
         var target = value.role() != null ? roleTarget(scope, value) : switch (value.type()) {
             case StructureValueType structure -> new Row(requiredTarget(structure, value), extract(value.raw(), "'$[2]'"),
-                    structureName(value), value.position(), value.path(), null, "NULL", null, inspectable(value));
+                    structureName(value), value.position(), value.path(), null, "NULL", null, inspectable(value), value.owner());
             case ReferenceType reference -> referenceTarget(scope, value, reference);
             case CollectionType ignored -> throw value.token().error("Use EXISTS or EXPAND to navigate a LIST or BAG");
             default -> throw value.token().error("This value has no nested members");
@@ -506,7 +531,7 @@ final class IqlPaths {
         if (element.type() instanceof StructureValueType structure) {
             String typeName = item + ".type_name";
             var row = new Row(requiredTarget(structure, element), extract(element.raw(), "'$[2]'"),
-                    typeName, element.position(), element.path(), null, typeName, null, inspectable(value));
+                    typeName, element.position(), element.path(), null, typeName, null, inspectable(value), value.owner());
             return new CollectionRows(from, restriction, row, position);
         }
         return new CollectionRows(from, restriction, element, position);

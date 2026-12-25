@@ -152,10 +152,9 @@ final class IqlScalars {
         Binding binding = scope.alias(resolved.root());
         for (int i = 0; i < resolved.steps().size(); i++) {
             var token = path.segments().get(resolved.segments().get(i));
-            var row = binding instanceof Row object ? object : sql.paths.traverse(scope, (Value) binding);
-            Value field = sql.paths.member(scope, row, token, resolved.steps().get(i));
-            binding = sql.paths.indexed(scope, field, resolved.indices().get(i));
+            binding = sql.paths.step(scope, binding, path, resolved, i);
             if (i == resolved.expansionIndex()) {
+                var field = value(binding, token);
                 if (op == IqlSyntax.Aggregate.COUNT) known = sql.knownCollection(parent, field);
                 elements = sql.paths.elements(parent, field, path);
                 scope = elements.scope();

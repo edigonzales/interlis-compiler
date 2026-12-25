@@ -52,6 +52,35 @@ FROM Liegenschaft
 WHERE Grundstueck->Grundstuecksart == #Liegenschaft
 ```
 
+### Zum Besitzer einer Struktur zurückkehren
+
+`PARENT` führt von einer eingebetteten Struktur genau eine Ebene zurück.
+Das gilt für einzelne Strukturen, Elemente von LIST und BAG und ausgewählte
+Listenpositionen. Im Elementfilter kannst du direkt `PARENT` oder
+`THIS->PARENT` schreiben. Bei verschachtelten Strukturen erreichst du mit
+`PARENT->PARENT` den Besitzer der äusseren Struktur.
+
+```sql
+SELECT TID(i), d->description, d->PARENT->code, i->code, pos
+FROM Records.Item i
+LEFT EXPAND i->details AS d AT pos
+```
+
+Für jedes vorhandene Element liefern beide Wege denselben Code. Bleibt die
+Expansion leer, behält `i->code` seinen Wert. `d->PARENT->code` liefert dann
+NULL ohne Zellherkunft. Dasselbe gilt für eine fehlende Listenposition.
+Bei einer Projektionsview ist der Besitzer das tatsächliche Objekt, in dem
+die Struktur eingebettet ist.
+
+Der Rückweg endet bei einem Klassenobjekt oder Link. Rollen und Referenzen
+führen zu eigenständigen Objekten. Eine Struktur am Ziel hat wiederum
+dieses Ziel als Besitzer. `PARENT` akzeptiert weder Index noch Filter.
+
+Nur die exakte Schreibweise `PARENT` bezeichnet den Besitzer. Im Pfad
+`d->PARENT->parent->title` ist `parent` eine gewöhnliche Rolle. Ein expliziter
+Alias `PARENT` hat am Pfadanfang Vorrang. Mit `THIS->PARENT` kannst du dann
+im Strukturfilter weiterhin den Besitzer ansprechen.
+
 ### Modellkontext
 
 Ein Klassenname genügt, wenn er im Transferplan eindeutig ist. Mit dem
@@ -1345,7 +1374,8 @@ gelten weiterhin die Regeln von DuckDB.
 ## Grammatik
 
 Eckige Klammern markieren optionale Teile, geschweifte Klammern Wiederholungen.
-Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung.
+Schlüsselwörter sind unabhängig von Gross- und Kleinschreibung. Der
+Besitzerschritt `PARENT` ist nur in Grossbuchstaben gültig.
 Modellnamen, Member, Aliase und Parameternamen müssen exakt stimmen.
 
 ```text
@@ -1390,7 +1420,7 @@ term        = path | aggregate | literal | "(" value ")"
 elementFilter = AS name WHERE predicate
 qualifiedName = name {"." name}
 path        = step {"->" step}
-step        = (name ["[" qualifiedName "]"] | "\" name) [selector]
+step        = "PARENT" | (name ["[" qualifiedName "]"] | "\" name) [selector]
 selector    = "[" (positiveInteger | FIRST | LAST | predicate) "]"
 predicate   = disjunction ["=>" disjunction]
 disjunction = conjunction {OR conjunction}

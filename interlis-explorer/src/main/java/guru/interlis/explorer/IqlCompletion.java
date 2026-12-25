@@ -7,6 +7,7 @@ import guru.interlis.model.EnumerationType;
 import guru.interlis.explorer.IqlBinder.Argument;
 import guru.interlis.model.QualifiedName;
 import guru.interlis.model.ReferenceType;
+import guru.interlis.model.StructureValueType;
 import guru.interlis.model.SymbolKind;
 import guru.interlis.model.TypeDescriptor;
 import guru.interlis.transfer.ObjectDescriptor;
@@ -22,13 +23,20 @@ import static guru.interlis.explorer.IqlModel.shortName;
 
 final class IqlCompletion {
     private record Prefix(List<String> qualifiers, int left) {}
-    private record Source(ObjectDescriptor type, TypeDescriptor value, String alias, String description) {
+    private record Source(ObjectDescriptor type, TypeDescriptor value, String alias, String description,
+                          IqlBinder.Type container) {
+        IqlBinder.Type context() {
+            return type == null ? null : IqlBinder.Type.object(type).inside(container);
+        }
         Source(ObjectDescriptor type, String alias) {
-            this(type, null, alias, "Alias of " + type.name().declared());
+            this(type, null, alias, "Alias of " + type.name().declared(), null);
         }
     }
     private record Root(Source source, int from, int next) {}
-    private record CollectionTarget(ObjectDescriptor type, TypeDescriptor value, String description, boolean ordered, ObjectDescriptor association) {}
+    private record CollectionTarget(ObjectDescriptor type, TypeDescriptor value, String description, boolean ordered,
+                                    ObjectDescriptor association, IqlBinder.Type container) {
+        Source as(String alias) { return new Source(type, value, alias, description, container); }
+    }
     private record Expansion(List<Source> visible, Source previous, int keyword, int pathEnd, CollectionTarget target,
                              Source element, int aliasEnd, Source position, boolean hasPosition, int next, Source link) {}
     private final Map<String, IqlBinder.Projection> aliases = new LinkedHashMap<>();
@@ -599,7 +607,11 @@ final class IqlCompletion {
             }
             return;
         }
-        ObjectDescriptor effective;
+        var current = context(visible, prefix.qualifiers(), false);
+        if (current != null && current.container() != null) {
+            suggest("PARENT", "Containing " + current.container().row().name().declared());
+        }
+        ObjectDescriptor effective = current == null ? null : current.row();
         if (prefix.qualifiers().isEmpty()) {
             for (var scope : visible.reversed()) {
                 if (kind == Argument.OBJECT_ALIAS) {
@@ -613,9 +625,7 @@ final class IqlCompletion {
             }
             if (kind == Argument.ANY || kind == Argument.INSTANCE || kind == Argument.OBJECT_ALIAS && visible.getLast().type() != null
                     && visible.getLast().type().kind() != SymbolKind.STRUCTURE) suggest("THIS", "Current object or element");
-            effective = visible.getLast().type();
         } else {
-            effective = follow(visible, prefix.qualifiers());
             if (effective == null) {
                 var names = prefix.qualifiers();
                 var owner = owner(visible, names);
@@ -818,7 +828,7 @@ final class IqlCompletion {
         int aliasEnd = hasAlias && wordAt(aliasIndex) ? aliasIndex + 1 : aliasIndex;
         String alias = aliasEnd > aliasIndex ? tokens.get(aliasIndex).text() : null;
         Source element = target != null && alias != null && alias(visible, alias) == null
-                ? new Source(target.type(), target.value(), alias, target.description()) : null;
+                ? target.as(alias) : null;
         Source link = null;
         int next = aliasEnd;
         if (at(next, "VIA") && target != null && target.association() != null) {
@@ -836,7 +846,7 @@ final class IqlCompletion {
         if (hasPosition && wordAt(next) && !IqlSyntax.clause(tokens.get(next)) && !isExpansionStart(next)) {
             String name = tokens.get(next++).text();
             if (element != null && target.ordered() && !name.equals(alias) && alias(visible, name) == null) {
-                position = new Source(null, null, name, "LIST position");
+                position = new Source(null, null, name, "LIST position", null);
             }
         }
         return new Expansion(List.copyOf(visible), previous, keyword, pathEnd, target, element, aliasEnd, position,
@@ -869,7 +879,8 @@ final class IqlCompletion {
 
     private CollectionTarget collection(List<Source> visible, List<String> names) {
         if (names.isEmpty() || names.size() == 1 && alias(visible, names.getFirst()) != null) return null;
-        var owner = owner(visible, names);
+        var context = context(visible, names.subList(0, names.size() - 1), false);
+        var owner = context == null ? null : context.row();
         String name = names.getLast();
         IqlModel.Member member = null;
         if (owner != null) member = member(owner, name);
@@ -883,12 +894,13 @@ final class IqlCompletion {
         if (member instanceof IqlModel.Attribute attribute && attribute.type() instanceof CollectionType collection) {
             TypeDescriptor element = model.type(collection.elementType());
             return new CollectionTarget(model.target(element).orElse(null), element,
-                    collection.collectionKind().name() + " element", collection.collectionKind() == CollectionKind.LIST, null);
+                    collection.collectionKind().name() + " element", collection.collectionKind() == CollectionKind.LIST, null,
+                    element instanceof StructureValueType ? context.ownerOf(model, member) : null);
         }
         if (member instanceof IqlModel.Role role) {
             return model.collectionTarget(role)
                     .map(target -> new CollectionTarget(target, null, role.link() ? "Association" : "Role target",
-                            role.ordered(), role.link() ? null : role.association())).orElse(null);
+                            role.ordered(), role.link() ? null : role.association(), null)).orElse(null);
         }
         return null;
     }
@@ -938,7 +950,7 @@ final class IqlCompletion {
             if (at(i, "[")) {
                 stack.push(visible.size());
                 var target = collection(visible, before(i).qualifiers());
-                if (target != null) visible.add(new Source(target.type(), target.value(), "THIS", target.description()));
+                if (target != null) visible.add(target.as("THIS"));
             } else if (tokens.get(i).is("(")) {
                 Source binding = at(i - 1, "ALL") || at(i - 1, "EXISTS") || at(i - 1, "ELEMENT_COUNT")
                         ? elementScope(visible, i + 1) : null;
@@ -970,8 +982,7 @@ final class IqlCompletion {
         int where = explicit ? next + 2 : next;
         if (!explicit && !at(start - 2, "ALL") && !at(start - 2, "EXISTS") || where >= cursor || !at(where, "WHERE")) return null;
         var collection = collection(visible, names);
-        return collection == null ? null : new Source(collection.type(), collection.value(),
-                explicit ? tokens.get(next + 1).text() : "THIS", collection.description());
+        return collection == null ? null : collection.as(explicit ? tokens.get(next + 1).text() : "THIS");
     }
 
     private static Source alias(List<Source> visible, String name) {
@@ -987,31 +998,40 @@ final class IqlCompletion {
     }
 
     private ObjectDescriptor follow(List<Source> visible, List<String> path, boolean allowCollection) {
-        Source binding = alias(visible, path.getFirst());
-        var type = (binding == null ? visible.getLast() : binding).type();
-        for (int i = binding == null ? 0 : 1; i < path.size() && type != null; i++) {
+        var current = context(visible, path, allowCollection);
+        return current == null ? null : current.row();
+    }
+
+    private IqlBinder.Type context(List<Source> visible, List<String> path, boolean allowCollection) {
+        Source binding = path.isEmpty() ? null : alias(visible, path.getFirst());
+        var current = (binding == null ? visible.getLast() : binding).context();
+        for (int i = binding == null ? 0 : 1; i < path.size() && current != null; i++) {
             String field = path.get(i);
-            boolean indexed = field.endsWith("[]");
-            var member = member(type, indexed ? field.substring(0, field.length() - 2) : field);
-            if (member == null) return null;
-            if (indexed) {
-                if (member instanceof IqlModel.Role r && r.ordered()) type = model.collectionTarget(r).orElse(null);
-                else if (member instanceof IqlModel.Attribute a && a.type() instanceof CollectionType list
-                        && list.collectionKind() == CollectionKind.LIST) type = model.target(model.type(list.elementType())).orElse(null);
-                else return null;
+            if (field.equals("PARENT")) {
+                current = current.container();
                 continue;
             }
-            if (allowCollection && member instanceof IqlModel.Role role && role.multiple()) {
-                type = model.collectionTarget(role).orElse(null);
-                allowCollection = false;
-            } else if (allowCollection && member instanceof IqlModel.Attribute a && a.type() instanceof CollectionType list) {
-                type = model.target(model.type(list.elementType())).orElse(null);
-                allowCollection = false;
+            boolean indexed = field.endsWith("[]");
+            var member = member(current.row(), indexed ? field.substring(0, field.length() - 2) : field);
+            if (member == null) return null;
+            ObjectDescriptor target;
+            if ((indexed || allowCollection) && member instanceof IqlModel.Role r && r.multiple()) {
+                if (indexed && !r.ordered()) return null;
+                target = model.collectionTarget(r).orElse(null);
+                if (!indexed) allowCollection = false;
+            } else if ((indexed || allowCollection) && member instanceof IqlModel.Attribute a
+                    && a.type() instanceof CollectionType list) {
+                if (indexed && list.collectionKind() != CollectionKind.LIST) return null;
+                target = model.target(model.type(list.elementType())).orElse(null);
+                if (!indexed) allowCollection = false;
             } else {
-                type = model.target(member).orElse(null);
+                if (indexed) return null;
+                target = model.target(member).orElse(null);
             }
+            if (target == null) return null;
+            current = IqlBinder.Type.object(target).inside(target.kind() == SymbolKind.STRUCTURE ? current.ownerOf(model, member) : null);
         }
-        return type;
+        return current;
     }
 
     private boolean completeSpatialAnchor(Prefix prefix, List<Source> visible) {

@@ -337,6 +337,10 @@ class IqlTest {
             store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
         }
         String select = "SELECT TID(i) FROM Item i WHERE ";
+        assertEquals(List.of("absent", "empty", "undefined", "invalid"), values(file, plan,
+                select + "(details[FIRST]->PARENT == i) IS UNKNOWN"));
+        assertEquals(List.of("absent", "empty", "undefined"), values(file, plan,
+                select + "NOT(DEFINED(details[FIRST]->PARENT))"));
         assertEquals(List.of("absent", "empty"), values(file, plan, select + "ALL(details WHERE #false)"));
         assertEquals(List.of("i1"), values(file, plan, select + "NOT(ALL(details WHERE #false))"));
         assertEquals(List.of("i1"), values(file, plan, select + "ALL(parent->items WHERE #true)"));
@@ -421,7 +425,7 @@ class IqlTest {
         assertEquals(List.of("second"), values(file, plan, "SELECT details[1]->label FROM Item"));
         assertEquals(List.of("first"), values(file, plan, "SELECT details[LAST]->label FROM Item WHERE details[FIRST]->label == \"second\""));
         assertEquals(List.of("MISSING"), values(file, plan, "SELECT STATE(details[3]) FROM Item"));
-        assertEquals(List.of("label"), completionTexts(plan, "SELECT i->details[1].|x FROM Item i"));
+        assertEquals(List.of("PARENT", "label"), completionTexts(plan, "SELECT i->details[1].|x FROM Item i"));
         assertEquals(List.of("FIRST", "LAST"), completionTexts(plan, "SELECT i->details[|] FROM Item i"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT details[0] FROM Item", 10));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT items[1] FROM Parent", 10));
@@ -556,6 +560,8 @@ class IqlTest {
         assertEquals(List.of("0"), values(file, plan, "SELECT COUNT(*) FROM ONLY Linked"));
         assertEquals(List.of("i1"), values(file, plan, "SELECT TID(v) FROM Linked v WHERE v == THIS"));
         assertEquals(List.of("second", "first"), values(file, plan, "SELECT d->label FROM Linked l EXPAND l->details AS d"));
+        assertEquals(List.of("Parent", "Parent"), values(file, plan,
+                "SELECT d->PARENT->parent->title FROM Linked l EXPAND l->details AS d WHERE d->PARENT == l"));
         assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT parent FROM Linked", 10));
         try (var store = DuckDbStore.openReadOnly(file, plan);
              var rows = store.query("SELECT CLASSNAME(l), ownerName FROM Linked l", QueryOptions.defaults(), RUN)) {
@@ -1302,6 +1308,133 @@ class IqlTest {
         assertEquals(List.of("INVALID"), values(file, plan,
                 "SELECT STATE(subject[FIRST]) FROM Parent WHERE subject[9] IS INVALID"));
         assertEquals(List.of("9", "9"), values(file, plan, "SELECT pos FROM Parent EXPAND subject AS s AT pos"));
+    }
+
+    @Test
+    void preservesTheOwnerOnlyForActualExpandedStructures() throws Exception {
+        var dir = fixture("Reference24.ili").getParent().resolveSibling("ili23");
+        var plan = plan("Reference23", Files.readString(dir.resolve("Reference23.ili")));
+        var file = directory.resolve("parents.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf23Reader(plan, Files.newInputStream(dir.resolve("identity.xtf")))) {
+            store.importTransfer(reader, RUN);
+        }
+        try (var store = DuckDbStore.openReadOnly(file, plan);
+             var rows = store.query("""
+                     SELECT TID(i), d->description, d->PARENT->code, d->PARENT == i,
+                            TID(d->PARENT), pos, i->code
+                     FROM Records.Item i LEFT EXPAND i->details AS d AT pos
+                     """, QueryOptions.defaults(), RUN)) {
+            for (int pos = 1; pos <= 2; pos++) {
+                assertTrue(rows.next());
+                assertEquals("item-1", rows.getString(0));
+                assertEquals(pos == 1 ? "zéro & \\" : "alpha", rows.getString(1));
+                assertEquals("same", rows.getString(2));
+                assertEquals(rows.getString(6), rows.getString(2));
+                assertEquals(Boolean.TRUE, rows.getObject(3));
+                assertEquals("item-1", rows.getString(4));
+                assertEquals(Integer.toString(pos), rows.getString(5));
+                assertTrue(rows.occurrence(2).orElseThrow().valuePath().endsWith("Item.code"));
+                assertEquals(new TransferValue.Text("same"), rows.sourceValue(2).orElseThrow());
+            }
+            assertTrue(rows.next());
+            assertEquals("item-2", rows.getString(0));
+            assertTrue(rows.occurrence().isPresent());
+            for (int c = 1; c <= 5; c++) assertNull(rows.getObject(c));
+            assertEquals("other", rows.getString(6));
+            assertTrue(rows.occurrence(2).isEmpty());
+            assertTrue(rows.sourceValue(2).isEmpty());
+            assertFalse(rows.next());
+        }
+        assertEquals(List.of("item-2"), values(file, plan, """
+                SELECT TID(i) FROM Item i WHERE (details[FIRST]->PARENT == i) IS UNKNOWN
+                AND NOT(DEFINED(details[LAST]->PARENT->code))
+                """));
+    }
+
+    @Test
+    void followsTheImmediateParentAtEachListAndBagOccurrence() throws Exception {
+        var plan = plan("Reference24", Files.readString(fixture("Reference24.ili"))
+                .replace("STRUCTURE Detail =", """
+                        STRUCTURE Child = label : TEXT*20; END Child;
+                        STRUCTURE Detail = children : BAG {0..*} OF Child;"""));
+        var xml = Files.readString(fixture("structures-and-link.xtf"))
+                .replace("<Detail><label>", """
+                        <Detail><children><Child><label>child</label></Child></children>
+                        <children><Child><label>child</label></Child></children><label>""");
+        var file = loadText(plan, xml);
+        assertEquals(List.of("second", "second", "first", "first"), values(file, plan, """
+                SELECT c->PARENT->label FROM Item i EXPAND i->details AS d EXPAND d->children AS c
+                WHERE c->PARENT->PARENT == i AND c->PARENT->PARENT->parent->title == "Parent"
+                """));
+        assertEquals(List.of("i1"), values(file, plan, """
+                SELECT TID(i) FROM Item i WHERE EXISTS(details[
+                    label == "first" AND EXISTS(children[PARENT->label == "first" AND PARENT->PARENT == i])
+                ]) AND ALL(details WHERE PARENT->count == 5)
+                """));
+        assertEquals(List.of("10"), values(file, plan,
+                "SELECT ELEMENT_SUM(details[PARENT->required == \"yes\"]->PARENT->count) FROM Item"));
+        assertEquals(List.of("2"), values(file, plan,
+                "SELECT ELEMENT_COUNT(details[PARENT->parent->title == \"Parent\"]) FROM Item"));
+        assertEquals(List.of("5"), values(file, plan,
+                "SELECT d->PARENT->count FROM Item LEFT EXPAND details[label == \"first\"] AS d"));
+        assertEquals(List.of("i1"), values(file, plan,
+                "SELECT TID(PARENT) FROM Item AS PARENT WHERE (details[3]->PARENT == PARENT) IS UNKNOWN"));
+    }
+
+    @Test
+    void preservesMissingAndInvalidSingleStructuresOnTheWayBack() throws Exception {
+        var plan = plan("RelationsDemo");
+        var xml = Files.readString(fixture("relations-demo.xtf")).replace("</Data>", """
+                <Item i:tid="missing"><title>no child</title></Item>
+                <Item i:tid="invalid"><title>bad child</title><details><Detail/></details></Item>
+                <Item i:tid="undefined"><title>undefined child</title><details><Detail/></details></Item>
+                </Data>""");
+        var file = directory.resolve("single-parent.duckdb");
+        try (var store = DuckDbStore.open(file, plan);
+             var reader = new Xtf24Reader(plan, new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+             var transfer = new TransferReader(plan) {
+                 @Override protected Optional<TransferEvent> readEvent(CancellationToken token) {
+                     return reader.readNext(token).map(event -> {
+                         if (!(event instanceof TransferEvent.ObjectEvent row)) return event;
+                         var item = row.object();
+                         var fields = new java.util.LinkedHashMap<>(item.data().values());
+                         fields.replaceAll((slot, value) -> {
+                             if (!(value instanceof TransferValue.Structured child) || !child.values().isEmpty()) return value;
+                             return fields.containsValue(new TransferValue.Text("bad child"))
+                                     ? new TransferValue.Invalid("?", "bad detail", 1, 1) : TransferValue.Undefined.INSTANCE;
+                         });
+                         return new TransferEvent.ObjectEvent(new TransferObject(item.identity(),
+                                 new TransferValue.Structured(item.type(), fields)), row.operation(), row.consistency());
+                     });
+                 }
+                 @Override protected void release() { }
+             }) {
+            store.importTransfer(transfer, RUN, DuckDbStore.ImportMode.INSPECT);
+        }
+        assertEquals(List.of("i1", "i2"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE details->PARENT == i"));
+        assertEquals(List.of("missing", "invalid", "undefined"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE (details->PARENT == i) IS UNKNOWN"));
+        assertEquals(List.of("missing", "undefined"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE NOT(DEFINED(details->PARENT->title))"));
+        assertEquals(List.of("invalid"), values(file, plan,
+                "SELECT TID(i) FROM Item i WHERE DEFINED(details->PARENT->title) IS UNKNOWN"));
+        assertEquals(List.of("3"), values(file, plan,
+                "SELECT COUNT(*) FROM Item i WHERE STATE(details->PARENT->title) == \"UNKNOWN\""));
+    }
+
+    @Test
+    void rejectsParentOutsideAnEmbeddedStructure() throws Exception {
+        var plan = plan("Reference24");
+        for (var path : List.of("PARENT", "parent->PARENT", "details[1]->PARENT->PARENT",
+                "details[1]->PARENT[1]", "required->PARENT")) {
+            String query = "SELECT /* 🏠 */ " + path + "->count FROM Item";
+            var error = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, query, 5));
+            assertEquals(Iql.Code.BINDING, error.code());
+            assertEquals(query.lastIndexOf("PARENT"), error.start(), query);
+            assertEquals(error.start() + 6, error.end());
+        }
     }
 
     @Test
@@ -2282,8 +2415,9 @@ class IqlTest {
         int tokenStart = nested.indexOf("owner");
         for (int caret : List.of(tokenStart, tokenStart + 2, tokenStart + "owner".length())) {
             var matches = Iql.complete(plan, nested, caret);
-            assertEquals(List.of("owner"), matches.stream().map(Iql.Completion::text).toList());
-            var match = matches.getFirst();
+            var expected = caret == tokenStart ? List.of("PARENT", "owner") : List.of("owner");
+            assertEquals(expected, matches.stream().map(Iql.Completion::text).toList());
+            var match = matches.getLast();
             assertEquals(tokenStart, match.start());
             assertEquals("owner", nested.substring(match.start(), match.end()));
         }
@@ -2315,7 +2449,7 @@ class IqlTest {
         assertEquals(nameStart, label.start());
         assertEquals("label", selection.substring(label.start(), label.end()));
         assertEquals(List.of("GEOMETRY"), completionTexts(list, "SELECT GEOM|" + withPosition));
-        assertEquals(List.of("marker"), completionTexts(list, "SELECT GEOMETRY(d->|)" + withPosition));
+        assertEquals(List.of("PARENT", "marker"), completionTexts(list, "SELECT GEOMETRY(d->|)" + withPosition));
         assertTrue(completionTexts(list, "SELECT po|s" + withPosition).contains("pos"));
         assertTrue(completionTexts(list, selection + " ORDER BY po|").contains("pos"));
         assertTrue(completionTexts(list, selection + " WHERE po|s > 1").contains("pos"));

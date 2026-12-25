@@ -48,7 +48,12 @@ final class IqlSql {
 
     record Row(ObjectDescriptor type, String fields, String typeName, String position,
                        SqlText valuePath, String associationId, String identity, String objectTable,
-                       boolean inspectable) implements Binding {}
+                       boolean inspectable, Row container) implements Binding {
+        Row(ObjectDescriptor type, String fields, String typeName, String position, SqlText valuePath,
+            String associationId, String identity, String objectTable, boolean inspectable) {
+            this(type, fields, typeName, position, valuePath, associationId, identity, objectTable, inspectable, null);
+        }
+    }
 
     record Identity(String typeName, String objectTable, String associationPath) {}
 

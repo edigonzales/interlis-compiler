@@ -196,6 +196,27 @@ class IqlSyntaxCompletionTest {
         }
     }
 
+    @Test
+    void followsOnlyTheContainingStructuresInCompletion() {
+        var plan = plan();
+        var from = " FROM Unique u EXPAND u->entries AS e EXPAND e->children AS c";
+        String partial = "!! 😀 nested path\nSELECT c->PARxx->PARENT->label" + from;
+        int start = partial.indexOf("PARxx");
+        var suggestion = Iql.complete(plan, partial, start + 3).stream()
+                .filter(match -> match.text().equals("PARENT")).findFirst().orElseThrow();
+        assertEquals("PARxx", partial.substring(suggestion.start(), suggestion.end()));
+        Iql.compile(plan, partial.substring(0, suggestion.start()) + suggestion.text()
+                + partial.substring(suggestion.end()), 10);
+        assertTrue(texts(plan, "SELECT c->|" + from).contains("PARENT"));
+        assertTrue(texts(plan, "SELECT c->PARENT->|" + from).containsAll(List.of("children", "PARENT")));
+        assertTrue(texts(plan, "SELECT c->PARENT->PARENT->|" + from).contains("label"));
+        assertFalse(texts(plan, "SELECT c->PARENT->PARENT->|" + from).contains("PARENT"));
+        assertTrue(texts(plan, "SELECT * FROM Unique u WHERE EXISTS(entries[PA|])").contains("PARENT"));
+        assertFalse(texts(plan, "SELECT * FROM Unique u WHERE EXISTS(members[PA|])").contains("PARENT"));
+        assertTrue(texts(plan, "SELECT * FROM Unique u WHERE EXISTS(entries[EXISTS(children[PARENT->|])])")
+                .containsAll(List.of("children", "PARENT")));
+    }
+
     private static TransferPlan plan() {
         String name = "QueryCompletion";
         var source = new SourceText(new SourceId("fixture:/QueryCompletion.ili"), new SourceRevision(1), """

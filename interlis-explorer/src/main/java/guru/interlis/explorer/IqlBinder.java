@@ -19,10 +19,32 @@ import static guru.interlis.explorer.IqlSyntax.*;
 final class IqlBinder {
     enum Metric { METRES, SQUARE_METRES }
 
-    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric, SymbolId literalUnit, String coordinateSystem) {
+    record Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric, SymbolId literalUnit,
+                String coordinateSystem, Type container) {
+        Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric,
+             SymbolId literalUnit, String coordinateSystem) {
+            this(kind, value, row, role, metric, literalUnit, coordinateSystem, null);
+        }
+        Type inside(Type owner) {
+            return new Type(kind, value, row, role, metric, literalUnit, coordinateSystem, owner);
+        }
         Type(Kind kind, TypeDescriptor value, ObjectDescriptor row, IqlModel.Role role, Metric metric) {
             this(kind, value, row, role, metric, null, null);
         }
+        // A projected structure belongs to the original slot, potentially
+        // several steps below the base object of a projection view.
+        Type ownerOf(IqlModel model, IqlModel.Member member) {
+            if (row.kind() != SymbolKind.VIEW) return this;
+            var view = model.view(row);
+            Type owner = object(view.base());
+            var path = view.columns().get(member.name());
+            for (var step : path.subList(0, path.size() - 1)) {
+                var target = model.target(step).orElseThrow();
+                owner = object(target).inside(target.kind() == SymbolKind.STRUCTURE ? owner : null);
+            }
+            return owner;
+        }
+
         SymbolId unit() {
             return value instanceof NumericType number ? number.range().unit().orElse(null) : literalUnit;
         }
@@ -79,11 +101,15 @@ final class IqlBinder {
         @Override public int hashCode() { return java.util.Objects.hash(step, element, identity); }
     }
 
-    record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex,
+    record BoundPath(String root, List<IqlModel.Step> steps, Type type, int expansionIndex,
                      Map<Integer, PathIndex> indices, BoundFilter filter, List<Integer> segments) {
         BoundPath {
             steps = List.copyOf(steps);
             segments = List.copyOf(segments);
+        }
+
+        boolean endsAtParent() {
+            return !steps.isEmpty() && steps.getLast() == IqlModel.Parent.INSTANCE;
         }
 
         BoundPath semantic() {
@@ -397,7 +423,7 @@ final class IqlBinder {
                 int index = aliasIndex(columns, p);
                 if (index < 0) {
                     if (catalog == null && p.segments().size() == 1 && p.selectors().isEmpty()
-                            && !p.first().is("THIS") && !scope.aliases().containsKey(p.name()) && !hasMember(scope, p.name())
+                            && !p.first().is("THIS") && !p.name().equals("PARENT") && !scope.aliases().containsKey(p.name()) && !hasMember(scope, p.name())
                             && columns.stream().anyMatch(c -> c.selection().alias() != null)) {
                         var names = new ArrayList<>(scope.aliases().keySet());
                         for (var c : columns) if (c.selection().alias() != null) names.add(c.selection().alias().text());
@@ -516,10 +542,20 @@ final class IqlBinder {
         var indices = new HashMap<Integer, PathIndex>();
         String root = explicit && !current ? path.first().text() : scope.implicit();
         Type type = scope.aliases().get(root);
-        var steps = new ArrayList<IqlModel.Member>();
+        var steps = new ArrayList<IqlModel.Step>();
         var segments = new ArrayList<Integer>();
         for (int i = explicit ? 1 : 0; i < path.segments().size(); i++) {
             Token token = path.segments().get(i);
+            if (token.text().equals("PARENT")) {
+                if (type.container() == null || type.value() instanceof CollectionType) {
+                    throw token.error("PARENT requires an embedded structure. Use an outer alias across a role or reference");
+                }
+                if (path.selectors().containsKey(i)) throw token.error("PARENT does not accept a selector");
+                type = type.container();
+                segments.add(i);
+                steps.add(IqlModel.Parent.INSTANCE);
+                continue;
+            }
             var owner = type.row();
             if (owner == null) {
                 if (i == 0) throw diagnostics.scalarElement(token, scope.aliases().keySet());
@@ -579,7 +615,13 @@ final class IqlBinder {
             segments.add(i);
             steps.add(member);
             type = switch (member) {
-                case IqlModel.Attribute a -> Type.attribute(a.type());
+                case IqlModel.Attribute a -> {
+                    var field = Type.attribute(a.type());
+                    if (!(a.type() instanceof StructureValueType || a.type() instanceof CollectionType)) yield field;
+                    // Materialise the immediate owner type, retaining only containment edges.
+                    var container = type.row() != null ? type : Type.object(owner).inside(type.container());
+                    yield field.inside(container.ownerOf(model, a));
+                }
                 case IqlModel.Role role -> new Type(Kind.VALUE, null, null, role, null);
             };
             if (selection instanceof PositionSelector position) {
@@ -898,7 +940,7 @@ final class IqlBinder {
         }
         var type = model.type(collection.elementType());
         return type instanceof StructureValueType
-                ? Type.object(model.target(type).orElseThrow(() -> token.error("No common element type")))
+                ? Type.object(model.target(type).orElseThrow(() -> token.error("No common element type"))).inside(field.container())
                 : Type.attribute(type);
     }
 
@@ -978,7 +1020,7 @@ final class IqlBinder {
             }
             case Defined d -> {
                 if (d.value() instanceof Path p && catalog == null) {
-                    if (path(scope, p).row() != null && !p.indexed()) {
+                    if (path(scope, p).row() != null && !p.indexed() && !paths.get(p).endsAtParent()) {
                         throw p.last().error("Expected an attribute, role or position");
                     }
                 } else if (d.value() instanceof Literal literal) {

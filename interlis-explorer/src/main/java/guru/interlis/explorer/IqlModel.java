@@ -59,7 +59,10 @@ final class IqlModel {
         }
     }
 
-    sealed interface Member permits Attribute, Role {
+    sealed interface Step permits Member, Parent {}
+    enum Parent implements Step { INSTANCE }
+
+    sealed interface Member extends Step permits Attribute, Role {
         default TransferSlot transferSlot() {
             if (this instanceof Attribute a) return a.slot();
             var role = (Role) this;
