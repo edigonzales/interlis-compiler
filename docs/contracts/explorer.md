@@ -44,6 +44,13 @@ für Parser, Bindung und Vorschläge beschrieben. Die Textlänge verwendet
 die Unicode-Gewichte des Modells. Die SQL-Auswertung benötigt weder eine
 registrierte Java-Funktion noch zusätzliche Tabellen im Store.
 
+`Iql.complete(text, caret)` ergänzt Schlüsselwörter und eingebaute
+Funktionen ohne Transferplan. Die bestehende Überladung mit Transferplan
+ergänzt zudem Modellelemente. Beide liefern unveränderliche Vorschläge mit
+UTF-16-Ersetzungsbereichen und lassen Kommentare und Textliterale aus.
+Die Überladung ist additiv; die veröffentlichte Compiler-SDK-Vertragsversion
+bleibt unverändert.
+
 Die Bindung löst Einheitenfaktoren über dieselbe Modellfunktion wie
 Compiler und Validator auf. Umgerechnete Werte tragen einen synthetischen
 numerischen Typ mit der Zieleinheit und ohne erfundene Modellgrenzen.
