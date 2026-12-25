@@ -1,6 +1,7 @@
-# interlis-java
+# INTERLIS Compiler
 
 Der Compiler prüft INTERLIS-Modelle (.ili) der Versionen 2.3 und 2.4.
+Dieses Repository enthält die CLI, die Desktop-Anwendung und das Java-SDK.
 Der [eigenständige Validator](https://github.com/edigonzales/interlis-validator) prüft XTF-Lieferungen beider Versionen gegen ihre Modelle,
 einschliesslich datensatzweiter Regeln und Geometrietopologie.
 

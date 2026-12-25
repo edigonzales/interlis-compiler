@@ -210,7 +210,7 @@ Minuten. Damit lässt sich die Ablehnung von 08a bis 08c unterscheiden.
 | `12b-ende` | [Modellabschluss][kopf] mit Semikolon statt Punkt. | Gleicher Syntaxfehler. Korrekt ist `END IlisTour.` (§ 3.5.1). |
 | `12c` | [`Division`][division] trennt die Parameter mit Komma. | Beide verlangen ein Semikolon (§ 3.14). |
 
-[compiler]: https://github.com/edigonzales/interlis-java/commit/f13c5d06d1091a16c3ad09127d34fa72b2bf68f6
+[compiler]: https://github.com/edigonzales/interlis-compiler/commit/f13c5d06d1091a16c3ad09127d34fa72b2bf68f6
 [boden]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/AFU/SO_AFU_Bodeneinheiten_20251210.ili#L1124
 [gefahren]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/AFU/SO_AFU_Naturgefahren_20240515.ili#L761
 [union]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/AGI/GeoW_FunctionsExt_23.ili#L71-L77
@@ -228,8 +228,8 @@ Minuten. Damit lässt sich die Ablehnung von 08a bis 08c unterscheiden.
 [fp-geometrie]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/mirror/geoadmin/models.geo.admin.ch/Swisstopo/replaced/FPDatenservice_DM.ili#L648
 [realisierung]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/mirror/geoadmin/models.geo.admin.ch/Swisstopo/replaced/FPDatenservice_DM.ili#L551-L554
 [lv03]: https://github.com/sogis/sogis-interlis-repository/blob/b3cdd5ece78e6eb8d58bbafeb27979c2e15138ac/models/mirror/geoadmin/models.geo.admin.ch/Swisstopo/replaced/FPDatenservice_DM.ili#L603-L611
-[snapshot]: https://github.com/edigonzales/interlis-java/commit/ed7a729c7ca9a48e32464cde4845bfcd2b0736de
-[korrektur]: https://github.com/edigonzales/interlis-java/commit/42f09b1bb8aa81f9c0ab72a657a07c46960a4e70
+[snapshot]: https://github.com/edigonzales/interlis-compiler/commit/ed7a729c7ca9a48e32464cde4845bfcd2b0736de
+[korrektur]: https://github.com/edigonzales/interlis-compiler/commit/42f09b1bb8aa81f9c0ab72a657a07c46960a4e70
 [matrix]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/c4b64f10a2f6b093fc03df840d2808797713d8b2/spec/tests/README.md
 [befunde]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/c4b64f10a2f6b093fc03df840d2808797713d8b2/spec/P1-BEFUNDE.md
 [proben]: https://codeberg.org/edigonzales/doc-interlis-userhb/src/commit/c4b64f10a2f6b093fc03df840d2808797713d8b2/spec/tests/run.py

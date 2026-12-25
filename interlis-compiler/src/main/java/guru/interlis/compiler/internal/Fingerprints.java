@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 /** Canonical fingerprint helpers. */
 public final class Fingerprints {
+    // Stable provenance and cache identifier, independent of the repository name.
     public static final String COMPILER_VERSION = "interlis-java/0.2.0-SNAPSHOT";
     public static final String GRAMMAR_VERSION =
             "geostandards-ch/interlis-antlr4@f8f97238c2540a49915f8bb97ee99bbf434b74da+antlr-4.13.2+sections-v2+expressions-v2+recovery-v2";

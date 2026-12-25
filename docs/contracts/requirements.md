@@ -302,9 +302,9 @@ Aussagen der ausführbaren Tests. Die Arbeitsregeln stehen in [AGENTS.md](../../
 
 | ID | Anforderung | Fachvertrag | Prüfhinweis |
 |---|---|---|---|
-| <a id="adr-001"></a>`ADR-001` | Monorepo `interlis-java`, Namespace `guru.interlis` | [Vertrag](../architecture.md) | expliziter Produkt-/Namensentscheidung |
+| <a id="adr-001"></a>`ADR-001` | Compiler-Repository `interlis-compiler`, Namespace `guru.interlis` | [Vertrag](../architecture.md) | expliziter Produkt-/Namensentscheidung |
 | <a id="adr-002"></a>`ADR-002` | Java 25 ohne Preview | [Vertrag](../architecture.md) | nachgewiesener Zielplattformblockade mit Variantenvergleich |
-| <a id="adr-003"></a>`ADR-003` | Die Wrapper in interlis-java und interlis-web bauen JVM-Produkte und beide Wasm-Backends. | [Vertrag](../development/build.md) | Teilprojektabhängigkeiten und normale Gradle-Aufgaben |
+| <a id="adr-003"></a>`ADR-003` | Die Wrapper in interlis-compiler und interlis-web bauen JVM-Produkte und beide Wasm-Backends. | [Vertrag](../development/build.md) | Teilprojektabhängigkeiten und normale Gradle-Aufgaben |
 | <a id="adr-004"></a>`ADR-004` | ANTLR 4 als interne Syntaxbasis | [Vertrag](../architecture.md) | gemessenem Recovery-/Performanceproblem mit überprüftem Alternativparser |
 | <a id="adr-005"></a>`ADR-005` | SyntaxSnapshot, AnalysisSnapshot und CompiledSchema | [Vertrag](../architecture.md) | Änderung muss alle drei Nutzungskategorien erhalten |
 | <a id="adr-006"></a>`ADR-006` | Immutable veröffentlichte Graphen, Builder intern | [Vertrag](../architecture.md) | belegtem Problem mit gleichwertigem Zustandsvertrag |

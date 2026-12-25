@@ -7,7 +7,7 @@ Plattform-ZIPs enthalten Java 25 und die Schrift für die Quellansicht.
 
 Wähle im [Snapshot-Repository](https://jars.sogeo.services/snapshots/guru/interlis/interlis-compiler-gui/0.2.0-SNAPSHOT/)
 das ZIP für deinen Rechner. Die Zusammenfassung des erfolgreichen
-[Publish-Jobs](https://github.com/edigonzales/interlis-java/actions/workflows/jvm-snapshots.yml)
+[Publish-Jobs](https://github.com/edigonzales/interlis-compiler/actions/workflows/jvm-snapshots.yml)
 enthält direkte Downloadlinks und die SHA-256-Prüfsummen.
 
 Entpacke das gesamte ZIP. Öffne die Anwendung per Doppelklick. Du brauchst

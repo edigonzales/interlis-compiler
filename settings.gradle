@@ -39,7 +39,8 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'interlis-java'
+// Keep the root distinct from the SDK module for Gradle composite substitution.
+rootProject.name = 'interlis-compiler-build'
 
 include 'interlis-compiler',
         'interlis-compiler-cli',

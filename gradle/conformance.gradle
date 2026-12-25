@@ -49,7 +49,7 @@ tasks.register('compilerTestSuite') {
             suite: new File(upstream, 'suite/test-cases.json').path, outputDirectory: output.path,
             cacheDirectory: layout.buildDirectory.dir('conformance/upstream/fixtures').get().asFile.path,
             timeoutSeconds: 60, parallelism: 4, xpassPolicy: 'fail', filter: compilerTestSuiteFilter.get(),
-            compilers: [[id: 'interlis-java', source: launcher.path, command: ['{compiler}', 'check', '--json', '--no-cache', '{files}'],
+            compilers: [[id: 'interlis-compiler', source: launcher.path, command: ['{compiler}', 'check', '--json', '--no-cache', '{files}'],
                          acceptedExitCodes: [0], rejectedExitCodes: [1],
                          internalErrorPatterns: ['internal failure:', 'Exception in thread'],
                          baseline: file('testdata/conformance/compiler-test-suite-baseline.json').path]]

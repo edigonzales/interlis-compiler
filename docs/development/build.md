@@ -96,8 +96,21 @@ veröffentlichten Maven-JARs benötigen entsprechend mehr Speicherplatz.
 Die [Testanleitung](testing.md) beschreibt die separaten Konformitäts- und
 Desktopprüfungen. [Packaging](../../packaging/README.md) ordnet die Paketquellen ihren Distributionszielen zu.
 
+## Lokale Einbindung
+
+Das Repository heisst `interlis-compiler`. Bei bestehenden Checkouts aktualisiert
+`git remote set-url origin https://github.com/edigonzales/interlis-compiler.git`
+die HTTPS-Adresse. Bei SSH lautet die Adresse `git@github.com:edigonzales/interlis-compiler.git`.
+
+Verwende in Verbraucherprojekten `--include-build ../interlis-compiler` mit dem
+Pfad zum Checkout. Das Gradle-Wurzelprojekt heisst `interlis-compiler-build`,
+damit nur das Bibliotheksprojekt `:interlis-compiler` die Maven-Koordinate
+`guru.interlis:interlis-compiler` im Composite Build anbietet. Die veröffentlichten
+Koordinaten, JPMS-Namen und die Compilerkennung in bestehenden Fingerprints
+bleiben durch die Umbenennung unverändert.
+
 ## Portable Backends
 
 [INTERLIS Web](https://github.com/edigonzales/interlis-web/blob/main/docs/development/build.md) baut und prüft die
 Bridge und beide Backends. Für lokale SDK-Änderungen verwende in dessen
-Checkout `./gradlew --include-build ../interlis-java check`.
+Checkout `./gradlew --include-build ../interlis-compiler check`.

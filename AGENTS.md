@@ -1,4 +1,4 @@
-# Arbeitsregeln für interlis-java
+# Arbeitsregeln für interlis-compiler
 
 - Bearbeite den erteilten Auftrag. Prüfe vor Änderungen Branch, Index und
   Arbeitsbaum, erhalte fremde Änderungen und lies die betroffenen
