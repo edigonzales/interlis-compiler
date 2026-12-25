@@ -1,9 +1,0 @@
-INTERLIS 2.3;
-MODEL Witness23 AT "https://example.org/witness" VERSION "1" =
- TOPIC Data =
-  DOMAIN Point = COORD 0.000 .. 50.000, 0.000 .. 50.000;
-  CLASS AreaPart =
-   shape : MANDATORY SURFACE WITH (STRAIGHTS,ARCS) VERTEX Point WITHOUT OVERLAPS > 0.050;
-  END AreaPart;
- END Data;
-END Witness23.

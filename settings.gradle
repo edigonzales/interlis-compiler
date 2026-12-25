@@ -34,26 +34,31 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { settings.ext.addMavenRepository(delegate) }
+    repositories {
+        // Only the TeaVM validation smoke test consumes this external module.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri(providers.gradleProperty('snapshotRepositoryUrl').get())
+                    mavenContent { snapshotsOnly() }
+                }
+            }
+            filter { includeModule 'guru.interlis', 'interlis-validation' }
+        }
+        settings.ext.addMavenRepository(delegate)
+    }
 }
 
 rootProject.name = 'interlis-java'
 include('interlis-wasm-teavm', 'interlis-wasm-webimage')
 
-include 'interlis-validator-bindist',
-        'interlis-compiler',
+include 'interlis-compiler',
         'interlis-compiler-cli',
         'interlis-compiler-gui',
         'interlis-model',
         'interlis-projection',
         'interlis-repository',
         'interlis-transfer',
-        'interlis-validation',
-        'interlis-validation-host',
-        'interlis-validation-functions',
-        'interlis-validation-jts',
-        'interlis-validation-mvstore',
-        'interlis-validator-cli',
         'interlis-wasm-bridge',
         'interlis-workspace',
         'interlis-csv', 'interlis-xtf'

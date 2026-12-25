@@ -50,7 +50,7 @@ test('bindists require a single unclassified ZIP', () => {
     assert.throws(() => publishedVersion(zip() + zip(), version, ['']), /duplicate ZIP/);
 });
 
-for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'interlis-compiler-gui-bindist', 'interlis-validator-bindist']) {
+for (const artifact of ['interlis-compiler-cli', 'interlis-compiler-gui', 'interlis-compiler-gui-bindist']) {
     test(artifact + ' verifies local and downloaded bytes before reporting links', t => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compiler-snapshot-'));
         t.after(() => fs.rmSync(root, {recursive: true, force: true}));

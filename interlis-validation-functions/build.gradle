@@ -1,4 +1,0 @@
-dependencies {
-    api project(':interlis-validation')
-    implementation project(':interlis-compiler')
-}

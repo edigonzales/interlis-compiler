@@ -1,9 +1,0 @@
-<i:transfer xmlns:i="http://www.interlis.ch/xtf/2.4/INTERLIS" xmlns="http://www.interlis.ch/xtf/2.4/Recovery">
-  <i:headersection><i:models><i:model>Recovery</i:model></i:models><i:sender>test</i:sender></i:headersection>
-  <i:datasection>
-    <Data i:bid="catalogue">
-      <Target i:tid="72929271-14fb-45fd-bde0-b80bd63d4241"><code>abc</code><sound>7</sound></Target>
-      <Target i:tid="72929271-14fb-45fd-bde0-b80bd63d4242"><code>5</code><sound>7</sound></Target>
-    </Data>
-  </i:datasection>
-</i:transfer>

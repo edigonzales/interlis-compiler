@@ -50,7 +50,7 @@ async function downloadChecksum(url) {
 async function verify(repository, artifactId, bundle) {
     const cli = artifactId === 'interlis-compiler-cli';
     const gui = artifactId === 'interlis-compiler-gui';
-    const bindist = ['interlis-compiler-bindist', 'interlis-compiler-gui-bindist', 'interlis-validator-bindist'].includes(artifactId);
+    const bindist = ['interlis-compiler-bindist', 'interlis-compiler-gui-bindist'].includes(artifactId);
     assert(repository && (cli || gui || bindist) && bundle && process.argv.length === 5,
         'Supply the Maven repository URL, artifact ID, and verified snapshot ZIP directory');
     const classifiers = cli || gui ? platforms : [''];

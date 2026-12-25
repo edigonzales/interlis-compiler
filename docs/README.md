@@ -9,8 +9,8 @@
 
 ## Validator
 
-- [XTF-Lieferungen mit der CLI prüfen](usage/validator.md)
-- [Validator im Java SDK einbetten](usage/sdk.md#validator)
+- [XTF-Lieferungen mit der CLI prüfen](https://github.com/edigonzales/interlis-validator/blob/main/docs/usage/validator.md)
+- [Validator im Java SDK einbetten](https://github.com/edigonzales/interlis-validator/blob/main/docs/usage/sdk.md#validator)
 
 ## INTERLIS Object Explorer
 
@@ -21,7 +21,7 @@ werden im eigenen Repository entwickelt und ausgeliefert.
 
 - [Quellen und Syntax](contracts/sources-and-syntax.md), [Compiler und Modell](contracts/compiler-and-model.md),
   [Sprachsemantik](contracts/language-semantics.md) und [Normauslegung](contracts/norm-decisions.md)
-- [Transferdaten und Validierung](contracts/transfer-and-validation.md)
+- [Transferdaten](contracts/transfer-and-validation.md)
 - [Workspace](contracts/workspace-and-lsp.md), [Repositories](contracts/repositories.md)
   und [Diagnostik](contracts/diagnostics.md)
 - [Projektion](contracts/projection.md), [Formatierung](contracts/formatting.md)

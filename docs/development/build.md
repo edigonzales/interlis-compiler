@@ -63,10 +63,8 @@ bleiben separat.
 | `:interlis-compiler-cli:installDist` | `interlis-compiler-cli/build/install/interlis-compiler/` |
 | `compilerZip compilerZipChecksum` | Compiler-ZIP und Prüfsumme unter `build/distributions/compiler/` |
 | `compilerAppZip compilerAppZipChecksum` | Compiler mit Java-Laufzeit und zugehörige `SHA256SUMS` unter `build/distributions/apps/` |
-| `:interlis-validator-bindist:validatorZip` | Validator für Java 25 ohne Laufzeit unter `interlis-validator-bindist/build/distributions/` |
-| `validatorAppZip` | Validator mit Java-Laufzeit unter `build/distributions/apps/` |
 | `sdkZip` | `build/distributions/sdk/sdk.zip` als Compiler-SDK mit CLI und Compilerbeispielen |
-| `packageTest` | Prozessprüfungen für Compiler, SDK und Validator. |
+| `packageTest` | Prozessprüfungen für Compiler und SDK. |
 | `:interlis-compiler-gui:run` | Modularer Desktop-Start |
 | `:interlis-compiler-gui:guiRuntime` | Verlinkte Laufzeit unter `interlis-compiler-gui/build/gui/runtime/` |
 | `:interlis-compiler-gui:guiApp` | Natives jpackage-App-Image für den Buildrechner unter `interlis-compiler-gui/build/gui/` |

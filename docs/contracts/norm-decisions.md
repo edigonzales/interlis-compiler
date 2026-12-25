@@ -341,7 +341,7 @@ Dies gilt auch für eingebettete Beziehungen (§3.3.9.1) und
 [Referenzattribute (§3.3.11.14, S. 92)](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=92).
 
 ilivalidator 1.15.1 akzeptierte die fehlende Ziel-BID in der
-[Solothurner Nutzungsplanung der Gemeinde 2549](../development/validator-data-findings.md#basket-verweise-in-der-nutzungsplanung).
+[Solothurner Nutzungsplanung der Gemeinde 2549](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#basket-verweise-in-der-nutzungsplanung).
 Der Validator folgt hier der Transferregel von INTERLIS 2.3.
 
 **XTF 2.4.** Auch bei einer `EXTERNAL`-Rolle mit Ziel in einem anderen
@@ -381,7 +381,7 @@ Das [normative Geometrieschema in Anhang C](https://www.interlis.ch/download/int
 legt dieselbe Reihenfolge fest. `ArcSegmentType` erweitert die Sequenz
 von `LineSegmentType` um die Zwischenpunktkoordinaten und den Radius.
 
-**DMAV-Kompatibilität.** In den [Solothurner Fixpunktlieferungen](../development/validator-data-findings.md#fixpunkte-der-kategorie-3)
+**DMAV-Kompatibilität.** In den [Solothurner Fixpunktlieferungen](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#fixpunkte-der-kategorie-3)
 steht im Nachführungsperimeter teilweise `a1, a2, c1, c2`.
 ilivalidator 1.15.1 akzeptiert diese Reihenfolge. Unser Validator lehnt sie
 im Standardprofil beim Lesen als `INVALID_WIRE` ab. Das vom Object Explorer
@@ -405,7 +405,7 @@ lässt die UUID-Formprüfung Gross- und Kleinbuchstaben zu. Der Validator
 ändert die gelieferten Kennungen nicht.
 
 ilivalidator 1.15.1 akzeptierte die grossgeschriebenen OIDs der
-[DMAV-Fixpunkte in Gemeinde 2549](../development/validator-data-findings.md#fixpunkte-der-kategorie-3).
+[DMAV-Fixpunkte in Gemeinde 2549](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#fixpunkte-der-kategorie-3).
 Dort legt das Topic `OID AS INTERLIS.UUIDOID` fest.
 
 ## Codierung von BAG OF und LIST OF in XTF 2.4
@@ -427,7 +427,7 @@ Einträge so codiert (Namensräume und weitere Felder weggelassen):
 <Dokumente><Dokument><Titel>Plan</Titel></Dokument></Dokumente>
 ```
 
-In der [Solothurner Solaranlagen-Lieferung](../development/validator-data-findings.md#strukturwerte-bei-solaranlagen)
+In der [Solothurner Solaranlagen-Lieferung](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#strukturwerte-bei-solaranlagen)
 stehen mehrere Strukturelemente im selben Attribut-Element.
 ilivalidator 1.15.1 akzeptiert diese Gruppierung. Der XTF-2.4-Reader meldet
 im Standardprofil beim zweiten Strukturelement `INVALID_WIRE`.
@@ -446,7 +446,7 @@ Der Reader übergibt decodierbare Textwerte unverändert an die Validierung.
 Der Validator beanstandet das erste unzulässige Steuerzeichen je Wert.
 So bleibt U+0081 auch in einem gültig UTF-8-codierten Text unzulässig.
 ilivalidator 1.15.1 akzeptierte die beiden betroffenen
-[Standortnamen der Solothurner Wanderwege](../development/validator-data-findings.md#steuerzeichen-in-standortnamen).
+[Standortnamen der Solothurner Wanderwege](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#steuerzeichen-in-standortnamen).
 
 ## Gemeinsame Randintervalle und Koordinatengenauigkeit in XTF 2.3
 
@@ -471,7 +471,7 @@ zu einer Strecke nicht nochmals auf das Koordinatenraster. Auch
 bestimmte Überschneidungen mit Kreisbögen bezieht sich auf die Pfeilhöhe
 ([§2.8.12.2, S. 49–50](https://www.interlis.ch/download/interlis2/ili2-refman_2006-04-13_d.pdf#page=49)).
 
-ilivalidator 1.15.1 akzeptierte die beiden [Waldplan-Lieferungen](../development/validator-data-findings.md#waldplan-2461-und-2465).
+ilivalidator 1.15.1 akzeptierte die beiden [Waldplan-Lieferungen](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#waldplan-2461-und-2465).
 Die Prüfung der 39 Befunde bestätigt die Unterscheidung zwischen
 gemeinsamem Randintervall und punktueller Berührung.
 
@@ -498,7 +498,7 @@ Validator meldet jedes nachgewiesene verschachtelte Ringpaar mit
 `GEOMETRY_HOLE_OUTSIDE_SHELL`. Der Datenpfad bezeichnet den eingeschlossenen
 Innenrand, der zugehörige zweite Pfad den umschliessenden Innenrand.
 ilivalidator 1.15.1 akzeptierte die
-[Naturgefahren-Lieferung und die Gegenproben](../development/validator-data-findings.md#naturgefahren)
+[Naturgefahren-Lieferung und die Gegenproben](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#naturgefahren)
 auch mit verschachtelten Innenrändern.
 
 ## Zeichenvorrat von Textwerten in XTF
@@ -527,7 +527,7 @@ Beide Modi prüfen die [Steuerzeichen gemäss XTF 42](#xtf-decision-42),
 die Textlänge und die sonstigen Typregeln. Der Reader decodiert den
 Transfer in beiden Fällen gleich. Die Prüfung normalisiert den Text
 nicht. So unterscheidet sie `ü` (U+00FC) von `u` mit nachfolgendem
-U+0308. Das zeigen die [Solothurner Gegenproben](../development/validator-data-findings.md#zeichenvorrat).
+U+0308. Das zeigen die [Solothurner Gegenproben](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#zeichenvorrat).
 
 ## Kardinalitäten bei unvollständigen Beziehungen
 
@@ -560,7 +560,7 @@ Fehlt in XTF 2.3 allein die Ziel-`BID`, bleibt die Referenz gemäss
 typgerecht und über die externe Rolle im anderen Basket zulässig, zählt
 es für die Kardinalität. Das macht die Referenz für Objektpfade nicht
 gültig. Für ein fehlendes, mehrdeutiges oder unzulässiges Ziel gilt diese
-Ausnahme nicht. Die [Gegenproben zur Nutzungsplanung](../development/validator-data-findings.md#kardinalitäten-in-der-nutzungsplanung)
+Ausnahme nicht. Die [Gegenproben zur Nutzungsplanung](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#kardinalitäten-in-der-nutzungsplanung)
 zeigen den Unterschied an derselben Lieferung.
 
 ## Vollständigkeit bei geerbten Eindeutigkeitsbedingungen
@@ -589,7 +589,7 @@ Instanzen vorkommen, entscheidet dabei nicht über die Vollständigkeit.
   (`VIOLATED`). Der Validator meldet `DATASET_UNIQUE_DUPLICATE` mit
   beiden Objektstellen.
 
-Die [Gegenproben mit DMAV, CoordSys und Fruchtfolgeflächen](../development/validator-data-findings.md#eindeutigkeit-von-metaobjektnamen)
+Die [Gegenproben mit DMAV, CoordSys und Fruchtfolgeflächen](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-data-findings.md#eindeutigkeit-von-metaobjektnamen)
 decken beide Sprachversionen ab.
 
 ## Lokale Datenwerte

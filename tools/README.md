@@ -21,15 +21,4 @@ Rohdaten und Zusammenfassung gehen in das gewählte Ausgabeverzeichnis.
 Die [Messanleitung](../docs/development/benchmarks.md#compiler-modellauflösung)
 zeigt einen vollständigen Aufruf.
 
-## Validator-Messungen
-
-`tools/prepare-validator-benchmark.sh` lädt öffentliche Modelle und Transfers
-in `VALIDATOR_BENCHMARK_ROOT/inputs`. `tools/benchmark-validator.sh --help`
-zeigt die lokale Eingabeaufbereitung und die gezielte Messung installierter
-Validatoren. Der Paarvergleich prüft Exitcodes und JSON-Berichte und schreibt
-Wallzeit- und RSS-Daten in ein neues Ausgabeverzeichnis.
-
-Die [Messanleitung](../docs/development/benchmarks.md#validator-paarvergleich)
-beschreibt auch die Geometrie- und Speichersonden sowie den Vergleich eines
-archivierten CLI-Berichts. Die Reporter und Eingabehelfer unter
-`verification/` werden von den Messwerkzeugen verwendet.
+[Validator-Messungen und Werkzeuge](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/benchmarks.md) liegen beim Validator.

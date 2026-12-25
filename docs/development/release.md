@@ -24,8 +24,7 @@ bewertet die Kompatibilität anhand der Verträge und ihrer Verbraucher.
 
 Der [Workflow](../../.github/workflows/jvm-snapshots.yml) verwendet Temurin
 25.0.3. Linux x64 und Windows x64 führen jeweils `packageTest`
-und `compilerAppZipChecksum` aus. Sie laden die geprüften Compiler- und
-Validator-Anwendungen inklusive Laufzeit sowie die SHA-256-Prüfsumme des
+und `compilerAppZipChecksum` aus. Sie laden die geprüften Compiler-Anwendungen inklusive Laufzeit sowie die SHA-256-Prüfsumme des
 Compiler-ZIPs als Workflow-Artefakte hoch.
 
 Die macOS-CI pausiert. Lokale Builds für Apple Silicon bleiben möglich.
@@ -41,11 +40,10 @@ im jeweiligen Dateimanager.
 
 Linux führt zusätzlich `check`, `compilerZipChecksum`, die
 [Tests der Snapshot-Prüfung](testing.md#direkte-prüfungen), die Compiler Test
-Suite und die Validator Test Suite aus. Windows prüft gezielt CLI, Repository
-und Validator.
+Suite aus. Windows prüft gezielt CLI und Repository.
 
 Der Portable-Job prüft die erzeugten TeaVM-JS- und WasmGC-Artefakte mit Node
-und Chromium. Dazu gehören Client, Worker, Diagrammprojektion und der
+und Chromium. Dazu gehören Client, Worker, Diagrammprojektion und die
 Validator-WasmGC-Probe. Für eine Browserveröffentlichung werden die
 zugesagten Browser mit den tatsächlichen Browserartefakten geprüft.
 
@@ -78,7 +76,7 @@ Danach veröffentlicht Gradle mit
 `publishCompilerCliSnapshotPublicationToJvmSnapshotsRepository` die
 [Compiler-CLI mit Laufzeit](../usage/compiler.md#starten) unter
 `guru.interlis:interlis-compiler-cli:0.2.0-SNAPSHOT`. Eine Maven-Publikation
-enthält ein gemeinsames POM und je ein ZIP für `linux-x64` und `win32-x64`. Die Validator-ZIPs mit Laufzeit bleiben Workflow-Artefakte.
+enthält ein gemeinsames POM und je ein ZIP für `linux-x64` und `win32-x64`.
 
 Die [Compiler-GUI](../usage/desktop.md) folgt mit zwei Maven-Publikationen.
 
@@ -96,12 +94,8 @@ Dateien können im Repository verbleiben.
 
 Der [Language Server](https://github.com/edigonzales/interlis-language-server/blob/main/docs/development.md) baut und veröffentlicht sein ZIP im eigenen Repository.
 
-`publishValidatorSnapshot` veröffentlicht Java-25-JARs mit POM,
-Gradle-Modulmetadaten und Quellen unter `guru.interlis`. Auf die Module
-`interlis-model` und `interlis-compiler` folgen Workspace, Transfer, XTF, CSV,
-Repository, Projektion und die fünf Validierungsmodule. Abschliessend folgt
-`guru.interlis:interlis-validator-bindist:0.2.0-SNAPSHOT@zip` ohne Laufzeit.
-Die Linux-Prüfung startet den entpackten Validator. Der Publish-Job
-übernimmt dieses ZIP über `-PverifiedValidatorDir=publication/validator`
-und prüft seine SHA-256-Prüfsumme vor und nach dem Upload. Die
-[SDK-Anleitung](../usage/sdk.md#validator) zeigt die Einbindung.
+`publishCompilerSdkSnapshot` veröffentlicht die Java-25-Bibliotheken für
+Modell, Compiler, Workspace, Transfer, XTF, CSV, Repository und Projektion
+mit POM, Gradle-Modulmetadaten und Quellen unter `guru.interlis`.
+Der [Validator](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/testing.md) veröffentlicht seine fünf Bibliotheken
+und die CLI aus seinem eigenen main-Build.

@@ -1,9 +1,0 @@
-INTERLIS 2.4;
-MODEL ImplicitTrackWidth AT "https://example.org/review" VERSION "1" =
-  DOMAIN Point = COORD -5 .. 5, -5 .. 5;
-  TOPIC Data =
-    CLASS Object =
-      line : POLYLINE WITH (STRAIGHTS, ARCS) VERTEX Point WITHOUT OVERLAPS;
-    END Object;
-  END Data;
-END ImplicitTrackWidth.

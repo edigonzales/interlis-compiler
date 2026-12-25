@@ -50,7 +50,7 @@ liegen bei der Extension.
   JVM-Produkte, Distributionen und portable Backends. Gradle-Teilprojekte
   deklarieren ihre direkten Abhängigkeiten. JPMS-Deskriptoren definieren die
   Modulgrenzen. Der [Language Server](https://github.com/edigonzales/interlis-language-server) ist ein externer SDK-Verbraucher.
-  Die Plattform-ZIPs für Compiler und Validator enthalten je eine
+  Die Plattform-ZIPs des Compilers enthalten eine
   jlink-Laufzeit. Das Compiler-Snapshot-ZIP und das SDK behalten ihren eigenen
   Java-25-Einstieg.
 - Ein frischer Checkout baut ohne lokale Projektartefakte. Verwende native
@@ -70,8 +70,8 @@ liegen bei der Extension.
   Originalidentitäten bleiben erhalten.
 - Keine separaten JSON-/YAML-/XML-/Properties-Testregistrierungen, Norm-Test-
   Mappings, generierten Testpläne oder künstlichen Coverage-Inventare. Keine
-  gleichwertige Ersatzregistry in Java. Fachliche Ausnahmen sind eng begründete Abweichungen in den
-  externen Compiler Test Suite und Validator Test Suite.
+  gleichwertige Ersatzregistry in Java. Fachliche Ausnahmen sind eng begründete Abweichungen in der
+  externen Compiler Test Suite. Der [Validator](https://github.com/edigonzales/interlis-validator) besitzt die Datentestsuite und deren Abweichungen.
 - JSON als Produktprotokoll, fachliches Golden, Abhängigkeits-Lock oder notwendiges
   Buildmanifest ist kein Testkatalog. Produkt- und Buildintegrität bleiben erhalten.
 - Sprachsemantik und öffentliche Schemaergebnisse werden umfassend auf der JVM

@@ -80,11 +80,6 @@ final class DistributionChecks {
         }
     }
 
-    @Test
-    void validatorDistribution() throws Exception {
-        checkValidatorArchive(Path.of(System.getProperty("validator.zip")));
-    }
-
     private static void verifyBundledRuntime(Path app, String notices) {
         boolean windows = System.getProperty("os.name").startsWith("Windows");
         Path java = app.resolve("runtime/bin/" + (windows ? "java.exe" : "java"));
@@ -179,60 +174,6 @@ final class DistributionChecks {
                 String expected = example.equals("CompileModel") ? "SDK PASS " : "connect=PT15S read=PT40S request=off";
                 require(consumer.stdout().startsWith(expected) && consumer.stderr().isEmpty(),
                         "SDK consumer failed: " + example + "\n" + consumer.stdout() + consumer.stderr());
-            }
-        } finally {
-            deleteTree(folder);
-        }
-    }
-
-    private static void checkValidatorArchive(Path archive) throws Exception {
-        Path folder = Files.createTempDirectory("interlis validator ä ");
-        try {
-            DistributionChecks.extractArchive(archive, folder);
-            Path installed = folder.resolve("interlis-validator");
-            Path cwd = Files.createDirectory(folder.resolve("data files"));
-            verifyBundledRuntime(installed, "licenses/THIRD-PARTY.txt");
-            Map<String, String> environment = withoutJava(folder);
-            var launcher = launcher(installed, "interlis-validator").toString();
-            var version = runBundled(cwd, List.of(launcher, "--version", "--json"), environment);
-            version.requireExit(0);
-            var info = (Map<?, ?>) JSON.fromJson(version.stdout(), Map.class);
-            if (!version.stderr().isEmpty() || !"interlis-validator".equals(info.get("tool"))
-                    || !System.getProperty("product.version").equals(info.get("version"))) {
-                throw new IllegalStateException("Wrong installed validator version:\n" + version.stdout() + version.stderr());
-            }
-            Files.writeString(cwd.resolve("Smoke.ili"), """
-                    INTERLIS 2.3;
-                    MODEL Smoke AT "https://example.org" VERSION "1" =
-                      TOPIC Data = CLASS Item = label : MANDATORY TEXT*3; END Item; END Data;
-                    END Smoke.
-                    """);
-            String xtf = """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <TRANSFER xmlns="http://www.interlis.ch/INTERLIS2.3">
-                      <HEADERSECTION VERSION="2.3" SENDER="smoke"><MODELS>
-                        <MODEL NAME="Smoke" VERSION="1" URI="https://example.org"/>
-                      </MODELS></HEADERSECTION>
-                      <DATASECTION><Smoke.Data BID="b"><Smoke.Data.Item TID="i">
-                        <label>%s</label>
-                      </Smoke.Data.Item></Smoke.Data></DATASECTION>
-                    </TRANSFER>
-                    """;
-            Files.writeString(cwd.resolve("reference data.xtf"), xtf.formatted("reference"));
-            for (String value : List.of("ok", "long")) {
-                String file = "-Daten ä " + value + ".xtf";
-                Files.writeString(cwd.resolve(file), xtf.formatted(value));
-                var result = runBundled(cwd, List.of(launcher, "--offline", "--json", "--repository", ".",
-                        "--refdata", "reference data.xtf", "--", file), environment);
-                int expected = value.equals("ok") ? 0 : 1;
-                result.requireExit(expected);
-                var report = (Map<?, ?>) JSON.fromJson(result.stdout(), Map.class);
-                if (!Boolean.TRUE.equals(report.get("completed"))
-                        || !Double.valueOf(expected).equals(report.get("exitCode"))
-                        || !Double.valueOf(1).equals(report.get("objects"))
-                        || expected == 1 && !result.stdout().contains("TEXT_TOO_LONG")) {
-                    throw new IllegalStateException("Unexpected installed validator report: " + result.stdout());
-                }
             }
         } finally {
             deleteTree(folder);

@@ -1,9 +1,0 @@
-INTERLIS 2.4;
-MODEL ArcRadius AT "https://example.org/review" VERSION "1" =
-  DOMAIN Point = COORD -50 .. 50, -50 .. 50;
-  TOPIC Data =
-    CLASS Object =
-      line : POLYLINE WITH (STRAIGHTS, ARCS) VERTEX Point WITHOUT OVERLAPS;
-    END Object;
-  END Data;
-END ArcRadius.

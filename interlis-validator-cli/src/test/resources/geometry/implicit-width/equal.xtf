@@ -1,8 +1,0 @@
-<i:transfer xmlns:i="http://www.interlis.ch/xtf/2.4/INTERLIS"
-  xmlns:m="http://www.interlis.ch/xtf/2.4/ImplicitTrackWidth" xmlns:g="http://www.interlis.ch/geometry/1.0">
-<i:headersection><i:models><i:model>ImplicitTrackWidth</i:model></i:models><i:sender>test</i:sender></i:headersection>
-<i:datasection><m:Data i:bid="b"><m:Object i:tid="o"><m:line><g:polyline>
-<g:coord><g:c1>1</g:c1><g:c2>0</g:c2></g:coord>
-<g:arc><g:c1>0</g:c1><g:c2>0</g:c2><g:a1>0</g:a1><g:a2>1</g:a2></g:arc>
-<g:coord><g:c1>2</g:c1><g:c2>2</g:c2></g:coord>
-</g:polyline></m:line></m:Object></m:Data></i:datasection></i:transfer>

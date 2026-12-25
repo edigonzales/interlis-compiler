@@ -136,7 +136,9 @@ sourceSets {
     }
 }
 dependencies {
-    validationProbeImplementation project(':interlis-validation')
+    // Exercise the published validator with the transfer and model modules under test.
+    validationProbeImplementation("guru.interlis:interlis-validation:$validatorVersion") { transitive = false }
+    validationProbeImplementation project(':interlis-transfer')
     validationProbeImplementation project(':interlis-compiler')
 }
 def validationWasm = tasks.register('buildValidationProbeWasm', org.teavm.gradle.tasks.GenerateWasmGCTask) {

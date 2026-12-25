@@ -1061,7 +1061,7 @@ Jede Zeile erhält in der Implementierung mindestens einen positiven, einen rele
 | Dokumentation/Metadaten | Quellkommentare, Metaattribute, Erläuterungen und nachvollziehbare Herkunft. |
 | Vordefiniertes Modell | Normativ zugehörige Builtins je Sprachprofil; keine zufällige Abhängigkeit vom zuletzt verwendeten Modell. |
 
-`ConstraintDefinition` verwendet hierfür konkrete Records `MandatoryConstraint`, `PlausibilityConstraint`, `ExistenceConstraint`, `UniquenessConstraint`, `SetConstraint` und `DomainConstraint`. Gemeinsame Merkmale dürfen in Hilfstypen liegen. Die spätere Validierungsreichweite wird ausdrücklich gespeichert, beispielsweise objektlokal, Basket oder Transfer; der [Validator](transfer-and-validation.md#datensatzvalidierung) bindet daraus die ausführbaren Regeln.
+`ConstraintDefinition` verwendet hierfür konkrete Records `MandatoryConstraint`, `PlausibilityConstraint`, `ExistenceConstraint`, `UniquenessConstraint`, `SetConstraint` und `DomainConstraint`. Gemeinsame Merkmale dürfen in Hilfstypen liegen. Die spätere Validierungsreichweite wird ausdrücklich gespeichert, beispielsweise objektlokal, Basket oder Transfer; der [Validator](https://github.com/edigonzales/interlis-validator/blob/main/docs/contracts/transfer-and-validation.md#datensatzvalidierung) bindet daraus die ausführbaren Regeln.
 
 <a id="effektive-mitglieder-und-übersetzungen"></a>
 ## Effektive Mitglieder und Übersetzungen

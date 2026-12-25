@@ -255,7 +255,7 @@ Minuten. Damit lässt sich die Ablehnung von 08a bis 08c unterscheiden.
 
 Geprüft mit interlis-java `7cd93c6e`, Temurin 25.0.5 und ilivalidator
 1.15.1 mit eingebettetem ili2c 5.6.9. Siehe auch den
-[Benchmark](validator-solothurn-benchmark.md).
+[Benchmark](https://github.com/edigonzales/interlis-validator/blob/main/docs/development/validator-solothurn-benchmark.md).
 
 ### Bodeneinheiten im Publikationsmodell
 
