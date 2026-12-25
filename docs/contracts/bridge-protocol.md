@@ -130,7 +130,7 @@ Für `diagram` ist genau eines von `snapshotId` und `schemaId` erforderlich.
 Eine fehlende `selection` verwendet die belegten Wurzelmodelle dieses Eingangs;
 eine ausdrücklich leere, nullwertige oder falsch typisierte Auswahl ist ungültig.
 Das optionale Feld `options` folgt dem Schema
-`interlis-wasm-bridge/src/main/resources/guru/interlis/bridge/diagram-options-1.0.schema.json`.
+`interlis-projection/src/main/resources/guru/interlis/projection/diagram-options-1.0.schema.json`.
 Ist es vorhanden, verlangt es `schemaVersion: "1.0"`. Es übernimmt `scope`,
 `visibleKinds`, `inheritedMembers`, `showTypes`, `showRoleCardinalities`,
 `showConstraints`, `showImports`, `labelPolicy`, `associationPresentation`

@@ -45,7 +45,7 @@ distributions.main {
         }
         into('schemas') {
             from rootProject.file('interlis-projection/src/main/resources/guru/interlis/projection/diagram-document-1.0.schema.json')
-            from rootProject.file('interlis-wasm-bridge/src/main/resources/guru/interlis/bridge/diagram-options-1.0.schema.json')
+            from rootProject.file('interlis-projection/src/main/resources/guru/interlis/projection/diagram-options-1.0.schema.json')
         }
     }
 }

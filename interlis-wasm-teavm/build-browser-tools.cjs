@@ -4,7 +4,7 @@ const root=__dirname,output=path.join(root,'build/browser-tools'),types=path.joi
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const schemaSources = [
   '../interlis-projection/src/main/resources/guru/interlis/projection/diagram-document-1.0.schema.json',
-  '../interlis-wasm-bridge/src/main/resources/guru/interlis/bridge/diagram-options-1.0.schema.json'
+  '../interlis-projection/src/main/resources/guru/interlis/projection/diagram-options-1.0.schema.json'
 ];
 const diagramTypes = '../interlis-projection/src/main/typescript/diagram-document.ts';
 function run(args){cp.execFileSync(process.execPath,[path.join(root,'node_modules/typescript/bin/tsc'),...args],{cwd:root,stdio:'inherit'});}

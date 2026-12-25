@@ -6,3 +6,8 @@ dependencies {
 javaModuleTesting.whitebox(testing.suites.test) {
     requires.add('java.xml')
 }
+
+// Keep the TypeScript contract with the two versioned diagram schemas for external consumers.
+tasks.named('processResources') {
+    from('src/main/typescript/diagram-document.ts') { into 'guru/interlis/projection' }
+}
