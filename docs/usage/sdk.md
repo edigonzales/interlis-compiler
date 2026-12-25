@@ -4,7 +4,7 @@ Verwende für eingebettete JVM-Anwendungen ein Java-25-JDK. Die CI veröffentlic
 die Compiler- und Validator-Bibliotheken sowie die Distributions-ZIPs
 für Compiler, Validator und LSP. Das SDK-ZIP kannst du lokal mit Gradle bauen.
 
-Für lokale Abfragen gibt es eine eigene [Anleitung zum Object Explorer](explorer-sdk.md).
+Für lokale Abfragen gibt es eine eigene [Anleitung zum Object Explorer](https://github.com/edigonzales/interlis-explorer/blob/main/docs/usage/explorer-sdk.md).
 
 ## Compiler
 

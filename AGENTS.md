@@ -38,7 +38,6 @@
   Vertragsversion betroffen ist. Erhöhe sie bei einem inkompatiblen Bruch im
   selben PR. Begründe bei kompatiblen Änderungen die Versionsentscheidung.
   Die Prüfliste steht in der [Freigabeprüfung](docs/development/release.md#vertragsversionen).
-- Für die Entwicklung des INTERLIS Object Explorers haben fachliche Modellsemantik und effektive Attributreihenfolge Vorrang vor gestalterischer Umgruppierung. Die Oberfläche muss einfach, grosszügig und visuell zurückhaltend sein. Verschachtelte Rahmen, dekorative Trennpunkte und unnötige GUI-Abstraktionen sind zu vermeiden. Komplexe Werte erscheinen an ihrer Attributposition und verschachtelte Strukturen behalten diese Reihenfolge. Assoziationen behalten Rollen und navigierbare Ziele. Einzelobjektprüfungen verwenden den ursprünglichen Basketkontext und laufen ausserhalb des Swing-Ereignisthreads. Offene Gestaltungsfragen dürfen nicht eigenmächtig durch zusätzliche Architektur entschieden werden.
 
 Der Core besitzt die Diagrammprojektion und ihren Wire-Vertrag. Die
 VS-Code-Extension besitzt Sprotty, ELK, View-State und Bildexport. Fachliche

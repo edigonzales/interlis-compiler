@@ -27,9 +27,6 @@ Die Gradle-Teilprojekte deklarieren die konkreten Abhängigkeiten und Scopes.
 | `interlis-validation-mvstore` | validation, H2 MVStore | Optionaler JVM-Speicher für einen Datensatzlauf |
 | `interlis-xtf` | transfer, model | XML-Adapter für XTF 2.3 und 2.4 |
 | `interlis-csv` | transfer, model | Modellgebundener CSV-Reader für ein flaches Klassenformat |
-| `interlis-explorer` | model, transfer, xtf | [Lokaler DuckDB-Store](contracts/explorer.md) für XTF 2.3 und 2.4 FULL, typisierte IQL und schreibgeschützte SQL-Abfragen |
-| `interlis-explorer-host` | model, compiler, workspace, repository, transfer, xtf, explorer | Modellbeschaffung, Transferplanung und temporäre XTF-Importsitzung ohne Desktop |
-| `interlis-explorer-gui` | model, repository, transfer, explorer, explorer-host, validation, validation-jts | Swing-Adapter für Objektinspektion, Abfragen, Navigation und Einzelobjektprüfung |
 | `interlis-compiler-cli` | compiler, model, repository, workspace, projection | CLI, Prozessgrenzen, Präsentation und Ausgabe |
 | `interlis-validator-cli` | compiler, workspace, repository, transfer, xtf, csv, validation, validation-host, validation-functions, validation-jts, validation-mvstore, Gson | JVM-Host für Modellbeschaffung, XTF-Dateien und Validatorausgabe |
 | `interlis-compiler-gui` | model, compiler, workspace, repository | Desktop-Prüfung lokaler Modelle, Meldungstabelle und Quellnavigation |
@@ -40,38 +37,11 @@ Gradle baut alle JVM-Module. TeaVM und Web Image beziehen ihre
 Laufzeitclosure aus direkten Gradle-Projektabhängigkeiten. Der Browserharness prüft den Compiler und zeigt Diagramm-DTOs.
 Der produktive Renderer liegt im Repository der VS-Code-Extension.
 
-`interlis-dbeaver` ist ein OSGi-Bundle für DBeaver CE 26.2.4 mit Java 25.
-Es verwendet den Explorer-Host, Core, Modell, Transferplan und Repository-Dienste.
-Neue Verbindungen leiten ihre Modellwurzeln aus der XTF-Datei ab und suchen
-zuerst im Transferordner, danach in zusätzlichen Suchorten und zuletzt in
-`https://models.interlis.ch/`. Der Explorer-Host und das Validator-CLI
-verwenden dieselbe Auflösung für geordnete Modellverzeichnisse und Modellindizes.
-Der Verbindungstyp INTERLIS importiert im DBeaver-Verbindungsjob. Die Datenquelle
-besitzt die Sitzung und veröffentlicht den aus Transferplan und Store erstellten
-Navigator erst nach erfolgreichem Import. Navigatorzugriffe lesen nur diesen
-unveränderlichen Stand; Store-Zugriffe laufen je Sitzung serialisiert.
-Der IQL-Editor bindet Vorschläge an Dokumentrevision, Cursor und aktive
-Sitzung. Syntaxfarben und Vorschläge verwenden die IQL-Dienste des Cores;
-für Modellvorschläge liest der Editor nur den bereits importierten
-Transferplan. Die automatische und manuelle Vervollständigung verwenden
-dieselben Vorschläge.
-Die IQL-Ausführung leiht den Store im Abfragejob aus und übernimmt eine
-begrenzte typisierte Vorschau aus dem Cursor. Das native DBeaver-Raster
-sortiert und filtert diese Vorschau lokal. Seine Zeilen tragen die Herkunft
-aus der erzeugenden Sitzung; Zellherkunft bleibt separat.
-Der Objektinspektor zeigt die gemeinsame Inspektionshierarchie an. Ein
-Sprung lädt die eindeutige Zielposition im Objektjob derselben Sitzung.
-Die View übernimmt nur erfolgreiche, noch aktuelle Ladevorgänge. Ihr Verlauf
-speichert Objektposition, expandierte Pfade und Detailauswahl pro Besuch.
-Die Rasterauswahl bleibt dabei unverändert und bestimmt den Ausgangspunkt
-eines neuen Verlaufs.
-Das Bundle packt die privaten Laufzeitabhängigkeiten einschliesslich DuckDB JDBC
-und seiner nativen Bibliotheken ein. Der Explorer-Store wählt den Treiber aus
-seinem eigenen Klassenlader. Eclipse, DBeaver und Gson 2.14.0 kommen von der
-Target-Plattform. Das Plugin importiert das Gson-Paket explizit.
-[Plugin-Tests, p2-Paketierung und die isolierte Testinstanz](usage/dbeaver.md)
-werden unabhängig vom regulären JVM-Check aufgerufen. Plugin-Aufgaben beziehen
-DBeaver CE 26.2.4 automatisch oder verwenden ein lokales Target.
+Der [INTERLIS Object Explorer](https://github.com/edigonzales/interlis-explorer)
+bezieht das Compiler-SDK über Maven. Seine IQL-Auswertung verwendet den
+qualifizierten JPMS-Export an `guru.interlis.explorer`. Der Explorer und die
+Validator-CLI verwenden die gemeinsame Auflösung von Modellquellen in
+`interlis-repository`.
 
 Artefaktkoordinate, Dateiname und Modulname sind getrennte Identitäten.
 Die JVM-Deskriptoren bestimmen die tatsächlichen Packageexports.
