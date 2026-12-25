@@ -27,13 +27,46 @@ final class IqlPaths {
         return identity(scope, resolve(scope, path));
     }
 
-    String comparisonKey(Scope scope, IqlSyntax.Path path) {
-        var binding = resolve(scope, path);
-        String position = identity(scope, binding).objectTable() + ".position";
-        if (binding instanceof Value v && v.role() != null) {
-            return "CASE WHEN NOT " + endpoint(scope, v) + ".invalid THEN " + position + " END";
+    // Positions and link IDs are independent namespaces. A missing key must
+    // stay unknown even when comparing a class with an association.
+    record ComparisonKey(String id, String link) {
+        String compare(String operator, ComparisonKey other) {
+            if (link.equals(other.link)) return "(" + id + " " + operator + " " + other.id + ")";
+            String equality = "(" + link + " = " + other.link + " AND " + id + " = " + other.id + ")";
+            return "(CASE WHEN " + id + " IS NULL OR " + other.id + " IS NULL THEN NULL ELSE "
+                    + (operator.equals("=") ? "" : "NOT ") + equality + " END)";
         }
-        return position;
+    }
+
+    ComparisonKey comparisonKey(Scope scope, IqlSyntax.Path path) {
+        Binding binding = resolve(scope, path);
+        String valid = null;
+        if (binding instanceof Value field) {
+            if (field.role() != null && !field.role().link()) {
+                valid = "NOT " + endpoint(scope, field) + ".invalid";
+            } else if (field.type() instanceof ReferenceType) {
+                valid = sql.projectionTable(scope, field, scope.projectedStates, "value_state") + ".state IS NULL";
+            }
+        }
+        ComparisonKey key = occurrenceKey(scope, binding);
+        if (valid == null) return key;
+        return new ComparisonKey("CASE WHEN " + valid + " THEN " + key.id() + " END", key.link());
+    }
+
+    private ComparisonKey occurrenceKey(Scope scope, Binding binding) {
+        if (binding instanceof Value field && (field.role() == null
+                ? sql.model.target(field.type()) : sql.model.roleTarget(field.role())).isEmpty()) {
+            // ANYCLASS can also resolve to an independently identifiable association.
+            String table = identity(scope, field).objectTable();
+            String link = standaloneLink(scope, table);
+            return new ComparisonKey("coalesce(" + link + ", " + table + ".position)", "(" + link + " IS NOT NULL)");
+        }
+        Row row = binding instanceof Row object ? object : traverse(scope, (Value) binding);
+        if (row.associationId() != null) return new ComparisonKey(row.associationId(), "TRUE");
+        if (row.type().kind() == SymbolKind.ASSOCIATION) {
+            return new ComparisonKey(standaloneLink(scope, row.objectTable()), "TRUE");
+        }
+        return new ComparisonKey(row.position(), "FALSE");
     }
 
     private Identity identity(Scope scope, Binding binding) {
@@ -287,11 +320,18 @@ final class IqlPaths {
     Row targetRow(Scope scope, ObjectDescriptor type, String joined) {
         Row object = objectRow(type, joined);
         if (type.kind() != SymbolKind.ASSOCIATION) return object;
-        String association = sql.alias();
-        scope.pathJoin(" LEFT JOIN association " + association + " ON " + association + ".source_position = " + object.position()
-                + " AND " + association + ".value_path = '' AND " + association + ".type_name = " + object.typeName());
-        return new Row(type, object.fields(), object.typeName(), object.position(), SqlText.literal(""), association + ".id",
-                object.identity(), joined, false);
+        return new Row(type, object.fields(), object.typeName(), object.position(), SqlText.literal(""),
+                standaloneLink(scope, joined), object.identity(), joined, false);
+    }
+
+    private String standaloneLink(Scope scope, String table) {
+        return scope.identityLinks.computeIfAbsent(table, source -> {
+            String association = sql.alias();
+            scope.pathJoin(" LEFT JOIN association " + association + " ON " + association + ".source_position = "
+                    + source + ".position AND " + association + ".value_path = '' AND " + association
+                    + ".type_name = " + source + ".type_name");
+            return association + ".id";
+        });
     }
 
     String roles(Value value) {

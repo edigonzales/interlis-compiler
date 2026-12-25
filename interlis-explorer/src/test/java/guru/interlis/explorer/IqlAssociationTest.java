@@ -110,6 +110,52 @@ class IqlAssociationTest {
     }
 
     @Test
+    void comparesEmbeddedLinksByOccurrenceEvenWithoutTransferIds() throws Exception {
+        var xml = data().replace("</Data>", """
+                <Item i:tid="i3"><parent i:ref="p1"><Link><note>linked</note></Link></parent></Item>
+                </Data>""");
+        try (var store = open(plan("RelationsDemo"), xml)) {
+            assertEquals(List.of(List.of("2")), rows(store, """
+                    SELECT COUNT(*) FROM Parent p EXPAND p->items AS i VIA Link AS a
+                    WHERE i->parent == p AND i->\\parent == a AND i->items[Link] == a AND a <> i
+                    """));
+            assertEquals(List.of(List.of("2")), rows(store, """
+                    SELECT COUNT(*) FROM Link a WHERE a->items->\\parent == a
+                    """));
+            assertEquals(List.of(List.of("2")), rows(store, """
+                    SELECT COUNT(*) FROM Parent p EXPAND p->\\items AS a
+                    WHERE EXISTS(p->parent[Link][THIS <> a])
+                    """));
+            assertEquals(List.of(List.of("i2")), rows(store, """
+                    SELECT TID(i) FROM Item i WHERE (i->\\parent == i->\\parent) IS UNKNOWN
+                    """));
+        }
+    }
+
+    @Test
+    void resolvesReferencesToStandaloneAssociationsInTheLinkNamespace() throws Exception {
+        var schema = model().replace("END Data;", """
+                STRUCTURE Pointer =
+                  direct : REFERENCE TO Review;
+                  wildcard : REFERENCE TO ANYCLASS;
+                END Pointer;
+                CLASS Holder = pointer : Pointer; END Holder;
+                END Data;""");
+        var xml = data().replace("</Data>", """
+                <Holder i:tid="h1"><pointer><Pointer>
+                  <direct i:ref="r1"/><wildcard i:ref="r1"/>
+                </Pointer></pointer></Holder>
+                </Data>""");
+        try (var store = open(plan("RelationsDemo", schema), xml)) {
+            assertEquals(List.of(List.of("h1")), rows(store, """
+                    SELECT TID(h) FROM Holder h
+                    WHERE pointer->direct == pointer->wildcard
+                    AND EXISTS(pointer->direct->reviewer->reviewer[Review][THIS == h->pointer->direct])
+                    """));
+        }
+    }
+
+    @Test
     void qualifiesTheSourceRoleAndKeepsTheBinaryLinkIdentity() throws Exception {
         var plan = plan("RelationsDemo");
         try (var store = open(plan, data())) {
@@ -222,6 +268,16 @@ class IqlAssociationTest {
                 <Parent i:tid="p2"/>
                 </Data>""");
         try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("p1", "r1"), List.of("p1", "r2")), rows(store, """
+                    SELECT TID(p), TID(a) FROM Parent p EXPAND p->subject AS i VIA Review AS a
+                    WHERE EXISTS(p->reviewer[Review][subject == i AND THIS <> a])
+                    """));
+            assertEquals(List.of(List.of("r3")), rows(store, """
+                    SELECT TID(a) FROM Review a WHERE a == THIS AND a->subject IS UNRESOLVED
+                    """));
+            assertEquals(List.of(List.of("p2")), rows(store, """
+                    SELECT TID(p) FROM Parent p LEFT EXPAND p->\\subject AS a WHERE (a == a) IS UNKNOWN
+                    """));
             assertEquals(List.of(List.of("15", "11", "2", "3"), List.of("NULL", "NULL", "0", "0")), rows(store, """
                     SELECT ELEMENT_SUM(\\subject->amount), ELEMENT_SUM(reviewer[Review][amount > 4]->amount),
                            ELEMENT_COUNT(reviewer[Review]->subject), ELEMENT_COUNT(\\subject) FROM Parent"""));
@@ -239,6 +295,20 @@ class IqlAssociationTest {
     }
 
     @Test
+    void doesNotPickOneOfSeveralLinksForASingleEndpoint() throws Exception {
+        var schema = model().replace("subject -- {0..*}", "subject -- {0..1}");
+        var xml = data().replace("</Data>", """
+                <Review i:tid="r2"><subject i:ref="i1"/><reviewer i:ref="p1"/></Review>
+                </Data>""");
+        try (var store = open(plan("RelationsDemo", schema), xml)) {
+            assertEquals(List.of(List.of("p1")), rows(store, """
+                    SELECT TID(p) FROM Parent p
+                    WHERE (p->subject == p->subject) IS UNKNOWN AND (p->\\subject <> p->\\subject) IS UNKNOWN
+                    """));
+        }
+    }
+
+    @Test
     void reportsConflictingOrderPositionsWithoutChoosingAnArbitraryLink() throws Exception {
         var plan = plan("RelationsDemo", model().replace("subject --", "subject (ORDERED) --"));
         var xml = data().replace("<subject i:ref=\"i1\"/>", "<subject i:ref=\"i1\" i:order_pos=\"2\"/>")
@@ -246,6 +316,9 @@ class IqlAssociationTest {
                         <Review i:tid="r2"><subject i:ref="i2" i:order_pos="2"/><reviewer i:ref="p1"/></Review>
                         </Data>""");
         try (var store = open(plan, xml)) {
+            assertEquals(List.of(List.of("p1")), rows(store, """
+                    SELECT TID(p) FROM Parent p WHERE (\\subject[2] == \\subject[2]) IS UNKNOWN
+                    """));
             assertEquals(List.of(List.of("INVALID", "NULL", "2")), rows(store, """
                     SELECT STATE(\\subject[2]), TID(\\subject[FIRST]), ELEMENT_COUNT(\\subject) FROM Parent"""));
         }
@@ -259,6 +332,10 @@ class IqlAssociationTest {
         assertEquals(List.of("\\subject"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\su|"));
         assertEquals(List.of("Link"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->parent[Data.|] AS a"));
         assertEquals(List.of("Review"), completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[Data.|] AS a"));
+        assertTrue(completionTexts(plan,
+                "SELECT * FROM Parent p EXPAND items AS i VIA Link AS a WHERE i->\\parent == |").contains("a"));
+        assertTrue(completionTexts(plan,
+                "SELECT * FROM Parent p EXPAND items AS i VIA Link AS a WHERE a == i->|").contains("\\parent"));
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->reviewer[|").contains("Review"));
         assertTrue(completionTexts(plan, "SELECT * FROM Parent p EXPAND p->\\subject[|")
                 .containsAll(List.of("remark", "FIRST", "LAST")));

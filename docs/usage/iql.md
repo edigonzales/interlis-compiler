@@ -480,6 +480,22 @@ zwei Links für ein Teilnehmerpaar, kann `\subject` auch bei einer
 einwertigen Rolle mehrere Links liefern. Eine Expansion über
 `reviewer[Review]->subject` behält dann beide Zielvorkommen.
 
+Ein Linkalias aus `VIA` und ein Assoziationspfad bezeichnen das konkrete
+Linkvorkommen. Der erste Vergleich prüft den Teilnehmer, der zweite den Link.
+
+```sql
+SELECT TID(i),
+       i->parent == p AS gleicherTeilnehmer,
+       i->\parent == a AS gleicherLink
+FROM Parent p
+EXPAND p->items AS i VIA Link AS a
+```
+
+Zwei verschiedene Links zum selben Teilnehmer bleiben verschieden.
+Auch eingebettete Links ohne eigene TID sind vergleichbar. Ein eindeutig
+gewählter Link behält seine Identität, wenn ein Rollenende unaufgelöst ist.
+Liefert ein einwertiger Pfad mehrere Links, ergibt der Vergleich UNKNOWN.
+
 Bei einwertigem Zugriff ist `i->\parent->note` direkt möglich.
 Mehrere Vorkommen bei einwertiger Navigation ergeben INVALID.
 Eingebettete Links haben den Basket des Trägers und keine eigene TID

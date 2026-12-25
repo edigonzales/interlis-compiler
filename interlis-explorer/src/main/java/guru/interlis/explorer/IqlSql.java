@@ -115,6 +115,7 @@ final class IqlSql {
         final Map<String, Row> navigations = new HashMap<>();
         final Map<Occurrence, String> references = new HashMap<>();
         final Map<String, String> identityObjects = new HashMap<>();
+        final Map<String, String> identityLinks = new HashMap<>();
         final Map<String, String> identityBaskets = new HashMap<>();
 
         Scope(Scope parent, String from, String restriction, String alias, Binding binding) {

@@ -711,12 +711,6 @@ final class IqlBinder {
         if (!List.of("=", "!=", "<>").contains(comparison.operator().text())) {
             throw comparison.operator().error("Objects support only ==, <> and !=");
         }
-        for (var type : List.of(left, right)) {
-            if (type.row() != null && type.row().kind() == SymbolKind.ASSOCIATION
-                    || type.role() != null && type.role().link()) {
-                throw comparison.operator().error("Expected a class object");
-            }
-        }
         objectComparisons.add(comparison);
         return true;
     }
