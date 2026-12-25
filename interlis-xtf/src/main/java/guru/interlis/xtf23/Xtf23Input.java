@@ -1,5 +1,6 @@
 package guru.interlis.xtf23;
 
+import guru.interlis.xtf.XtfXmlParser;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
 
@@ -28,11 +29,17 @@ final class Xtf23Input {
     private static final int MAX_NAME = 1024;
 
     private final BorrowedInput input;
+    private final XtfXmlParser parser;
     private XMLStreamReader xml;
     private int depth;
     private final ArrayDeque<NamespaceScope> namespaces = new ArrayDeque<>();
 
     Xtf23Input(InputStream input) {
+        this(input, Xtf23Input::openJdk);
+    }
+
+    Xtf23Input(InputStream input, XtfXmlParser parser) {
+        this.parser = Objects.requireNonNull(parser);
         this.input = new BorrowedInput(Objects.requireNonNull(input, "input"));
     }
 
@@ -45,6 +52,15 @@ final class Xtf23Input {
     }
 
     void open() throws XMLStreamException {
+        input.remaining = MAX_TOKEN_BYTES;
+        xml = parser.open(input, MAX_DEPTH, MAX_NAME);
+        if (!"1.0".equals(xml.getVersion()) || !"UTF-8".equalsIgnoreCase(xml.getCharacterEncodingScheme())
+                || !"UTF-8".equalsIgnoreCase(xml.getEncoding())) {
+            throw error(INVALID_WIRE, "XTF 2.3 requires an XML 1.0 declaration and UTF-8 encoding");
+        }
+    }
+
+    static XMLStreamReader openJdk(InputStream input, int depth, int nameLength) throws XMLStreamException {
         var factory = XMLInputFactory.newDefaultFactory();
         try {
             requireProperty(factory, XMLInputFactory.IS_NAMESPACE_AWARE, true);
@@ -53,21 +69,16 @@ final class Xtf23Input {
             requireProperty(factory, XMLInputFactory.SUPPORT_DTD, false);
             requireProperty(factory, XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
             requireProperty(factory, XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            requireProperty(factory, "jdk.xml.maxElementDepth", MAX_DEPTH);
+            requireProperty(factory, "jdk.xml.maxElementDepth", depth);
             requireProperty(factory, "jdk.xml.elementAttributeLimit", MAX_ATTRIBUTES);
-            requireProperty(factory, "jdk.xml.maxXMLNameLimit", MAX_NAME);
+            requireProperty(factory, "jdk.xml.maxXMLNameLimit", nameLength);
         } catch (IllegalArgumentException e) {
             throw failure(CONFIGURATION, "Cannot configure the JDK XML input factory", null, e);
         }
         factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
-            throw error(UNSAFE_XML, "External XML resolution is forbidden");
+            throw failure(UNSAFE_XML, "External XML resolution is forbidden", null, null);
         });
-        input.remaining = MAX_TOKEN_BYTES;
-        xml = factory.createXMLStreamReader(input);
-        if (!"1.0".equals(xml.getVersion()) || !"UTF-8".equalsIgnoreCase(xml.getCharacterEncodingScheme())
-                || !"UTF-8".equalsIgnoreCase(xml.getEncoding())) {
-            throw error(INVALID_WIRE, "XTF 2.3 requires an XML 1.0 declaration and UTF-8 encoding");
-        }
+        return factory.createXMLStreamReader(input);
     }
 
     private static void requireProperty(XMLInputFactory factory, String property, Object value) {
@@ -205,7 +216,8 @@ final class Xtf23Input {
             throw cancelled;
         }
         String message = e.getMessage();
-        if (nested instanceof TokenLimit || message != null && message.contains("JAXP0001")) {
+        if (e instanceof XtfXmlParser.LimitExceeded || nested instanceof TokenLimit
+                || message != null && message.contains("JAXP0001")) {
             return failure(LIMIT_EXCEEDED, "XML structure or token exceeds the XTF reader limits", e.getLocation(), e);
         }
         if (nested instanceof SourceFailure) {

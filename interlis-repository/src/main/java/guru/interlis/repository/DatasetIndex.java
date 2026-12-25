@@ -16,13 +16,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
-/** Local DatasetIdx16 catalogue snapshot. No repository discovery or network access. */
+/** DatasetIdx16 catalogue snapshot. No repository discovery or network access. */
 public final class DatasetIndex {
     /** Expected representation of a dataset. */
     public enum Format { INI, XTF }
 
     private record Part(String format, List<String> paths) { }
-    private record Entry(Path base, String id, String version, String previous,
+    private record Entry(URI base, String id, String version, String previous,
                          List<Part> parts) { }
     private final Map<String, List<Entry>> entries = new LinkedHashMap<>();
     private final List<Path> sources;
@@ -35,14 +35,40 @@ public final class DatasetIndex {
      * @throws IllegalArgumentException for malformed transfers or unsupported model versions
      */
     public DatasetIndex(List<Path> directories, CancellationToken token) throws IOException {
+        this(directories, Map.of(), token);
+    }
+
+    /**
+     * Also reads cached catalogues keyed by their original HTTPS ilidata.xml URI.
+     * Cache files are never used as bases for dataset addresses. No network I/O.
+     */
+    public DatasetIndex(List<Path> directories, Map<URI, Path> cached, CancellationToken token) throws IOException {
         var paths = new LinkedHashSet<Path>();
         for (var dir : directories) {
             token.throwIfCancellationRequested();
             var base = dir.toRealPath();
             var path = confined(base, "ilidata.xml");
-            if (paths.add(path)) parse(path, base, token);
+            if (paths.add(path)) parse(path, base.toUri(), token);
+        }
+        for (var catalog : cached.entrySet()) {
+            token.throwIfCancellationRequested();
+            var uri = catalog.getKey();
+            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
+                    || uri.getQuery() != null || uri.getFragment() != null || !uri.getPath().endsWith("/ilidata.xml"))
+                throw new IllegalArgumentException("Expected an HTTPS catalogue URI");
+            var path = catalog.getValue().toRealPath();
+            if (!paths.add(path)) throw new IllegalArgumentException("Repeated catalogue file " + path);
+            parse(path, uri.resolve("."), token);
         }
         sources = List.copyOf(paths);
+    }
+
+    /** Selected metadata and confined local file or HTTPS address, before host retrieval. */
+    public record Resource(String id, String version, URI uri) {
+        private Path local() {
+            if (!"file".equals(uri.getScheme())) throw new IllegalArgumentException("Requires HTTPS retrieval: " + uri);
+            return Path.of(uri);
+        }
     }
 
     /** Canonical catalogue paths in search order. */
@@ -50,6 +76,11 @@ public final class DatasetIndex {
 
     /** Resolves a dataset or published basket ID to the unique current representation, in file order. */
     public List<Path> resolve(String id, Format format) throws IOException {
+        return resources(id, format).stream().map(Resource::local).toList();
+    }
+
+    /** Resolves the current representation without fetching remote files. */
+    public List<Resource> resources(String id, Format format) throws IOException {
         var types = switch (format) {
             case INI -> Set.of("text/plain", "application/x-ini");
             case XTF -> Set.of("application/interlis+xml", "application/xml", "text/xml");
@@ -59,12 +90,17 @@ public final class DatasetIndex {
 
     /** Resolves one local file for a media type without parameters, ignoring case. */
     public Path resolveSingleFile(String id, String mediaType) throws IOException {
+        return resource(id, mediaType).local();
+    }
+
+    /** Selects one file for a media type, retaining the dataset identity. */
+    public Resource resource(String id, String mediaType) throws IOException {
         return resolve(id, Set.of(mediaType.toLowerCase(Locale.ROOT)), mediaType, true).getFirst();
     }
 
-    private List<Path> resolve(String id, Set<String> types, String format, boolean single) throws IOException {
+    private List<Resource> resolve(String id, Set<String> types, String format, boolean single) throws IOException {
         var candidates = entries.get(id);
-        if (candidates == null) throw new IllegalArgumentException("Unknown local dataset ilidata:" + id);
+        if (candidates == null) throw new IllegalArgumentException("Unknown dataset ilidata:" + id);
         var versions = new HashMap<String, Entry>();
         var previous = new HashSet<String>();
         for (var entry : candidates) {
@@ -84,8 +120,21 @@ public final class DatasetIndex {
         if (parts.size() != 1 || parts.getFirst().paths.isEmpty()
                 || single && parts.getFirst().paths.size() != 1)
             throw new IllegalArgumentException("Expected one " + format + " representation for ilidata:" + id);
-        var files = new ArrayList<Path>();
-        for (var path : parts.getFirst().paths) files.add(confined(latest.base, path));
+        var files = new ArrayList<Resource>();
+        for (var path : parts.getFirst().paths) {
+            URI uri;
+            if ("file".equals(latest.base.getScheme())) {
+                uri = confined(Path.of(latest.base), path).toUri();
+            } else {
+                var relative = relative(path);
+                if (relative.getRawPath().matches("(?i).*%(2e|2f|5c|25).*"))
+                    throw new IllegalArgumentException("Encoded path separator or traversal: " + path);
+                uri = latest.base.resolve(relative).normalize();
+                if (!uri.toString().startsWith(latest.base.toString()))
+                    throw new IllegalArgumentException("Path outside dataset repository: " + path);
+            }
+            files.add(new Resource(latest.id, latest.version, uri));
+        }
         return List.copyOf(files);
     }
 
@@ -93,19 +142,23 @@ public final class DatasetIndex {
         return new IllegalArgumentException("Ambiguous dataset or version chain for ilidata:" + id);
     }
 
-    private static Path confined(Path base, String value) throws IOException {
+    private static URI relative(String value) {
         var uri = URI.create(value.replace(" ", "%20"));
         if (uri.isAbsolute() || uri.getRawAuthority() != null || uri.getQuery() != null || uri.getFragment() != null
                 || uri.getPath().startsWith("/") || uri.getPath().contains("\\"))
             throw new IllegalArgumentException("Expected a local repository path: " + value);
-        var path = base.resolve(uri.getPath()).normalize();
+        return uri;
+    }
+
+    private static Path confined(Path base, String value) throws IOException {
+        var path = base.resolve(relative(value).getPath()).normalize();
         if (!path.startsWith(base) || !path.toRealPath().startsWith(base))
             throw new IllegalArgumentException("Path outside dataset repository: " + value);
         if (!Files.isRegularFile(path)) throw new IOException("Not a regular file: " + path);
         return path.toRealPath();
     }
 
-    private void parse(Path path, Path base, CancellationToken token) throws IOException {
+    private void parse(Path path, URI base, CancellationToken token) throws IOException {
         try (var channel = Files.newByteChannel(path)) {
             if (channel.size() > 32L * 1024 * 1024) throw new IOException("Catalogue exceeds 32 MiB: " + path);
             var input = Channels.newInputStream(channel);
@@ -138,7 +191,7 @@ public final class DatasetIndex {
         }
     }
 
-    private void add(Path base, TransferValue.Structured data, DatasetIndexPlan fields, CancellationToken token) {
+    private void add(URI base, TransferValue.Structured data, DatasetIndexPlan fields, CancellationToken token) {
         var id = text(data, fields.id());
         var version = text(data, fields.version());
         if (id.isEmpty() || version.isEmpty()) throw new IllegalArgumentException("Missing DatasetMetadata.id or version");

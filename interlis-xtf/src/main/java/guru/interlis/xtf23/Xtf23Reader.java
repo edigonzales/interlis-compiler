@@ -1,5 +1,6 @@
 package guru.interlis.xtf23;
 
+import guru.interlis.xtf.XtfXmlParser;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.BlackboxType;
 import guru.interlis.model.CollectionType;
@@ -96,10 +97,17 @@ public final class Xtf23Reader extends TransferReader {
 
     /** Creates a reader with an optional nonnull opaque source identity for events. */
     public Xtf23Reader(TransferPlan plan, InputStream input, Optional<SourceId> source) {
+        this(plan, input, source, Xtf23Input::openJdk);
+    }
+
+    /** Uses a trusted XML adapter with nonnull arguments. The caller owns the input.
+     * Construction performs no I/O. See {@link XtfXmlParser} for mandatory safeguards. */
+    public Xtf23Reader(TransferPlan plan, InputStream input, Optional<SourceId> source,
+                       XtfXmlParser parser) {
         super(plan, false, IdentityScope.SHARED_BID_FULL_TID);
         this.plan = plan;
         this.source = Objects.requireNonNull(source, "source");
-        xml = new Xtf23Input(input);
+        xml = new Xtf23Input(input, parser);
         models = index(plan.models(), ModelDescriptor::name);
         topics = index(plan.topics(), TopicDescriptor::name);
         objects = index(plan.objects(), ObjectDescriptor::name);

@@ -1,5 +1,6 @@
 package guru.interlis.xtf24;
 
+import guru.interlis.xtf.XtfXmlParser;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.model.SymbolRef;
 import guru.interlis.model.TypeRef;
@@ -95,12 +96,19 @@ public final class Xtf24Reader extends TransferReader {
     /** Creates a reader with an explicit input profile and nonnull arguments. Construction performs no stream I/O. */
     public Xtf24Reader(TransferPlan plan, InputStream input, Optional<SourceId> source, Xtf24Limits limits,
                        Xtf24ReadProfile profile) {
+        this(plan, input, source, limits, profile, Xtf24Input.jdkParser(limits));
+    }
+
+    /** Uses a trusted XML adapter with nonnull arguments. The caller owns the input.
+     * Construction performs no I/O. See {@link XtfXmlParser} for mandatory safeguards. */
+    public Xtf24Reader(TransferPlan plan, InputStream input, Optional<SourceId> source, Xtf24Limits limits, Xtf24ReadProfile profile,
+                       XtfXmlParser parser) {
         super(plan, true);
         this.plan = plan;
         this.source = Objects.requireNonNull(source, "source");
         this.limits = Objects.requireNonNull(limits, "limits");
         this.profile = Objects.requireNonNull(profile, "profile");
-        this.input = new Xtf24Input(input, limits);
+        this.input = new Xtf24Input(input, limits, parser);
         layout = new Xtf24Layout(plan);
         names = layout.names();
         values = new Xtf24ValueReader(plan, this.input, layout, limits, profile);

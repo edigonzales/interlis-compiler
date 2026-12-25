@@ -694,3 +694,21 @@ Supersedierung und Shutdown brechen den Token ab; veraltete Ergebnisse werden
 vor Apply/Veröffentlichung verworfen. `CapturedRepositoryResolutionTest` prüft
 auch, dass der Hintergrundpfad keine einzige Live-Owner-Methode aufruft und ein
 Dirtyupdate während blockierter Beschaffung den gesamten Apply zurückweist.
+
+## Auswahl in einem einzelnen Index
+
+`RepositoryIndex.select(name, schema, version)` verwendet dieselbe Auswahl wie
+die JVM-Suche innerhalb eines Indexes. Der Aufrufer gibt die Sprachkennung
+des Indexes (etwa `ili2_4`) ausdrücklich vor. Ohne Modellversion folgt die
+Auswahl der ersten Vorgängerkette in Dokumentreihenfolge. Eine exakte Version
+liefert alle unterschiedlichen Treffer in Dokumentreihenfolge. Mehrere
+Treffer bedeuten Mehrdeutigkeit. Browse-only-Einträge bleiben ausgeschlossen.
+Die Auswahl führt keine IO aus. Suchreihenfolge, Diagnostik und Abbruchbudgets
+der Hostsuche bleiben beim Host. Die neue Methode erweitert die Java-SDK-API
+kompatibel und benötigt keine Erhöhung der Vertragsversion.
+
+Beispiel für die additive Java-SDK-Erweiterung zur Vertragsversion 0.23:
+
+```java
+var candidates = index.select("StandardSymbology", "ili2_4", Optional.of("2016-01-21"));
+```

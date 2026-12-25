@@ -1,5 +1,6 @@
 package guru.interlis.xtf24;
 
+import guru.interlis.xtf.XtfXmlParser;
 import guru.interlis.execution.CancellationToken;
 import guru.interlis.execution.OperationCancelledException;
 
@@ -27,15 +28,24 @@ final class Xtf24Input implements AutoCloseable {
 
     private final BorrowedInput input;
     private final Xtf24Limits limits;
-    private final XMLInputFactory factory;
+    private final XtfXmlParser parser;
     private XMLStreamReader xml;
     private int depth;
     private final ArrayDeque<NamespaceScope> namespaces = new ArrayDeque<>();
 
     Xtf24Input(InputStream input, Xtf24Limits limits) {
+        this(input, limits, jdkParser(limits));
+    }
+
+    static XtfXmlParser jdkParser(Xtf24Limits limits) {
+        var factory = secureFactory(limits);
+        return (input, depth, nameLength) -> factory.createXMLStreamReader(input);
+    }
+
+    Xtf24Input(InputStream input, Xtf24Limits limits, XtfXmlParser parser) {
         this.input = new BorrowedInput(Objects.requireNonNull(input, "input"));
         this.limits = Objects.requireNonNull(limits, "limits");
-        this.factory = secureFactory(limits);
+        this.parser = Objects.requireNonNull(parser);
     }
 
     void begin(CancellationToken cancellation) {
@@ -48,7 +58,7 @@ final class Xtf24Input implements AutoCloseable {
 
     void open() throws XMLStreamException {
         input.remaining = limits.maxParserAdvanceBytes();
-        xml = factory.createXMLStreamReader(input);
+        xml = parser.open(input, limits.maxDepth(), limits.maxIdentifierCodeUnits());
         if (xml.getVersion() != null && !"1.0".equals(xml.getVersion())
                 || xml.getEncoding() != null && !"UTF-8".equalsIgnoreCase(xml.getEncoding())
                 || xml.getCharacterEncodingScheme() != null
@@ -273,7 +283,8 @@ final class Xtf24Input implements AutoCloseable {
             throw cancelled;
         }
         String message = e.getMessage();
-        if (nested instanceof TokenLimit || message != null && message.contains("JAXP0001")) {
+        if (e instanceof XtfXmlParser.LimitExceeded || nested instanceof TokenLimit
+                || message != null && message.contains("JAXP0001")) {
             return failure(LIMIT_EXCEEDED, "XML structure or token exceeds the XTF reader limits", e.getLocation(), e);
         }
         if (nested instanceof SourceFailure) {

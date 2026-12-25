@@ -50,6 +50,20 @@ class DatasetIndexTest {
                 """.formatted(version, version, previous.isEmpty() ? "" : "<precursorVersion>" + previous + "</precursorVersion>", files);
     }
 
+    @Test void cachedCatalogueUsesOriginalDirectoryAndPreservesMetadata() throws Exception {
+        var uri = java.net.URI.create("https://example.org/repo/ilidata.xml");
+        var cached = java.util.Map.of(uri, root.resolve("ilidata.xml"));
+        catalogue(version("2", "1", "x/a.xtf", "b.xtf") + version("1", "", "old.xtf"));
+        var index = new DatasetIndex(List.of(), cached, CancellationToken.none());
+        assertEquals(List.of(new DatasetIndex.Resource("official", "2", uri.resolve("x/a.xtf")),
+                new DatasetIndex.Resource("official", "2", uri.resolve("b.xtf"))), index.resources("published", XTF));
+        for (String path : List.of("../x", "//other/x", "https://example.org/a", "%2e%2e/x", "/x", "a%2fb")) {
+            catalogue(version("1", "", path));
+            var invalid = new DatasetIndex(List.of(), cached, CancellationToken.none());
+            assertThrows(IllegalArgumentException.class, () -> invalid.resources("official", XTF), path);
+        }
+    }
+
     @Test void currentVersionUsesThePredecessorChainAndPreservesFileOrderForBothIdentifiers() throws Exception {
         var a = Files.createFile(root.resolve("a.xtf")).toRealPath();
         var b = Files.createFile(root.resolve("b.xtf")).toRealPath();

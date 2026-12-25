@@ -94,7 +94,12 @@ Die Modellversionen sind unabhängig von der Version des Datensatzes.
 
 Die [Katalogtests](../../interlis-repository/src/test/java/guru/interlis/repository/DatasetIndexTest.java)
 prüfen Versionsauswahl, wiederverwendete Pläne, isolierte Indexstände,
-Reihenfolge der Dateien und fehlerhafte Transfers.
+Reihenfolge der Dateien und fehlerhafte Transfers. `DatasetIndex` akzeptiert
+zusätzlich eine Zuordnung von ursprünglichen HTTPS-Katalogadressen zu
+lokalen Kopien. `resources` und `resource` liefern Kennung, Version und URI.
+Die bisherigen Pfadmethoden bleiben für lokale Aufrufer bestehen. Die
+Erweiterung ist additiv. Die Auflösung bleibt auf das Repository beschränkt
+und führt keinen Netzabruf durch. Abruf, Freigabe und Cache liegen beim Host.
 
 ### Weitere Integrationsprüfungen
 

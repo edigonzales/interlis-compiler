@@ -100,51 +100,17 @@ final class RepositorySearch {
         var index=index(uri,locator,query.modelName());if(index.isEmpty())return Optional.empty();
         var languages=language.map(l->List.of(l==LanguageVersion.ILI23?"ili2_3":"ili2_4")).orElse(List.of("ili2_4","ili2_3"));
         for(String schema:languages) {
-            var matching=new ArrayList<RepositoryModelMetadata>();
-            for(var entry:index.orElseThrow().models()) {
-                tick();
-                if(entry.name().equals(query.modelName()) && entry.schemaLanguage().equals(schema) && !entry.browseOnly()
-                        && query.modelVersion().filter(v->!v.equals(entry.version())).isEmpty()
-                        && query.sourceHint().filter(id->!id.value().equals(entry.location().toString())).isEmpty())matching.add(entry);
-            }
-            if(matching.isEmpty())continue;
-            // Explicit identity requests must remain able to select historical versions.
-            RepositoryModelMetadata chosen;
-            if(query.modelVersion().isPresent()) {
-                chosen=matching.getFirst();
-                if(matching.stream().distinct().count()>1) {
-                    // Preserve genuine ambiguity for explicit identity requests.
-                    throw new AmbiguousSelection(query.modelName(),matching);
-                }
-            } else chosen=latest(query.modelName(),uri,matching);
-            if(chosen==null)continue;
+            var matches = index.orElseThrow().select(query.modelName(), schema, query.modelVersion(),
+                    query.sourceHint().map(SourceId::value), this::tick,
+                    (kind, detail) -> note(query.modelName(), uri, kind, detail));
+            if (matches.isEmpty()) continue;
+            if (matches.size() > 1) throw new AmbiguousSelection(query.modelName(), matches);
+            var chosen = matches.getFirst();
             note(query.modelName(),uri,SELECTED,chosen.version()+" "+RepositorySearchStep.safeUri(chosen.location().toString()));
             int rank=ranks.getOrDefault(URI.create(locator.location()), ranks.size());
             return Optional.of(new ModelCandidate(chosen,new RepositoryBase(uri),URI.create(locator.location()),rank));
         }
         return Optional.empty();
-    }
-    private RepositoryModelMetadata latest(String model,URI uri,List<RepositoryModelMetadata> values) {
-        var remaining=new ArrayList<>(values); RepositoryModelMetadata first=null;
-        for(var it=remaining.iterator();it.hasNext();) {
-            tick();var entry=it.next();if(entry.precursorVersion().isPresent())continue;
-            if(first==null)first=entry;else note(model,uri,DUPLICATE_ROOT,entry.version());
-            it.remove();
-        }
-        if(first==null) { note(model,uri,NO_ROOT,"");return null; }
-        var current=first;
-        while(!remaining.isEmpty()) {
-            RepositoryModelMetadata next=null;
-            for(var it=remaining.iterator();it.hasNext();) {
-                tick();var entry=it.next();
-                if(!entry.precursorVersion().orElse("").equals(current.version()))continue;
-                if(next==null)next=entry;else note(model,uri,DUPLICATE_SUCCESSOR,entry.version());
-                it.remove();
-            }
-            if(next==null)break;current=next;
-        }
-        if(!remaining.isEmpty())note(model,uri,BROKEN_CHAIN,current.version()+"; "+String.join(", ",remaining.stream().map(RepositoryModelMetadata::version).toList()));
-        return current;
     }
     private Optional<RepositoryIndex> index(URI uri,SourceLocator locator,String model) {
         return indexes.computeIfAbsent(locator,key->{

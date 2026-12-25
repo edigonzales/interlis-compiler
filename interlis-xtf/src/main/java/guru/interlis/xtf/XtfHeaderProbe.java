@@ -58,26 +58,37 @@ public final class XtfHeaderProbe {
      */
     public static Header inspect(InputStream input, int maxNameCodeUnits, CancellationToken token)
             throws IOException, InvalidHeader {
-        if (maxNameCodeUnits <= 0) throw new IllegalArgumentException("maxNameCodeUnits must be positive");
-        token.throwIfCancellationRequested();
+        return inspect(input, maxNameCodeUnits, token, XtfHeaderProbe::openJdk);
+    }
+
+    private static XMLStreamReader openJdk(InputStream input, int depth, int nameLength) throws XMLStreamException {
         var factory = XMLInputFactory.newDefaultFactory();
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
         factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-        factory.setProperty("jdk.xml.maxElementDepth", 128);
+        factory.setProperty("jdk.xml.maxElementDepth", depth);
         factory.setProperty("jdk.xml.elementAttributeLimit", 64);
         factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
             throw new XMLStreamException("External XML resolution is disabled");
         });
+        return factory.createXMLStreamReader(input);
+    }
+
+    /** Inspects the header using a trusted nonnull adapter. Ownership and errors match the JDK overload. */
+    public static Header inspect(InputStream input, int maxNameCodeUnits, CancellationToken token, XtfXmlParser parser)
+            throws IOException, InvalidHeader {
+        if (maxNameCodeUnits <= 0) throw new IllegalArgumentException("maxNameCodeUnits must be positive");
+        token.throwIfCancellationRequested();
         var stream = new HeaderStream(input, token);
         try {
-            var reader = factory.createXMLStreamReader(stream);
+            var reader = parser.open(stream, 128, 1024);
             try {
                 return inspect(reader, stream, maxNameCodeUnits);
             } finally {
                 reader.close();
             }
         } catch (XMLStreamException failure) {
+            if (failure instanceof XtfXmlParser.LimitExceeded) throw new IOException(failure.getMessage(), failure);
             if (failure.getNestedException() instanceof OperationCancelledException cancelled) throw cancelled;
             if (failure.getNestedException() instanceof IOException io) throw io;
             throw new InvalidHeader(failure.getMessage());

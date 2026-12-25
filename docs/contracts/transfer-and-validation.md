@@ -221,3 +221,26 @@ Die Standardgrenzen sind 1 Mi Zeichen pro Feld, 8 Mi Zeichen pro Satz
 
 Die [lokale und datensatzweite Validierung](https://github.com/edigonzales/interlis-validator/blob/main/docs/contracts/transfer-and-validation.md)
 sowie [Funktionen und Referenzdaten](https://github.com/edigonzales/interlis-validator/blob/main/docs/usage/sdk.md) gehören zum separaten Validator.
+
+## XML-Adapter für portable Hosts
+
+Die bestehenden Aufrufe von `XtfHeaderProbe.inspect`, `Xtf23Reader` und
+`Xtf24Reader` verwenden weiterhin die geschützte JDK-Implementierung.
+Zusätzliche Überladungen akzeptieren als letztes Argument einen
+`guru.interlis.xtf.XtfXmlParser`. Der Adapter ist vertrauenswürdiger
+Hostcode und erhält ausschliesslich den geliehenen, auf Abbruch und
+Lesebudget geprüften Eingabestrom. Er liefert bei jedem Aufruf einen
+neuen Cursor am Dokumentanfang. Für den vollständigen Import ist die
+Quelle nach der Headerprüfung erneut ab Byte null zu öffnen.
+
+Der Adapter muss XML-Wohlgeformtheit, Namensräume, UTF-8, Tiefen- und
+Namensgrenzen sowie die Attributgrenze gewährleisten. DTDs und externe
+Entitäten sind untersagt. Fehlerpositionen sind einsbasiert, unbekannte
+Positionen bleiben bei -1. `XtfXmlParser.LimitExceeded` unterscheidet
+Strukturgrenzen von Syntaxfehlern. Ein- und Ausgabefehler des geliehenen
+Stroms bleiben als verschachtelte Ausnahme erhalten. Das SDK verantwortet
+die Prüfung des XTF-Protokolls und die Dekodierung anhand des Plans.
+
+Die Java-SDK-API 0.23 wird additiv erweitert. Das Modul exportiert die
+Abhängigkeit auf java.xml transitiv wegen der öffentlichen Cursor-Typen.
+Bestehende Signaturen, Transferereignisse und die Profile bleiben kompatibel.
