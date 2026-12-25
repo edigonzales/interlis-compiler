@@ -44,8 +44,7 @@ final class IqlRelationships {
     }
 
     List<Role> qualified(ObjectDescriptor owner, String source, String association) {
-        return outgoing(owner, source).stream()
-                .filter(r -> model.matches(r.association().name().declared(), association)).toList();
+        return model.resolve(outgoing(owner, source), association, r -> r.association().name().declared());
     }
 
     String qualifiedName(ObjectDescriptor owner, Role link) {

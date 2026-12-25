@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 final class IqlModel {
     record Role(ObjectDescriptor association, RoleSlot source, RoleSlot target, Cardinality cardinality, boolean link) implements Member {
@@ -141,7 +142,7 @@ final class IqlModel {
     }
 
     boolean unsupportedView(String name) {
-        return unsupported.stream().anyMatch(v -> matches(v, name));
+        return unsupported.stream().anyMatch(v -> candidate(v, name));
     }
 
     private final List<String> context;
@@ -245,24 +246,39 @@ final class IqlModel {
     }
 
     List<ObjectDescriptor> describable(String name) {
-        var candidates = new ArrayList<>(matchingSources(name));
-        for (var object : plan.objects()) {
-            if (object.kind() == SymbolKind.STRUCTURE && matches(object.name().declared(), name)) candidates.add(object);
-        }
-        return candidates;
+        return sources(name, true);
     }
 
     List<ObjectDescriptor> classValues(String name) {
-        return plan.objects().stream().filter(type -> type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.STRUCTURE)
-                .filter(type -> matches(type.name().declared(), name)).toList();
+        return resolve(plan.objects().stream()
+                .filter(type -> type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.STRUCTURE).toList(),
+                name, type -> type.name().declared());
     }
 
     List<ObjectDescriptor> sources() { return matchingSources(null); }
 
-    boolean matches(QualifiedName name, String requested) {
+    // An explicit topic supplies its own segment, even under USING Model.OtherTopic.
+    String topicRelative(QualifiedName name) {
+        var parts = name.segments();
+        if (parts.size() != 3 || !context.isEmpty() && !context.getFirst().equals(parts.getFirst())) return null;
+        return parts.get(1) + "." + parts.getLast();
+    }
+
+    private boolean candidate(QualifiedName name, String requested) {
         if (requested == null) return true;
         if (requested.indexOf('.') < 0) return name.last().equals(requested) && visible(name);
-        return requested.endsWith(name.last()) && name.toString().equals(requested);
+        return requested.endsWith(name.last())
+                && (requested.equals(name.toString()) || requested.equals(topicRelative(name)));
+    }
+
+    // Rank across the entire admissible namespace. A model-level structure can
+    // shadow the topic-relative name of a class in DESCRIBE but not in FROM.
+    <T> List<T> resolve(List<T> declarations, String requested, Function<T, QualifiedName> name) {
+        if (requested == null) return declarations;
+        var matches = declarations.stream().filter(t -> candidate(name.apply(t), requested)).toList();
+        if (matches.size() < 2 || requested.indexOf('.') < 0) return matches;
+        var exact = matches.stream().filter(t -> name.apply(t).toString().equals(requested)).toList();
+        return exact.isEmpty() ? matches : exact;
     }
 
     private java.util.stream.Stream<ObjectDescriptor> objects() {
@@ -270,20 +286,29 @@ final class IqlModel {
                 && (type.kind() == SymbolKind.CLASS || type.kind() == SymbolKind.ASSOCIATION));
     }
 
-    // Resolving one class must not bind every view in a large model closure.
     List<ObjectDescriptor> matchingSources(String requested) {
+        return sources(requested, false);
+    }
+
+    // Resolving one class must not bind every view in a large model closure.
+    private List<ObjectDescriptor> sources(String requested, boolean structures) {
         var result = new ArrayList<ObjectDescriptor>();
-        objects().filter(type -> matches(type.name().declared(), requested)).forEach(result::add);
+        objects().filter(type -> candidate(type.name().declared(), requested)).forEach(result::add);
         var graph = plan.schema().semanticGraph();
         graph.qualifiedNames().forEach((name, ids) -> {
-            if (!matches(name, requested)) return;
+            if (!candidate(name, requested)) return;
             for (var id : ids) {
                 if (!(graph.symbol(id).orElseThrow() instanceof ViewSymbol view)) continue;
                 var bound = bindView(name, view);
                 bound.ifPresent(v -> result.add(v.shape()));
             }
         });
-        return List.copyOf(result);
+        if (structures) {
+            for (var object : plan.objects()) {
+                if (object.kind() == SymbolKind.STRUCTURE) result.add(object);
+            }
+        }
+        return resolve(List.copyOf(result), requested, type -> type.name().declared());
     }
 
     Optional<IqlView> bindView(QualifiedName name, ViewSymbol view) {

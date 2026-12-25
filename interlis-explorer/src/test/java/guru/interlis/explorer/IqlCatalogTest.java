@@ -405,6 +405,46 @@ class IqlCatalogTest {
     }
 
     @Test
+    void fillsOnlyMissingPartsOfANameAndKeepsListingsLocal() throws Exception {
+        var plan = topics();
+        var expected = Iql.compile(plan, "SELECT Item->count FROM ONLY Reference24.Data.Item", 5);
+        for (String context : List.of("", "USING Reference24 ", "USING Reference24.Data ", "USING Reference24.More ")) {
+            assertEquals(expected, Iql.compile(plan, context + "SELECT Item->count FROM ONLY Data.Item", 5));
+            Iql.compile(plan, context + "SELECT tag FROM More.Item", 5);
+            assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, context + "SELECT * FROM Unknown.Item", 5));
+        }
+        assertEquals(Iql.compile(plan, "SELECT tag FROM More.Item", 5),
+                Iql.compile(plan, "USING Reference24.More SELECT tag FROM Item", 5));
+        try (var store = emptyStore(plan)) {
+            assertEquals(List.of(List.of("0")), preview(store, "USING Reference24.More SELECT COUNT(*) FROM Data.Item"));
+            assertEquals(List.of("Item"), preview(store, "USING Reference24.More SHOW CLASSES")
+                    .stream().map(List::getFirst).toList());
+        }
+    }
+
+    @Test
+    void neverFallsBackToAnotherModelWhenTheContextLacksTheTopic() {
+        var plan = plan(List.of("Inventory", "Survey"), """
+                INTERLIS 2.4;
+                MODEL Inventory (en) AT "https://example.org/i" VERSION "1" =
+                  TOPIC Data = CLASS Item = label : TEXT; END Item; END Data;
+                END Inventory.
+                MODEL Survey (en) AT "https://example.org/s" VERSION "1" =
+                  TOPIC Data = CLASS Item = title : TEXT; END Item; END Data;
+                  TOPIC More = CLASS Item = tag : TEXT; END Item; END More;
+                END Survey.
+                """);
+        var ambiguous = assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "SELECT * FROM Data.Item", 5));
+        assertEquals(Iql.Code.BINDING, ambiguous.code());
+        assertEquals(Iql.compile(plan, "SELECT label FROM Inventory.Data.Item", 5),
+                Iql.compile(plan, "USING Inventory SELECT label FROM Data.Item", 5));
+        Iql.compile(plan, "USING Survey.More SELECT title FROM Data.Item", 5);
+        Iql.compile(plan, "USING Inventory.Data SELECT tag FROM Survey.More.Item", 5);
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "USING Inventory SELECT * FROM More.Item", 5));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, "USING Inventory.More SELECT * FROM Data.Item", 5));
+    }
+
+    @Test
     void scopesOnlyShortNamesToTheStatementAndKeepsRoleNavigation() throws Exception {
         var plan = topics();
         var expected = Iql.compile(plan, "SELECT count FROM ONLY Reference24.Data.Item", 5);

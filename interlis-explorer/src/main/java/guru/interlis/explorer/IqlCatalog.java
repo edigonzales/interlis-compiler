@@ -122,7 +122,7 @@ final class IqlCatalog {
             return enumerationAttribute(path);
         }
         var domains = model.enumerationDomains();
-        var matches = domains.stream().filter(d -> model.matches(d.name(), name)).toList();
+        var matches = model.resolve(domains, name, IqlModel.EnumDomain::name);
         if (matches.size() == 1) return matches.getFirst().type();
         if (!matches.isEmpty() || path.segments().size() == 1) {
             throw diagnostics.enumerationDomain(path, matches, domains);
