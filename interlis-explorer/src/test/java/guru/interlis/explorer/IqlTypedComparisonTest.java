@@ -47,6 +47,7 @@ class IqlTypedComparisonTest {
                 ExtendedState EXTENDS State = (waiting);
                 UnrelatedState = (active, closed);
               TOPIC Data =
+                UNIT LocalMetre [lm] = 2 [INTERLIS.m];
                 CLASS Item =
                   area : 0..100 [m2];
                   shape : SURFACE WITH (STRAIGHTS) VERTEX P WITHOUT OVERLAPS > 0.01;
@@ -142,6 +143,16 @@ class IqlTypedComparisonTest {
         }
         try (var store = DuckDbStore.openReadOnly(database, plan)) {
             var queries = new ExplorerQueries(store);
+            try (var grouped = store.query("""
+                    SELECT CONVERT_UNIT(length, Data.lm) AS distance, COUNT(*)
+                    FROM Data.Item WHERE CONVERT_UNIT(length, Data.lm) > 1 [Data.lm]
+                    GROUP BY CONVERT_UNIT(length, TypedComparison.Data.lm)
+                    """, QueryOptions.defaults(), RUN)) {
+                assertTrue(grouped.next());
+                assertEquals(new java.math.BigDecimal("2.5"), grouped.getDecimal(0));
+                assertEquals(java.math.BigDecimal.TWO, grouped.getDecimal(1));
+                assertFalse(grouped.next());
+            }
             try (var cursor = store.query("""
                     SELECT CONVERT_UNIT(length, TypedComparison.km) AS km, CONVERT_UNIT(km, INTERLIS.m)
                     FROM Item WHERE INTERLIS.convertUnit(length) == 0.005 [km]

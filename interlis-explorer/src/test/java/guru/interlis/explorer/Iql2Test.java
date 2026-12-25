@@ -43,6 +43,30 @@ class Iql2Test {
     }
 
     @Test
+    void groupsByModelIdentityAcrossSpellingsAndNestedPredicates() throws Exception {
+        var plan = plan("Reference24");
+        try (var store = open(plan, "structures-and-link.xtf")) {
+            assertEquals(List.of(List.of("true", "1")), rows(store, """
+                    SELECT i IS OF Data.Item AS ok, COUNT(*) FROM Data.Item i
+                    GROUP BY i IS OF Reference24.Data.Item ORDER BY ok"""));
+            assertEquals(List.of(List.of("true", "1")), rows(store, """
+                    SELECT INTERLIS.isOfClass(i, >Item), COUNT(*) FROM Data.Item i
+                    GROUP BY INTERLIS.isOfClass(i, >Reference24.Data.Item)
+                    HAVING INTERLIS.isOfClass(i, >Data.Item)"""));
+            assertEquals(List.of(List.of("1", "true")), rows(store, """
+                    SELECT ELEMENT_COUNT(items[THIS IS OF Data.Item]), ALL(items WHERE THIS IS OF Item)
+                    FROM Data.Parent GROUP BY ELEMENT_COUNT(items[THIS IS OF Reference24.Data.Item]),
+                    ALL(items WHERE THIS IS OF Data.Item)"""));
+            assertEquals(List.of(List.of("Reference24.Data.Item")), rows(store, "SELECT >Data.Item FROM Data.Item"));
+        }
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, """
+                SELECT i IS OF ONLY Data.Item FROM Item i GROUP BY i IS OF Item""", 5));
+        assertThrows(Iql.QueryException.class, () -> Iql.compile(plan, """
+                SELECT ELEMENT_COUNT(items[count > :a]) FROM Parent GROUP BY ELEMENT_COUNT(items[count > :b])""",
+                5, Map.of("a", 2, "b", 2)));
+    }
+
+    @Test
     void missingReferenceHasNoKnownClass() throws Exception {
         try (var store = open(plan("Reference24"), "simple.xtf")) {
             assertEquals(List.of(List.of("true")), rows(store,

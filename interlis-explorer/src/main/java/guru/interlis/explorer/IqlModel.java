@@ -471,6 +471,13 @@ final class IqlModel {
         var units = units();
         String name = path.name();
         if (units.containsKey(name)) return units.get(name);
+        if (path.segments().size() == 2) {
+            var matches = units.entrySet().stream()
+                    .filter(e -> name.equals(topicRelative(new QualifiedName(List.of(e.getKey().split("[.]"))))))
+                    .map(Map.Entry::getValue).distinct().toList();
+            if (matches.size() == 1) return matches.getFirst();
+            if (!matches.isEmpty()) throw path.last().error("Ambiguous unit " + name);
+        }
         if (path.segments().size() == 1) {
             if (!context.isEmpty() && units.containsKey(context.getFirst() + "." + name)) {
                 return units.get(context.getFirst() + "." + name);

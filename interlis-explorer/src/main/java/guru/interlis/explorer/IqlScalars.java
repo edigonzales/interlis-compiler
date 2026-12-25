@@ -67,7 +67,7 @@ final class IqlScalars {
     Binding function(Scope scope, IqlSyntax.Function function) {
         var operation = function.elementAggregate();
         if (operation != null) {
-            return scope.elementAggregates.computeIfAbsent(IqlBinder.key(function, sql.bound.paths()),
+            return scope.elementAggregates.computeIfAbsent(sql.bound.keys().key(function),
                     ignored -> elementAggregate(scope, function.path(), operation));
         }
         if (function.name().is("STATE")) {
@@ -83,7 +83,7 @@ final class IqlScalars {
             var path = function.path();
             var field = value(sql.resolve(scope, path), path.last());
             if (sql.bound.paths().get(path).filter() != null) {
-                String count = scope.filteredCounts.computeIfAbsent(IqlBinder.key(function, sql.bound.paths()), ignored -> {
+                String count = scope.filteredCounts.computeIfAbsent(sql.bound.keys().key(function), ignored -> {
                     var source = sql.paths.elements(scope, field, path).source();
                     String table = sql.alias();
                     scope.joins.add(" LEFT JOIN LATERAL (SELECT count(*) AS n FROM " + source + ") " + table + " ON TRUE");
@@ -304,6 +304,10 @@ final class IqlScalars {
     }
 
     Computed call(Scope scope, IqlSyntax.Call call) {
+        if (!scope.filtering && !scope.groupedCalls.isEmpty() && !IqlSyntax.containsAggregate(call)) {
+            var key = scope.groupedCalls.get(sql.bound.keys().key(call));
+            if (key != null) return key;
+        }
         var conversion = sql.bound.conversions().get(call);
         if (conversion != null) {
             var input = arithmetic(scope, call.arguments().getFirst(), IqlSyntax.containsAggregate(call));
@@ -328,10 +332,6 @@ final class IqlScalars {
             var input = sql.scalar(scope, sql.resolve(scope, argument), anchor(argument));
             if (call.name().is("ENUM_ORDER")) return enumerationOrder(scope, sql.bound.orderings().get(call), input.sql(), argument);
             return enumeration(call, input.sql());
-        }
-        if (!scope.filtering && !scope.caseKeys.isEmpty() && call.name().is("CASE") && !IqlSyntax.containsAggregate(call)) {
-            var key = scope.caseKeys.get(IqlBinder.key(call, sql.bound.paths()));
-            if (key != null) return key;
         }
         var values = new java.util.ArrayList<String>();
         Kind kind = null;

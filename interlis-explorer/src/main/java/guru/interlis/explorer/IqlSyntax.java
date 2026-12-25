@@ -38,7 +38,7 @@ final class IqlSyntax {
     // A short name can also be a Boolean element filter. Only the model can decide.
     record Qualification(Path name, ElementFilter fallback, Selector selection) implements Selector {}
     record PositionSelector(PathIndex index) implements Selector {}
-    record ElementFilter(Token alias, Expression condition, List<String> signature, boolean implicit) implements Selector {}
+    record ElementFilter(Token alias, Expression condition, boolean implicit) implements Selector {}
 
     record Path(List<Token> segments, Map<Integer, Selector> selectors, int qualification) implements Expression {
         Path(List<Token> segments, Map<Integer, Selector> selectors) { this(segments, selectors, 0); }
@@ -557,11 +557,10 @@ final class IqlSyntax {
     }
 
     private ElementFilter elementTest(String quantifier) {
-        int start = index;
         boolean implicit = !take("AS");
         var alias = implicit ? new Token(Kind.WORD, "THIS", peek().start(), peek().end()) : alias();
         if (!take("WHERE")) throw peek().error(quantifier + " requires WHERE followed by an element condition");
-        return elementFilter(start, alias, implicit);
+        return elementFilter(alias, implicit);
     }
 
     private Path filteredPath(Path path) {
@@ -571,16 +570,16 @@ final class IqlSyntax {
         if (previous != null && !(previous instanceof Qualification q && q.selection() == null)) {
             throw peek().error("Use either a selector or AS ... WHERE");
         }
-        int start = index++;
+        index++;
         Token alias = alias();
         require("WHERE");
         var selectors = new java.util.HashMap<>(path.selectors());
-        var filter = elementFilter(start, alias, false);
+        var filter = elementFilter(alias, false);
         selectors.put(step, previous instanceof Qualification q ? new Qualification(q.name(), q.fallback(), filter) : filter);
         return new Path(path.segments(), selectors);
     }
 
-    private ElementFilter elementFilter(int start, Token alias, boolean implicit) {
+    private ElementFilter elementFilter(Token alias, boolean implicit) {
         boolean outerHaving = inHaving;
         boolean outerFilter = inElementFilter;
         inElementFilter = true;
@@ -588,9 +587,7 @@ final class IqlSyntax {
         Expression filter = condition();
         inHaving = outerHaving;
         inElementFilter = outerFilter;
-        // Repeated filtered expressions share a grouping key independent of whitespace and offsets.
-        var signature = tokens.subList(start, index).stream().map(t -> t.kind() + ":" + t.text()).toList();
-        return new ElementFilter(alias, filter, signature, implicit);
+        return new ElementFilter(alias, filter, implicit);
     }
 
     private Expression intersects(String operation) {
@@ -964,8 +961,7 @@ final class IqlSyntax {
                     var name = qualifiedName();
                     var first = name.first();
                     var fallback = name.segments().size() > 1 ? null : new ElementFilter(
-                            new Token(Kind.WORD, "THIS", first.start(), first.end()), name,
-                            List.of("SYMBOL:[", "WORD:" + first.text()), true);
+                            new Token(Kind.WORD, "THIS", first.start(), first.end()), name, true);
                     require("]");
                     Selector selection = null;
                     if (take("[")) {
@@ -1011,7 +1007,7 @@ final class IqlSyntax {
                 return new PositionSelector(new PathIndex(PathIndex.Kind.POSITION, java.util.Optional.of(number)));
             }
         }
-        return elementFilter(index - 1, new Token(Kind.WORD, "THIS", token.start(), token.end()), true);
+        return elementFilter(new Token(Kind.WORD, "THIS", token.start(), token.end()), true);
     }
 
     private Token alias() {

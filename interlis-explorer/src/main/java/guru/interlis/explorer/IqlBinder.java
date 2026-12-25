@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import static guru.interlis.explorer.IqlModel.shortName;
@@ -70,14 +69,13 @@ final class IqlBinder {
         }
     }
 
-    // The tokens identify the predicate (including parameter names) independently of source offsets.
-    record BoundFilter(int step, Type element, ElementFilter syntax) {
+    record BoundFilter(int step, Type element, ElementFilter syntax, List<?> identity) {
         @Override public boolean equals(Object other) {
             return other instanceof BoundFilter f && step == f.step && element.equals(f.element)
-                    && syntax.signature().equals(f.syntax.signature());
+                    && identity.equals(f.identity);
         }
 
-        @Override public int hashCode() { return java.util.Objects.hash(step, element, syntax.signature()); }
+        @Override public int hashCode() { return java.util.Objects.hash(step, element, identity); }
     }
 
     record BoundPath(String root, List<IqlModel.Member> steps, Type type, int expansionIndex,
@@ -120,15 +118,17 @@ final class IqlBinder {
     record Correlation(ObjectDescriptor source, Path outer, Path inner, boolean reverse,
                        String operation, Expression local) {}
     record Bound(Query query, IqlCatalogSql.Relation catalog, ObjectDescriptor source, Token alias, List<Projection> columns,
-                 Map<Path, BoundPath> paths, Map<Literal, LiteralValue> literals,
+                 IqlKeys keys, Map<Literal, LiteralValue> literals,
                  Map<Expression, EnumerationType> orderings, Map<Call, IqlConversion> conversions,
                  Map<Literal, List<String>> branches,
                  Map<ClassTest, List<ObjectDescriptor>> classes,
                  Map<SpatialExists, Correlation> correlations,
                  List<Expression> groups, Expression having, List<Ordering> order, boolean aggregate, boolean navigable) {
+        Map<Path, BoundPath> paths() { return keys.paths(); }
+
         Bound {
             columns = List.copyOf(columns);
-            paths = Map.copyOf(paths);
+            keys = new IqlKeys(Map.copyOf(keys.paths()), Map.copyOf(keys.declarations()));
             literals = Map.copyOf(literals);
             orderings = Map.copyOf(orderings);
             conversions = Map.copyOf(conversions);
@@ -156,6 +156,8 @@ final class IqlBinder {
     private final Map<Literal, LiteralValue> literals = new HashMap<>();
     private final IqlModel model;
     private final Map<Path, BoundPath> paths = new HashMap<>();
+    private final Map<Path, SymbolRef> declarations = new HashMap<>();
+    private final IqlKeys keys = new IqlKeys(paths, declarations);
 
     private final IqlDiagnostics diagnostics;
     private final Query syntax;
@@ -336,7 +338,7 @@ final class IqlBinder {
             order.add(new Ordering(expression, match, sort.descending(),
                     type.value() instanceof EnumerationType enumeration ? enumeration : null));
         }
-        return new Bound(query, catalog, source, root, columns, paths, literals, orderings, conversions, branches, classes, correlations, List.copyOf(groups.values()), having, order,
+        return new Bound(query, catalog, source, root, columns, keys, literals, orderings, conversions, branches, classes, correlations, List.copyOf(groups.values()), having, order,
                 aggregate, navigable && !aggregate && !query.distinct());
     }
 
@@ -460,55 +462,7 @@ final class IqlBinder {
 
     // Compare bound members, independent of source offsets and optional root qualification.
     private Key key(Expression expression) {
-        return key(expression, paths);
-    }
-
-    static Key key(Expression expression, Map<Path, BoundPath> paths) {
-        if (expression instanceof Predicate predicate) return predicateKey(predicate, paths);
-        if (expression instanceof Call c) return new Key(c.name().text().toUpperCase(Locale.ROOT) + (c.level() == 0 ? "" : ":" + c.level())
-                + (c.unit() == null ? "" : ":" + c.unit().name()), null,
-                c.arguments().stream().map(arg -> key(arg, paths)).toList());
-        if (expression instanceof Literal l) return new Key("literal", null, List.of(l.kind(), l.value() instanceof Path path ? path.name() : l.value(), l.unit() == null ? "" : l.unit().name()));
-        if (expression instanceof Arithmetic a) {
-            return new Key(a.operator().text().toUpperCase(Locale.ROOT), null, a.right() == null
-                    ? List.of(key(a.left(), paths), a.scale()) : List.of(key(a.left(), paths), key(a.right(), paths)));
-        }
-        if (expression instanceof Measurement m) {
-            return new Key(m.name().text().toUpperCase(Locale.ROOT), paths.get(m.path()),
-                    m.point() == null ? List.of() : List.of(m.point()));
-        }
-        if (expression instanceof Function f) {
-            return new Key(f.name().text().toUpperCase(Locale.ROOT), paths.get(f.path()), List.of());
-        }
-        return new Key("", paths.get((Path) expression), List.of());
-    }
-
-    private static Key predicateKey(Predicate predicate, Map<Path, BoundPath> paths) {
-        return switch (predicate) {
-            case Not n -> new Key("NOT", null, List.of(key(n.operand(), paths)));
-            case Truth n -> new Key("IS " + n.negated() + n.value(), null, List.of(key(n.operand(), paths)));
-            case Junction j -> new Key(j.operator(), null, List.of(key(j.left(), paths), key(j.right(), paths)));
-            case Comparison c -> new Key(c.operator().text(), null, List.of(key(c.left(), paths), key(c.right(), paths)));
-            case In i -> new Key("IN", null, List.of(key(i.value(), paths), i.negated(),
-                    i.options().stream().map(l -> key(l, paths)).toList()));
-            case Branch b -> new Key("branch", null, List.of(key(b.value(), paths), b.negated(), key(b.node(), paths)));
-            case Between b -> new Key("BETWEEN", null, List.of(key(b.value(), paths), b.negated(),
-                    key(b.lower(), paths), key(b.upper(), paths)));
-            case Defined d -> new Key("DEFINED", null, List.of(key(d.value(), paths)));
-            case Test t -> new Key("IS", paths.get(t.path()), List.of(t.state(), t.negated()));
-            case ClassTest t -> new Key("OF", paths.get(t.object()), List.of(t.type().name(), t.only(), t.negated()));
-            case TextSearch t -> new Key("text", null, List.of(key(t.value(), paths), t.prefix(), t.text().value()));
-            case Duplicate d -> new Key("IS_DUPLICATE", null, d.fields().stream().map(paths::get).map(BoundPath::semantic).toList());
-            case All all -> new Key("ALL", paths.get(all.path()), all.test().signature());
-            case Exists e -> new Key("EXISTS", paths.get(e.path()), e.test() == null ? List.of() : e.test().signature());
-            case Intersects i -> new Key(i.operation(), paths.get(i.path()), i.box());
-            case SpatialRelation r -> new Key(r.operation(), paths.get(r.path()), List.of(paths.get(r.other()).semantic()));
-            case WithinDistance w -> new Key("WITHIN_DISTANCE", paths.get(w.path()), List.of(w.x(), w.y(), w.radius()));
-            case SpatialExists e -> new Key("spatialExists", null, List.of(e.source().name(), e.only(),
-                    e.alias().text(), e.expansions().stream().map(x -> List.of(paths.get(x.path()).semantic(), x.optional(),
-                            x.alias().text(), x.link() == null ? "" : x.link().text(),
-                            x.position() == null ? "" : x.position().text())).toList(), key(e.filter(), paths)));
-        };
+        return keys.key(expression);
     }
 
     private boolean hasMember(Scope scope, String name) {
@@ -644,7 +598,7 @@ final class IqlBinder {
                 }
                 var item = element(type, token, use == PathUse.EXISTS && !selector.implicit());
                 predicate(scope.with(selector.alias(), item, true), selector.condition());
-                filter = new BoundFilter(steps.size() - 1, item, selector);
+                filter = new BoundFilter(steps.size() - 1, item, selector, keys.filter(selector));
             }
             if (use == PathUse.ELEMENT_AGGREGATE && (type.value() instanceof CollectionType
                     || type.role() != null && type.role().multiple())) {
@@ -778,7 +732,7 @@ final class IqlBinder {
             return Type.computed(Kind.BOOLEAN);
         }
         if (expression instanceof Call c) {
-            if (c.unit() != null) return convert(scope, c, IqlConversion.target(model.unit(c.unit())));
+            if (c.unit() != null) return convert(scope, c, IqlConversion.target(unit(c.unit())));
             var builtin = IqlBuiltin.qualified(c.name());
             if (builtin != null) return builtin(scope, c, builtin);
             if (c.enumeration()) {
@@ -926,6 +880,7 @@ final class IqlBinder {
 
     private void correlate(Scope outer, SpatialExists exists) {
         var source = source(exists.source());
+        declarations.put(exists.source(), source.symbol());
         if (source.kind() == SymbolKind.ASSOCIATION) throw exists.source().last().error("Expected a class or projection view");
         var inner = input(source, exists.alias(), exists.expansions()).scope();
         for (String name : inner.aliases().keySet()) {
@@ -994,6 +949,7 @@ final class IqlBinder {
                     }
                     throw diagnostics.source(test.type(), matches, related);
                 }
+                declarations.put(test.type(), matches.getFirst().symbol());
                 classes.put(test, test.only() ? matches : model.descendants(matches.getFirst()));
             }
             case Defined d -> {
@@ -1087,7 +1043,7 @@ final class IqlBinder {
             case Measurement m -> throw m.name().error("Expected a comparison with the measurement");
             case WithinDistance distance -> {
                 geometry(scope, distance.path());
-                if (distance.unit() != null && !model.metricUnit(model.unit(distance.unit()), false)) {
+                if (distance.unit() != null && !model.metricUnit(unit(distance.unit()), false)) {
                     throw distance.unit().last().error("WITHIN_DISTANCE requires metres");
                 }
             }
@@ -1113,8 +1069,14 @@ final class IqlBinder {
         return type;
     }
 
+    private SymbolId unit(Path path) {
+        var id = model.unit(path);
+        declarations.put(path, new SymbolRef(model.plan().snapshotId(), id));
+        return id;
+    }
+
     private Type literalType(Literal literal) {
-        return new Type(Kind.NUMBER, null, null, null, null, literal.unit() == null ? null : model.unit(literal.unit()), null);
+        return new Type(Kind.NUMBER, null, null, null, null, literal.unit() == null ? null : unit(literal.unit()), null);
     }
 
     private Kind bindLiteral(Literal literal, Type expected) {
@@ -1145,6 +1107,7 @@ final class IqlBinder {
             var path = (Path) literal.value();
             var matches = model.classValues(path.name());
             if (matches.size() != 1) throw diagnostics.source(path, matches, model.classValues(null), "class or structure");
+            declarations.put(path, matches.getFirst().symbol());
             literals.put(literal, new LiteralValue(kind, matches.getFirst().name().declared().toString()));
             return kind;
         }

@@ -100,7 +100,7 @@ final class IqlSql {
         final Map<IqlBinder.Key, Computed> measurements = new HashMap<>();
         final Map<List<IqlBinder.BoundPath>, String> duplicates = new HashMap<>();
         final Map<Object, String> groupConstants = new LinkedHashMap<>();
-        final Map<IqlBinder.Key, Computed> caseKeys = new HashMap<>();
+        final Map<IqlBinder.Key, Computed> groupedCalls = new HashMap<>();
         final Map<IqlBinder.Key, String> booleanKeys = new HashMap<>();
         final Map<IqlBinder.Key, String> allResults = new HashMap<>();
         boolean filtering;
@@ -250,16 +250,18 @@ final class IqlSql {
         // Lift grouped predicates once. DuckDB cannot group by correlated subqueries and
         // repeated JDBC placeholders are distinct expressions even for identical values.
         for (var key : bound.groups()) {
-            if (key instanceof IqlSyntax.Call call && call.name().is("CASE")) {
+            // Conversions embed source offsets in precision errors. Render them once
+            // so equivalent expressions are also the same physical grouping column.
+            if (key instanceof IqlSyntax.Call call && (call.name().is("CASE") || call.unit() != null)) {
                 var result = scalars.call(scope, call);
-                String caseTable = alias();
-                scope.joins.add(" CROSS JOIN LATERAL (SELECT " + result.sql() + " AS v) " + caseTable);
-                scope.caseKeys.put(IqlBinder.key(call, bound.paths()), new Computed(result.kind(), caseTable + ".v"));
+                String groupTable = alias();
+                scope.joins.add(" CROSS JOIN LATERAL (SELECT " + result.sql() + " AS v) " + groupTable);
+                scope.groupedCalls.put(bound.keys().key(call), new Computed(result.kind(), groupTable + ".v"));
             }
             if (key instanceof IqlSyntax.Predicate
                     || key instanceof IqlSyntax.Literal l && l.kind() == IqlSyntax.LiteralKind.BOOLEAN) {
                 String expression = predicate(scope, key, true);
-                var identity = IqlBinder.key(key, bound.paths());
+                var identity = bound.keys().key(key);
                 if (scope.allResults.containsKey(identity)) continue;
                 String tableName = alias();
                 scope.joins.add(" CROSS JOIN LATERAL (SELECT " + expression + " AS flag) " + tableName);
@@ -404,7 +406,7 @@ final class IqlSql {
     String predicate(Scope scope, IqlSyntax.Expression expression, boolean distinguishUnknown) {
         if (!scope.filtering && !scope.booleanKeys.isEmpty() && (expression instanceof IqlSyntax.Predicate || expression instanceof IqlSyntax.Literal)
                 && !IqlSyntax.containsAggregate(expression)) {
-            var grouped = scope.booleanKeys.get(IqlBinder.key(expression, bound.paths()));
+            var grouped = scope.booleanKeys.get(bound.keys().key(expression));
             if (grouped != null) return grouped;
         }
         return switch (expression) {
@@ -643,7 +645,7 @@ final class IqlSql {
     }
 
     private String all(Scope parent, IqlSyntax.All all) {
-        var key = IqlBinder.key(all, bound.paths());
+        var key = bound.keys().key(all);
         String previous = parent.allResults.get(key);
         if (previous != null) return previous;
         int before = checks.size();

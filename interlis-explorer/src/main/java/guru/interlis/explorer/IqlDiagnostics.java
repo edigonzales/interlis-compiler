@@ -70,7 +70,7 @@ record IqlDiagnostics(IqlModel model, String text) {
         }
         var names = domains.stream().map(d -> d.name().toString()).toList();
         return suggest(path.first(), path.last().end(), "Unknown enumeration domain " + path.name()
-                + ". Use a domain name or a path such as Class.attribute", path.name(), names);
+                + ". Use a domain name or a path such as Class->attribute", path.name(), names);
     }
 
     QueryException scalarElement(Token token, Collection<String> aliases) {

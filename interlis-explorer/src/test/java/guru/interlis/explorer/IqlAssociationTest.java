@@ -113,6 +113,9 @@ class IqlAssociationTest {
     void qualifiesTheSourceRoleAndKeepsTheBinaryLinkIdentity() throws Exception {
         var plan = plan("RelationsDemo");
         try (var store = open(plan, data())) {
+            assertEquals(rows(store, "SHOW RELATIONSHIPS Parent"), rows(store, "SHOW RELATIONSHIPS Data.Parent"));
+            assertEquals(rows(store, "SELECT TID(r), r->remark FROM Parent EXPAND reviewer[Data.Review] AS r"),
+                    rows(store, "SELECT TID(r), r->remark FROM Data.Parent EXPAND subject AS i VIA Data.Review AS r"));
             assertEquals(List.of(List.of("r1", "reviewed")), rows(store, """
                     SELECT TID(r), r->remark FROM Parent p EXPAND p->reviewer[Review] AS r"""));
             assertEquals(List.of(List.of("linked")), rows(store,

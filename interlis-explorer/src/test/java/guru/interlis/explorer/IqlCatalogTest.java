@@ -97,6 +97,10 @@ class IqlCatalogTest {
                     VIEW Selected PROJECTION OF i~Item; = amount := i->count; END Selected;
                     VIEW Calculated PROJECTION OF i~Item; = doubled := i->count + i->count; END Calculated;
                   END Data;"""));
+        assertEquals(Iql.compile(plan, "SELECT amount FROM Reference24.Data.Selected", 5),
+                Iql.compile(plan, "SELECT amount FROM Data.Selected", 5));
+        assertTrue(assertThrows(Iql.QueryException.class, () -> Iql.compile(plan,
+                "SELECT * FROM Data.Calculated", 5)).getMessage().contains("Unsupported INTERLIS view"));
         try (var store = emptyStore(plan);
              var rows = store.query("USING Reference24.Data SHOW VIEWS", QueryOptions.defaults(), RUN)) {
             assertTrue(rows.next());
@@ -139,6 +143,7 @@ class IqlCatalogTest {
             assertEquals("INTERLIS.m", area.get(5));
             assertEquals("NUMERIC 0.00..100.00 [INTERLIS.m]", area.get(2));
             assertEquals("false", area.get(8));
+            assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Data.Item->details"));
             assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Special->labels"));
             assertEquals(preview(store, "DESCRIBE Detail"), preview(store, "DESCRIBE Parent->items->details"));
             assertEquals("amount", preview(store, "DESCRIBE Selected").getFirst().getFirst());
@@ -302,6 +307,10 @@ class IqlCatalogTest {
             var listing = preview(store, "SHOW ENUM ExtendedCover");
             assertEquals(expected, listing.stream().map(List::getFirst).toList());
             assertEquals(listing, preview(store, "SHOW ENUM Item->cover"));
+            assertEquals(listing, preview(store, "SHOW ENUM Data.Item->cover"));
+            assertEquals(preview(store, "PROFILE Item->cover"), preview(store, "PROFILE Data.Item->cover"));
+            assertEquals(preview(store, "SELECT path FROM (SHOW ENUM Item->cover)"),
+                    preview(store, "SELECT path FROM (SHOW ENUM Data.Item->cover)"));
             assertEquals(listing, preview(store, "SHOW ENUM Reference24.ExtendedCover"));
             assertEquals(listing, preview(store, "USING Reference24.Data SHOW ENUM Item->details->art"));
             assertEquals(List.of("road.side.north", "3", "road.side", "true", "true", "2", "north", "road"),
@@ -351,6 +360,30 @@ class IqlCatalogTest {
     }
 
     @Test
+    void givesModelLevelDeclarationsPrecedenceWithinTheirOwnNamespace() throws Exception {
+        var plan = plan(List.of("Original", "Extra"), """
+                INTERLIS 2.4;
+                MODEL Original AT "https://example.org/o" VERSION "1" =
+                  DOMAIN Cover = (road, water);
+                  STRUCTURE Detail = label : TEXT; END Detail;
+                END Original.
+                MODEL Extra AT "https://example.org/e" VERSION "1" =
+                  TOPIC Original =
+                    DOMAIN Cover = (hill, forest);
+                    CLASS Detail = tag : TEXT; END Detail;
+                  END Original;
+                END Extra.""");
+        assertTrue(Iql.compile(plan, "USING Extra DESCRIBE Original.Detail", 5).parameters().toString().contains("label"));
+        assertTrue(Iql.compile(plan, "DESCRIBE Extra.Original.Detail", 5).parameters().toString().contains("tag"));
+        assertEquals(Iql.compile(plan, "SELECT tag FROM Extra.Original.Detail", 5),
+                Iql.compile(plan, "SELECT tag FROM Original.Detail", 5));
+        var domain = Iql.compile(plan, "SHOW ENUM Original.Cover", 5);
+        assertEquals(domain, Iql.compile(plan, "USING Extra.Original SHOW ENUM Original.Cover", 5));
+        assertTrue(domain.parameters().toString().contains("road"));
+        assertTrue(Iql.compile(plan, "SHOW ENUM Extra.Original.Cover", 5).parameters().toString().contains("hill"));
+    }
+
+    @Test
     void exposesInlineAndCircularDomainsForInterlis23() throws Exception {
         var source = fixture("Reference24.ili").getParent().resolveSibling("ili23");
         var plan = plan("Reference23", Files.readString(source.resolve("Reference23.ili"))
@@ -366,7 +399,11 @@ class IqlCatalogTest {
             var seasons = preview(store, "USING Reference23.Records SHOW ENUM Season");
             assertEquals("winter", seasons.getFirst().getFirst());
             assertEquals("true", seasons.getFirst().get(9));
+            assertEquals(seasons, preview(store, "SHOW ENUM Records.Season"));
             var priority = preview(store, "SHOW ENUM Item->priority");
+            assertEquals(priority, preview(store, "SHOW ENUM Records.Item->priority"));
+            assertEquals(preview(store, "SELECT * FROM Reference23.Records.Item"),
+                    preview(store, "SELECT * FROM Records.Item"));
             assertEquals("true", priority.getFirst().get(8));
             assertEquals("false", priority.getFirst().get(9));
             assertEquals(List.of("high", "medium", "low"), priority.stream().map(List::getFirst).toList());

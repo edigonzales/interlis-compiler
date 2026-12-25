@@ -19,7 +19,7 @@ final class IqlSpatial {
         var field = value(sql.resolve(scope, path), path.last());
         String function = measurement.name().text().toUpperCase(Locale.ROOT);
         sql.checks.add(new SpatialCheck(scope, field, path, null, function, new ArrayList<>()));
-        return scope.measurements.computeIfAbsent(IqlBinder.key(measurement, sql.bound.paths()), ignored -> {
+        return scope.measurements.computeIfAbsent(sql.bound.keys().key(measurement), ignored -> {
             sql.decimalOperands.add(measurement.name());
             String geom = sql.geometryTable(scope, field) + ".geom";
             String arguments = geom;

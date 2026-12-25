@@ -117,17 +117,12 @@ final class IqlCatalog {
 
     private EnumerationType enumerationType(IqlSyntax.Path path) {
         String name = path.name();
-        // A domain is declared at model or topic level. Longer paths always select an attribute.
-        if (path.qualification() < path.segments().size() || path.segments().size() > 3 || path.segments().size() > 1 && !model.modelNames().contains(path.first().text())) {
-            return enumerationAttribute(path);
-        }
+        // Only an arrow begins an attribute path. Both Model.Domain and Topic.Domain have a dot.
+        if (path.qualification() < path.segments().size()) return enumerationAttribute(path);
         var domains = model.enumerationDomains();
         var matches = model.resolve(domains, name, IqlModel.EnumDomain::name);
         if (matches.size() == 1) return matches.getFirst().type();
-        if (!matches.isEmpty() || path.segments().size() == 1) {
-            throw diagnostics.enumerationDomain(path, matches, domains);
-        }
-        return enumerationAttribute(path);
+        throw diagnostics.enumerationDomain(path, matches, domains);
     }
 
     private EnumerationType enumerationAttribute(IqlSyntax.Path path) {

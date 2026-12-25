@@ -46,6 +46,9 @@ class IqlSpatialTest {
         var plan = plan("EPSG:2056");
         var file = load(plan, "correlation.duckdb");
         String condition = "EXISTS(FROM Item j WHERE j->required == :label AND WITHIN(j->traces, i->shape))";
+        var parameters = Map.of("label", "geo");
+        assertEquals(Iql.compile(plan, SOURCE + condition, 5, parameters).sql(),
+                Iql.compile(plan, SOURCE + condition.replace("FROM Item", "FROM Data.Item"), 5, parameters).sql());
         try (var store = DuckDbStore.openReadOnly(file, plan)) {
             if (store.spatialAvailable()) {
                 for (var label : List.of("geo", "none")) {
